@@ -177,12 +177,16 @@ impl SourceDigester for ConstantDigester {
 /// Grants the lock a fixed number of times, then refuses.
 pub struct CountingLocks {
     pub remaining: AtomicU32,
+    /// Every delay the use case asked for, recorded instead of spent — so a
+    /// test can assert the backoff without waiting for it.
+    pub pauses: Mutex<Vec<u64>>,
 }
 
 impl CountingLocks {
     pub fn new(grants: u32) -> Self {
         CountingLocks {
             remaining: AtomicU32::new(grants),
+            pauses: Mutex::new(Vec::new()),
         }
     }
 }
@@ -194,4 +198,7 @@ impl LockManager for CountingLocks {
             .is_ok()
     }
     fn release(&self, _key: &str) {}
+    fn pause(&self, millis: u64) {
+        self.pauses.lock().unwrap().push(millis);
+    }
 }

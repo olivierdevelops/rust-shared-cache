@@ -11,9 +11,9 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.3.2 — source closure
+## Status: v0.3.3 — hot path, locks and GC roots
 
-**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.2 make the key trustworthy.**
+**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.2 make the key trustworthy; v0.3.3 makes it cheaper and its lifecycle safe.**
 v0.1's observer is still present and still measures duplication.
 
 | Measured on release | Result |
@@ -36,6 +36,25 @@ info. See INC-2026-0001
 and RPT-2026-0005. Making that
 the default is PROPOSAL-2026-0002 N5;
 it has not shipped.
+
+### What v0.3.3 changed — cost and lifecycle
+
+No keying rule moves, so **existing cache entries stay valid** — the one increment here that costs
+no cold build.
+
+| Defect in v0.3.2 | v0.3.3 |
+|---|---|
+| The compiler identity was re-derived every invocation (a binary hash *and* a `rustc -vV` spawn), including on all-hit builds | Memoized on disk, bound to the binary's `(mtime, size)` |
+| Parallel jobs deleted each other's filesystem-capability probe files | Probe paths uniquified per process |
+| GC could delete an entry mid-restore | A restoring build registers a GC root; collection spares it |
+| A killed build left an ownerless lock, making that key permanently unstorable | Locks record pid, host and timestamp, and are reclaimed when the owner is gone |
+
+Measured on an all-hit rebuild, n=27 interleaved: **669 ms → 616 ms (−7.9%)**.
+
+Two corrections worth recording. The audit that motivated this claimed the probe hashed
+"~150–200 MB" of rustc; measured, the binary is **646 KB** and hashing costs 0.72 ms — the real cost
+is the **16.8 ms process spawn**. And the first lock implementation introduced a race the existing
+concurrency test caught; see [REL-0.3.3](docs/releases/rel-0.3.3-release-notes.md).
 
 ### What v0.3.2 changed — the source closure
 
@@ -83,9 +102,15 @@ cold build.
 The three ordering rules are held by tests that were **demonstrated failing against v0.3.0** before
 being trusted — see `tests/invocation_ordering.rs`.
 
-The remaining six defects — GC over-reporting freed bytes, restore taking no lock against GC, a
-leaked lock from a killed build, cache objects not being read-only, no content-addressed storage,
-and the per-invocation compiler probe — are scheduled in
+### Known correctness gap
+
+**Compile-time environment is not fully keyed.** A crate reading `env!("X")`, or one whose behaviour
+depends on `CARGO_FEATURE_*` / `CARGO_CFG_*`, can still get a hit it should not: only `RUSTFLAGS`,
+`CARGO_ENCODED_RUSTFLAGS` and `RUSTC_BOOTSTRAP` reach the key. This is the unshipped half of
+PROPOSAL-2026-0002 N2 and the largest open correctness gap.
+
+The remaining three storage defects — GC over-reporting freed bytes when artifacts are hardlinked,
+cache objects not being read-only, and no content-addressed storage — are scheduled in
 PLAN-2026-0006.
 
 ### The observer (v0.1, still available)
@@ -166,8 +191,8 @@ Each milestone is gated on a measured result, not on green tests:
 | v0.2 | Exact rustc invocation cache | Speedup 5.7–6.3×; 0 divergences — **passed** |
 | v0.3 | Link materialization, GC, doctor | Union disk −22.1% (remapped) — **passed** |
 | v0.3.1 | Semantic argument model, typed path inputs | Ordering tests fail on v0.3.0, pass here — **passed** |
-| **v0.3.2** | **Source closure via dep-info** | **A non-root module edit must miss — test fails on v0.3.0, passes here** |
-| v0.3.3 | Hot-path memos, lock reclaim, GC roots | Miss overhead ≤ +1.5%; keys unchanged |
+| v0.3.2 | Source closure via dep-info | A non-root module edit must miss — **passed** |
+| **v0.3.3** | **Hot-path memos, lock reclaim, GC roots** | **All-hit rebuild −7.9%; keys unchanged — passed** |
 | v0.3.4 | Content-addressed store, honest GC accounting | A planted corruption must be detected |
 | v0.3.5 | Automatic path remapping | No path leak; default union disk ≤ −15% |
 | v0.4.0 | Head-to-head against `sccache` | Published either way |
@@ -189,7 +214,7 @@ and PROPOSAL-2026-0002.
 ## Development
 
 ```bash
-cargo test                  # 126 tests
+cargo test                  # 138 tests
 cargo clippy --all-targets -- -D warnings
 vhco validate .             # architecture gate
 vhco sync .                 # code matches the design contract

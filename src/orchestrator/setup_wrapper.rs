@@ -1,10 +1,12 @@
 use crate::domain::{BuildKey, CachePolicy, ClosureDecision, Strategy, UncacheableReason};
 use crate::features::closure::{ClosureStore, DepInfoReader};
 use crate::features::materialize::{choose_strategy, FsProbe};
-use crate::features::{cache, closure, invocation, lock};
+use crate::features::roots::RootRegistry;
+use crate::features::{cache, closure, invocation, lock, roots};
 use crate::infra::{
     Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsCapabilityProbe,
-    FsClosureStore, FsDepInfoReader, FsOutputScanner, RealRustc, RustcFlagRegistry,
+    FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsOutputScanner, FsRootRegistry, RealRustc,
+    RustcFlagRegistry,
 };
 use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
@@ -52,7 +54,23 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
 
     let digester = Blake3SourceDigester;
     let normalized = invocation::normalize_arguments(&parsed, &call.args, &digester, &registry);
-    let compiler = CompilerProbe.identify(&rustc);
+    // Identifying the compiler costs ~16.8 ms — measured, and 96% of it is the
+    // `rustc -vV` process spawn rather than hashing the 646 KB binary. The
+    // wrapper is a fresh process per crate, so that was paid once per crate on
+    // every build, hits included. The memo is bound to the binary's
+    // (mtime, size): a rustup update invalidates it.
+    let memo = FsCompilerMemo::new(BundleStoreFs::default_root());
+    let use_memo = std::env::var_os("RUST_CACHE_NO_COMPILER_MEMO").is_none();
+    let compiler = match use_memo.then(|| memo.load(&rustc)).flatten() {
+        Some(identity) => identity,
+        None => {
+            let identity = CompilerProbe.identify(&rustc);
+            if use_memo {
+                memo.save(&rustc, &identity);
+            }
+            identity
+        }
+    };
 
     // PHASE 1 — the fast key: everything except the files the compilation reads.
     let fast_key = invocation::compute_key(&normalized, &compiler, &env_digests());
@@ -100,9 +118,22 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     if closure_known {
         if let Some(manifest) = cache::ports::BundleStore::load_manifest(&store, &key) {
             let plan = cache::plan_restore(&manifest, &parsed.out_dir);
+
+            // Declare that we are reading this entry BEFORE reading it.
+            // Collection reads these declarations and spares what a live build
+            // is using; up to v0.3.2 it pinned nothing, so `gc` could remove an
+            // entry between the manifest load above and the restore below. A
+            // root is not a lock — the collector never blocks us, it declines
+            // to sweep.
+            let roots = FsRootRegistry::new(&BundleStoreFs::default_root());
+            let root = roots::plan_root_registration(std::process::id(), &key.hex, now_unix_ns());
+            RootRegistry::register(&roots, &root);
+            let restored = cache::ports::BundleStore::restore(&store, &plan).is_ok();
+            RootRegistry::unregister(&roots, &root);
+
             // An incomplete entry falls through to a real compile: a damaged cache
             // entry is a miss, never a failure.
-            if cache::ports::BundleStore::restore(&store, &plan).is_ok() {
+            if restored {
                 // A .d file is never cached (it names the producing project's
                 // absolute paths), so write this project's own copy from the
                 // manifest and the invocation's sources. Cargo needs it present
@@ -163,6 +194,14 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     locks.release_token(&token.key);
 
     code
+}
+
+/// Wall-clock nanoseconds, for stamping locks and GC roots.
+fn now_unix_ns() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as i64)
+        .unwrap_or(0)
 }
 
 /// Record which files the compilation just performed actually read.

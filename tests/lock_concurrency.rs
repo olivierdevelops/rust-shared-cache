@@ -67,3 +67,42 @@ fn only_one_contender_wins() {
 
     assert_eq!(winners, 1, "exactly one writer may hold a build key");
 }
+
+// vhco:test lock.acquire_key_lock -- a lock file is never observable EMPTY. An empty body is how an abandoned lock is recognised, so a lock published in two steps (create, then write) lets a racing contender read the gap, judge the lock abandoned, and take a key its owner already holds. Publishing atomically is what makes the reclaim rule safe.
+#[test]
+fn a_held_lock_always_carries_its_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let locks = FileLockManager::new(&root);
+    assert!(acquire_key_lock(&BuildKey::new("owned"), 1, &locks).acquired);
+
+    let body = std::fs::read_to_string(root.join("locks/owned.lock")).expect("lock file exists");
+    assert!(
+        !body.trim().is_empty(),
+        "a held lock must name its owner; an empty one reads as abandoned"
+    );
+    assert!(
+        body.contains("\"pid\""),
+        "the owner record must be complete, got: {body}"
+    );
+}
+
+// vhco:test lock.reclaim_stale -- a lock left by a process that no longer exists is reclaimable, so one killed build cannot make a key permanently unstorable. v0.3.2 wrote an ownerless lock and never recovered from this.
+#[test]
+fn an_abandoned_lock_is_reclaimed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    std::fs::create_dir_all(root.join("locks")).unwrap();
+    // A lock owned by a pid that cannot be running, as a killed build leaves.
+    std::fs::write(
+        root.join("locks/stale.lock"),
+        r#"{"pid":4294967294,"created_unix_ns":0,"hostname":"unknown"}"#,
+    )
+    .unwrap();
+
+    let locks = FileLockManager::new(&root);
+    assert!(
+        acquire_key_lock(&BuildKey::new("stale"), 1, &locks).acquired,
+        "a lock whose owner is gone must not block its key forever"
+    );
+}

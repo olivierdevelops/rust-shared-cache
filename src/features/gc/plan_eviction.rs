@@ -1,11 +1,12 @@
-use crate::domain::{EntryUsage, EvictionPlan, ReachabilitySet};
+use crate::domain::{BuildKey, EntryUsage, EvictionPlan, ReachabilitySet};
 
-// vhco:usecase gc.plan_eviction(entries: Vec<EntryUsage>, reachable: ReachabilitySet, max_bytes: u64, max_age_seconds: i64, now: i64, dry_run: bool) -> EvictionPlan
+// vhco:usecase gc.plan_eviction(entries: Vec<EntryUsage>, reachable: ReachabilitySet, pinned: Vec<BuildKey>, max_bytes: u64, max_age_seconds: i64, now: i64, dry_run: bool) -> EvictionPlan
 // vhco:label Plan which entries to evict
-// vhco:about Decides exactly what to remove to bring the cache under its size and age limits, discarding as little as possible.
+// vhco:about Decides exactly what to remove to bring the cache under its size and age limits, discarding as little as possible — and never an entry a running build is reading.
 pub fn plan_eviction(
     entries: &[EntryUsage],
     reachable: &ReachabilitySet,
+    pinned: &[BuildKey],
     max_bytes: u64,
     max_age_seconds: i64,
     now: i64,
@@ -15,8 +16,15 @@ pub fn plan_eviction(
     let mut freed = 0u64;
     let mut live: Vec<&EntryUsage> = Vec::new();
 
+    // vhco:todo spare-pinned-entries-in-every-pass -- an entry a running build has declared it is restoring must survive age and size eviction too, not merely the unreachable sweep. Marking it "reachable" is not enough: reachability only protects against the first pass, so a pinned entry could still be evicted by the LRU pass and vanish mid-restore. Pinned keys are therefore held out of the candidate set entirely
+    let is_pinned = |key: &BuildKey| pinned.contains(key);
+
     // vhco:todo evict-unreachable-first -- an unreachable entry costs space and can never produce a hit, so it goes before anything reachable is considered
     for entry in entries {
+        if is_pinned(&entry.build_key) {
+            // Not even a candidate: a live reader owns it.
+            continue;
+        }
         if reachable.contains(&entry.build_key) {
             live.push(entry);
         } else {
@@ -40,7 +48,15 @@ pub fn plan_eviction(
 
     // vhco:todo evict-lru-until-under-cap -- evict least-recently-used entries until the total fits the cap, so the cache stays bounded however much is built
     if max_bytes > 0 {
-        let mut total: u64 = live.iter().map(|entry| entry.size).sum();
+        // Pinned entries still occupy space, so they count toward the total even
+        // though they cannot be evicted. Otherwise the cap would be computed
+        // against a smaller cache than exists and evict too little.
+        let pinned_bytes: u64 = entries
+            .iter()
+            .filter(|entry| is_pinned(&entry.build_key))
+            .map(|entry| entry.size)
+            .sum();
+        let mut total: u64 = live.iter().map(|entry| entry.size).sum::<u64>() + pinned_bytes;
         // Oldest first, so the least useful entry is always the next candidate.
         live.sort_by_key(|entry| entry.last_used);
         for entry in &live {

@@ -90,20 +90,38 @@ fn project_name(path: &Path) -> String {
 /// Bring the cache under its size and age limits.
 fn run_gc(dry_run: bool, max_size: &str, older_than_days: i64) -> Result<i32, ObserveError> {
     use crate::features::gc::{mark_reachable, plan_eviction, EntryEnumerator};
-    use crate::infra::FsEntryStore;
+    use crate::features::roots::{filter_live_roots, ProcessLiveness, RootRegistry};
+    use crate::infra::{FsEntryStore, FsRootRegistry, ProcLiveness};
 
     let max_bytes = crate::io::cli::parse_size(max_size)
         .ok_or_else(|| ObserveError::Io(format!("could not parse size: {max_size}")))?;
     let store = FsEntryStore::new(BundleStoreFs::default_root());
     let entries = store.entries();
 
-    // Nothing is pinned here: this is a standalone run, not a build. A build
-    // holds its own per-key lock, which is what keeps a live restore safe.
-    let reachable = mark_reachable(&entries, &[]);
+    // Spare every entry a running build has declared it is reading.
+    //
+    // Until v0.3.2 this passed an empty pin set, with a comment claiming "a
+    // build holds its own per-key lock, which is what keeps a live restore
+    // safe". That was false: the wrapper took its lock only on the store path
+    // after a miss, never on the restore path, so this could delete an entry
+    // between a build's manifest load and its restore.
+    //
+    // A root left by a process that has since exited is ignored, so a crashed
+    // build cannot pin an entry forever — the failure mode a reference count
+    // would have had.
+    let registry = FsRootRegistry::new(&BundleStoreFs::default_root());
+    let live = ProcLiveness.live_pids();
+    let pinned: Vec<crate::domain::BuildKey> =
+        filter_live_roots(&RootRegistry::list(&registry), &live)
+            .into_iter()
+            .map(crate::domain::BuildKey::new)
+            .collect();
+    let reachable = mark_reachable(&entries, &pinned);
     let now = SystemClock.now_unix_public();
     let plan = plan_eviction(
         &entries,
         &reachable,
+        &pinned,
         max_bytes,
         older_than_days.saturating_mul(86_400),
         now,

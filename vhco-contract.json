@@ -118,6 +118,35 @@
       ]
     },
     {
+      "name": "CompilerMemo",
+      "fields": [
+        {
+          "name": "path",
+          "type": "String"
+        },
+        {
+          "name": "mtime_ns",
+          "type": "i64"
+        },
+        {
+          "name": "size",
+          "type": "u64"
+        },
+        {
+          "name": "binary_hash",
+          "type": "String"
+        },
+        {
+          "name": "version",
+          "type": "String"
+        },
+        {
+          "name": "host",
+          "type": "String"
+        }
+      ]
+    },
+    {
       "name": "ContentFingerprint",
       "fields": [
         {
@@ -343,6 +372,23 @@
       ]
     },
     {
+      "name": "GcRoot",
+      "fields": [
+        {
+          "name": "pid",
+          "type": "u32"
+        },
+        {
+          "name": "key",
+          "type": "String"
+        },
+        {
+          "name": "created_unix_ns",
+          "type": "i64"
+        }
+      ]
+    },
+    {
       "name": "HashedArtifact",
       "fields": [
         {
@@ -420,6 +466,32 @@
         {
           "name": "path",
           "type": "PathBuf"
+        }
+      ]
+    },
+    {
+      "name": "LockDecision",
+      "fields": [
+        {
+          "name": "decision",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "LockRecord",
+      "fields": [
+        {
+          "name": "pid",
+          "type": "u32"
+        },
+        {
+          "name": "created_unix_ns",
+          "type": "i64"
+        },
+        {
+          "name": "hostname",
+          "type": "String"
         }
       ]
     },
@@ -1050,6 +1122,10 @@
                 "type": "ReachabilitySet"
               },
               {
+                "name": "pinned",
+                "type": "Vec<BuildKey>"
+              },
+              {
                 "name": "max_bytes",
                 "type": "u64"
               },
@@ -1069,6 +1145,10 @@
             "out": "EvictionPlan",
             "needs": [],
             "todos": [
+              {
+                "id": "spare-pinned-entries-in-every-pass",
+                "todo": "an entry a running build has declared it is restoring must survive age and size eviction too, not merely the unreachable sweep. Marking it reachable is not enough: reachability only protects against the first pass, so a pinned entry could still be evicted by the LRU pass and vanish mid-restore. Pinned keys are held out of the candidate set entirely, while still counting toward the total so the cap is computed against the cache that actually exists"
+              },
               {
                 "id": "evict-unreachable-first",
                 "todo": "evict everything unreachable before touching anything reachable, because unreachable entries cost space and can never produce a hit"
@@ -1400,7 +1480,17 @@
                       {
                         "type": "String"
                       }
-                    ]
+                    ],
+                    "out": "nothing"
+                  },
+                  {
+                    "name": "pause",
+                    "in": [
+                      {
+                        "type": "u64"
+                      }
+                    ],
+                    "out": "nothing"
                   }
                 ]
               }
@@ -1413,6 +1503,52 @@
               {
                 "id": "timeout-degrades",
                 "todo": "after the configured attempts give up and return an unacquired token, so the caller compiles without caching instead of blocking a developer's build indefinitely"
+              },
+              {
+                "id": "back-off-between-attempts",
+                "todo": "wait before retrying, doubling up to a ceiling. Without this the attempt budget is meaningless: v0.3.2 spun 50 times with no pause, which elapses in microseconds while the write it waits for takes hundreds of milliseconds, so a contended lock was reported unavailable before the holder could plausibly finish"
+              }
+            ]
+          },
+          {
+            "name": "reclaim_stale",
+            "label": "Decide whether a held lock can be taken",
+            "in": [
+              {
+                "name": "record",
+                "type": "LockRecord"
+              },
+              {
+                "name": "now_unix_ns",
+                "type": "i64"
+              },
+              {
+                "name": "ttl_seconds",
+                "type": "i64"
+              },
+              {
+                "name": "live_pids",
+                "type": "Vec<u32>"
+              },
+              {
+                "name": "hostname",
+                "type": "String"
+              }
+            ],
+            "out": "LockDecision",
+            "needs": [],
+            "todos": [
+              {
+                "id": "expire-by-age-first",
+                "todo": "a lock older than its time-to-live is reclaimed regardless of who appears to own it. Checked BEFORE the pid, because pids are recycled: a long-dead build's pid can be reused by an unrelated live process, which would otherwise make its lock immortal"
+              },
+              {
+                "id": "respect-foreign-hosts",
+                "todo": "a cache on a shared mount can hold locks taken by other machines. A local pid list says nothing about a process elsewhere, so a foreign lock is left alone and expires only by age"
+              },
+              {
+                "id": "reclaim-when-the-owner-is-gone",
+                "todo": "a lock whose owning process no longer exists was abandoned, most often by a kill between taking it and releasing it. Reclaiming is what stops one interrupted build from permanently blocking a key"
               }
             ]
           }
@@ -1757,6 +1893,61 @@
             ]
           }
         ]
+      },
+      {
+        "name": "roots",
+        "label": "Garbage-collection roots",
+        "about": "Declarations that a running build is reading a cache entry, so collection cannot remove it mid-restore. Advisory rather than a lock: the collector never blocks the builder, and a root whose owner has exited is ignored so a crash cannot pin an entry forever.",
+        "use_cases": [
+          {
+            "name": "plan_root_registration",
+            "label": "Register a build as a reader of an entry",
+            "in": [
+              {
+                "name": "pid",
+                "type": "u32"
+              },
+              {
+                "name": "key",
+                "type": "String"
+              },
+              {
+                "name": "now_unix_ns",
+                "type": "i64"
+              }
+            ],
+            "out": "GcRoot",
+            "needs": [],
+            "todos": [
+              {
+                "id": "name-the-owner-and-the-entry",
+                "todo": "a root records WHICH process is reading WHICH entry, because both halves are needed later: the key says what to spare, and the pid is how a root left by a killed build is recognised as abandoned rather than honoured forever"
+              }
+            ]
+          },
+          {
+            "name": "filter_live_roots",
+            "label": "Keep the roots that still have an owner",
+            "in": [
+              {
+                "name": "roots",
+                "type": "Vec<GcRoot>"
+              },
+              {
+                "name": "live_pids",
+                "type": "Vec<u32>"
+              }
+            ],
+            "out": "Vec<String>",
+            "needs": [],
+            "todos": [
+              {
+                "id": "honour-only-live-owners",
+                "todo": "a root is a promise that some process is mid-restore. When that process is gone the promise is void, and honouring it anyway would be a refcount that never decrements: an entry pinned by a build that died is one the cache can never reclaim"
+              }
+            ]
+          }
+        ]
       }
     ],
     "surfaces": [
@@ -1897,6 +2088,30 @@
       {
         "name": "FsDepInfoReader",
         "about": "Parses rustc dependency-info into the list of files a compile read."
+      },
+      {
+        "name": "compiler_memo_fs",
+        "about": "Remembers a toolchain's identity between wrapper invocations."
+      },
+      {
+        "name": "proc_liveness",
+        "about": "Reports which processes still exist, via kill(pid, 0)."
+      },
+      {
+        "name": "root_registry_fs",
+        "about": "Persists the GC-root declarations a restoring build leaves behind."
+      },
+      {
+        "name": "FsCompilerMemo",
+        "about": "Loads and saves the compiler identity memo, bound to the binary's mtime and size."
+      },
+      {
+        "name": "ProcLiveness",
+        "about": "Whether a pid is still addressable; how an abandoned lock or root is recognised."
+      },
+      {
+        "name": "FsRootRegistry",
+        "about": "One file per (process, entry) declaring a live reader."
       }
     ]
   },
@@ -2313,6 +2528,10 @@
           "type": "ReachabilitySet"
         },
         {
+          "name": "pinned",
+          "type": "Vec<BuildKey>"
+        },
+        {
           "name": "max_bytes",
           "type": "u64"
         },
@@ -2596,39 +2815,60 @@
       "output": "LockToken",
       "handling": [
         {
-          "layer": "receive",
-          "ref": "wrapper",
-          "role": "Your request arrives at the wrapper."
+          "layer": "backoff",
+          "ref": "locks.pause",
+          "role": "1ms doubling to 100ms, so 50 attempts span seconds rather than microseconds"
+        }
+      ]
+    },
+    {
+      "action": "lock.reclaim_stale",
+      "surfaces": [],
+      "triggers": [],
+      "input": [
+        {
+          "name": "record",
+          "type": "LockRecord"
         },
         {
-          "layer": "io.handler",
-          "ref": "io/wrapper handler",
-          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+          "name": "now_unix_ns",
+          "type": "i64"
         },
         {
-          "layer": "io.controller",
-          "ref": "io/wrapper controller",
-          "role": "Checks your request makes sense and turns the result into something to show."
+          "name": "ttl_seconds",
+          "type": "i64"
         },
         {
-          "layer": "io.protocol",
-          "ref": "AcquireKeyLock()",
-          "role": "The exact call for \u201cAcquire a lock for a build key\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "name": "live_pids",
+          "type": "Vec<u32>"
         },
         {
-          "layer": "feature.use_case",
-          "ref": "lock.acquire_key_lock",
-          "role": "The real work for \u201cAcquire a lock for a build key\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "name": "hostname",
+          "type": "String"
+        }
+      ],
+      "through": [],
+      "output": "LockDecision",
+      "handling": [
+        {
+          "layer": "age",
+          "ref": "now - created",
+          "role": "compare against the ttl in nanoseconds"
         },
         {
-          "layer": "port",
-          "ref": "LockManager",
-          "role": "It uses LockManager (a plug-in chosen in the orchestrator) to reach the outside world."
+          "layer": "host",
+          "ref": "compare",
+          "role": "only a lock taken on THIS machine can be judged by this machine's process table"
         },
         {
-          "layer": "respond",
-          "ref": "LockToken",
-          "role": "The result travels back up and is shown to you."
+          "layer": "liveness",
+          "ref": "live_pids.contains",
+          "role": "the owner is gone => the lock is ours to take"
+        },
+        {
+          "layer": "wait",
+          "ref": "return",
+          "role": "a live owner within its ttl genuinely holds the lock"
         }
       ]
     },
@@ -2959,6 +3199,63 @@
           "layer": "respond",
           "ref": "MachineSummary",
           "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "roots.filter_live_roots",
+      "surfaces": [],
+      "triggers": [],
+      "input": [
+        {
+          "name": "roots",
+          "type": "Vec<GcRoot>"
+        },
+        {
+          "name": "live_pids",
+          "type": "Vec<u32>"
+        }
+      ],
+      "through": [],
+      "output": "Vec<String>",
+      "handling": [
+        {
+          "layer": "filter",
+          "ref": "live_pids.contains",
+          "role": "drop every root whose owner has exited; those files are swept separately"
+        },
+        {
+          "layer": "collect",
+          "ref": "map",
+          "role": "the surviving keys are exactly what collection must not remove"
+        }
+      ]
+    },
+    {
+      "action": "roots.plan_root_registration",
+      "surfaces": [],
+      "triggers": [],
+      "input": [
+        {
+          "name": "pid",
+          "type": "u32"
+        },
+        {
+          "name": "key",
+          "type": "String"
+        },
+        {
+          "name": "now_unix_ns",
+          "type": "i64"
+        }
+      ],
+      "through": [],
+      "output": "GcRoot",
+      "handling": [
+        {
+          "layer": "build",
+          "ref": "GcRoot",
+          "role": "the declaration written before the restore begins and removed when it completes"
         }
       ]
     }

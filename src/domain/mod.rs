@@ -6,6 +6,7 @@ pub mod duplication;
 pub mod error;
 pub mod gc;
 pub mod invocation;
+pub mod lock;
 pub mod manifest;
 pub mod materialization;
 pub mod observation;
@@ -26,6 +27,7 @@ pub use invocation::{
     Extern, FlagArity, FlagOrdering, FlagSpec, InputDigest, LibPath, NormalizedInvocation,
     OutputRole, ParsedInvocation,
 };
+pub use lock::{CompilerMemo, GcRoot, LockDecision, LockRecord};
 pub use manifest::{Manifest, OutputFile, Placement, RestorePlan, StorePlan};
 pub use materialization::{FsCapabilities, Strategy};
 pub use observation::{Observation, ObservationId};
