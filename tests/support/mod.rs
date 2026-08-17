@@ -99,3 +99,61 @@ pub fn artifact(
         },
     }
 }
+
+use rust_shared_cache::domain::FlagSpec;
+use rust_shared_cache::features::invocation::{FlagRegistry, SourceDigester};
+use rust_shared_cache::features::lock::LockManager;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// The real rustc flag set, so parser tests exercise production behaviour.
+pub struct TestRegistry;
+
+impl FlagRegistry for TestRegistry {
+    fn lookup(&self, flag: &str) -> Option<FlagSpec> {
+        rust_shared_cache::infra::RustcFlagRegistry::new().lookup(flag)
+    }
+}
+
+/// Digests a path by hashing the path string, so tests need no real files.
+pub struct PathDigester;
+
+impl SourceDigester for PathDigester {
+    fn digest(&self, path: &std::path::Path) -> Option<ContentHash> {
+        Some(ContentHash::new(
+            blake3::hash(path.to_string_lossy().as_bytes())
+                .to_hex()
+                .to_string(),
+        ))
+    }
+}
+
+/// Digests every path to one fixed value, so two projects' paths look identical.
+pub struct ConstantDigester;
+
+impl SourceDigester for ConstantDigester {
+    fn digest(&self, _path: &std::path::Path) -> Option<ContentHash> {
+        Some(ContentHash::new("constant"))
+    }
+}
+
+/// Grants the lock a fixed number of times, then refuses.
+pub struct CountingLocks {
+    pub remaining: AtomicU32,
+}
+
+impl CountingLocks {
+    pub fn new(grants: u32) -> Self {
+        CountingLocks {
+            remaining: AtomicU32::new(grants),
+        }
+    }
+}
+
+impl LockManager for CountingLocks {
+    fn try_acquire(&self, _key: &str) -> bool {
+        self.remaining
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+    }
+    fn release(&self, _key: &str) {}
+}

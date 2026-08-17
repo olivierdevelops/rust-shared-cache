@@ -267,6 +267,296 @@
           "type": "String"
         }
       ]
+    },
+    {
+      "name": "BuildKey",
+      "fields": [
+        {
+          "name": "hex",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "UncacheableReason",
+      "fields": [
+        {
+          "name": "reason",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "KeyDecision",
+      "fields": [
+        {
+          "name": "cacheable",
+          "type": "bool"
+        },
+        {
+          "name": "reason",
+          "type": "Option<UncacheableReason>"
+        }
+      ]
+    },
+    {
+      "name": "CompilerIdentity",
+      "fields": [
+        {
+          "name": "binary_hash",
+          "type": "String"
+        },
+        {
+          "name": "version",
+          "type": "String"
+        },
+        {
+          "name": "host",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "FlagSpec",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "arity",
+          "type": "FlagArity"
+        }
+      ]
+    },
+    {
+      "name": "FlagArity",
+      "fields": [
+        {
+          "name": "takes_value",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "OutputRole",
+      "fields": [
+        {
+          "name": "role",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "ParsedInvocation",
+      "fields": [
+        {
+          "name": "is_probe",
+          "type": "bool"
+        },
+        {
+          "name": "crate_name",
+          "type": "String"
+        },
+        {
+          "name": "crate_types",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "emit",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "extra_filename",
+          "type": "String"
+        },
+        {
+          "name": "metadata",
+          "type": "String"
+        },
+        {
+          "name": "out_dir",
+          "type": "PathBuf"
+        },
+        {
+          "name": "sources",
+          "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "externs",
+          "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "has_incremental",
+          "type": "bool"
+        },
+        {
+          "name": "unknown_flags",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "target",
+          "type": "Option<String>"
+        }
+      ]
+    },
+    {
+      "name": "InputDigest",
+      "fields": [
+        {
+          "name": "role",
+          "type": "String"
+        },
+        {
+          "name": "hash",
+          "type": "ContentHash"
+        }
+      ]
+    },
+    {
+      "name": "NormalizedInvocation",
+      "fields": [
+        {
+          "name": "tokens",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "inputs",
+          "type": "Vec<InputDigest>"
+        }
+      ]
+    },
+    {
+      "name": "OutputFile",
+      "fields": [
+        {
+          "name": "role",
+          "type": "OutputRole"
+        },
+        {
+          "name": "relative_name",
+          "type": "String"
+        },
+        {
+          "name": "size",
+          "type": "u64"
+        },
+        {
+          "name": "mode",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "Manifest",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "u32"
+        },
+        {
+          "name": "build_key",
+          "type": "BuildKey"
+        },
+        {
+          "name": "crate_name",
+          "type": "String"
+        },
+        {
+          "name": "outputs",
+          "type": "Vec<OutputFile>"
+        }
+      ]
+    },
+    {
+      "name": "StorePlan",
+      "fields": [
+        {
+          "name": "build_key",
+          "type": "BuildKey"
+        },
+        {
+          "name": "files",
+          "type": "Vec<OutputFile>"
+        }
+      ]
+    },
+    {
+      "name": "RestorePlan",
+      "fields": [
+        {
+          "name": "build_key",
+          "type": "BuildKey"
+        },
+        {
+          "name": "placements",
+          "type": "Vec<Placement>"
+        }
+      ]
+    },
+    {
+      "name": "Placement",
+      "fields": [
+        {
+          "name": "relative_name",
+          "type": "String"
+        },
+        {
+          "name": "destination",
+          "type": "PathBuf"
+        },
+        {
+          "name": "mode",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "VerifyVerdict",
+      "fields": [
+        {
+          "name": "identical",
+          "type": "bool"
+        },
+        {
+          "name": "first_divergence",
+          "type": "Option<String>"
+        }
+      ]
+    },
+    {
+      "name": "CachePolicy",
+      "fields": [
+        {
+          "name": "cache_project_crates",
+          "type": "bool"
+        },
+        {
+          "name": "cache_dependencies",
+          "type": "bool"
+        },
+        {
+          "name": "minimum_compile_time_ms",
+          "type": "u64"
+        },
+        {
+          "name": "read_only",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "LockToken",
+      "fields": [
+        {
+          "name": "key",
+          "type": "String"
+        },
+        {
+          "name": "acquired",
+          "type": "bool"
+        }
+      ]
     }
   ],
   "definition": {
@@ -479,6 +769,386 @@
             ]
           }
         ]
+      },
+      {
+        "name": "invocation",
+        "label": "Compiler invocation understanding",
+        "about": "Parse, classify, normalize and key a rustc invocation. Refusal comes first: anything not fully understood is uncacheable.",
+        "use_cases": [
+          {
+            "name": "parse_invocation",
+            "label": "Parse a rustc invocation",
+            "in": [
+              {
+                "name": "argv",
+                "type": "Vec<String>"
+              }
+            ],
+            "out": "ParsedInvocation",
+            "needs": [
+              {
+                "name": "FlagRegistry",
+                "functions": [
+                  {
+                    "name": "lookup",
+                    "in": [
+                      {
+                        "type": "String"
+                      }
+                    ],
+                    "out": "Option<FlagSpec>"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "detect-probe",
+                "todo": "an invocation carrying -vV, any --print, or reading source from stdin is a capability probe Cargo parses; mark it a probe so it is always passed through and never cached"
+              },
+              {
+                "id": "allowlist-flags",
+                "todo": "match every flag against the known-flag registry and collect any that are unrecognised, because a flag we cannot interpret may change the output and must force the whole invocation uncacheable"
+              },
+              {
+                "id": "extract-roles",
+                "todo": "pull crate name, crate types, emit set, -C metadata, -C extra-filename, --out-dir, --extern paths and source paths into typed fields, and record whether -C incremental was present"
+              }
+            ]
+          },
+          {
+            "name": "classify_invocation",
+            "label": "Classify and apply policy",
+            "in": [
+              {
+                "name": "parsed",
+                "type": "ParsedInvocation"
+              },
+              {
+                "name": "policy",
+                "type": "CachePolicy"
+              },
+              {
+                "name": "cargo_home",
+                "type": "PathBuf"
+              }
+            ],
+            "out": "KeyDecision",
+            "needs": [],
+            "todos": [
+              {
+                "id": "reject-probe",
+                "todo": "a probe invocation is uncacheable, reported as such rather than as a failure"
+              },
+              {
+                "id": "reject-unknown-flags",
+                "todo": "any unrecognised flag makes the invocation uncacheable; we never guess that a flag we do not know is irrelevant"
+              },
+              {
+                "id": "reject-incremental",
+                "todo": "-C incremental means Cargo is managing mutable per-project compiler state, which the design keeps project-local, so such invocations are never cached"
+              },
+              {
+                "id": "classify-origin",
+                "todo": "decide dependency versus workspace-local by whether the crate source lives under the Cargo home registry or git checkout directories"
+              },
+              {
+                "id": "apply-policy",
+                "todo": "apply the configured policy: dependencies cached by default, workspace-local crates not, so the crates that change constantly and carry the highest false-hit risk are excluded"
+              }
+            ]
+          },
+          {
+            "name": "normalize_arguments",
+            "label": "Normalize an invocation for keying",
+            "in": [
+              {
+                "name": "parsed",
+                "type": "ParsedInvocation"
+              },
+              {
+                "name": "argv",
+                "type": "Vec<String>"
+              }
+            ],
+            "out": "NormalizedInvocation",
+            "needs": [
+              {
+                "name": "SourceDigester",
+                "functions": [
+                  {
+                    "name": "digest",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "Option<ContentHash>"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "strip-absolute-paths",
+                "todo": "drop --out-dir, -L and the path half of every --extern from the token stream, because those are absolute and project-specific and would make two projects compiling identical code produce different keys"
+              },
+              {
+                "id": "drop-diagnostic-flags",
+                "todo": "drop --error-format, --json and --diagnostic-width, which change how messages are rendered but never change the emitted artifacts"
+              },
+              {
+                "id": "hash-source-closure",
+                "todo": "digest every source path the invocation names so the key follows the actual bytes being compiled rather than the path they sit at"
+              },
+              {
+                "id": "hash-extern-inputs",
+                "todo": "digest each --extern artifact's contents, so a dependency rebuilt differently produces a different key even though its path is unchanged"
+              },
+              {
+                "id": "canonical-order",
+                "todo": "sort the surviving tokens into a canonical order so a reordered but equivalent command line yields the same key"
+              },
+              {
+                "id": "keep-out-dir-unless-remapped",
+                "todo": "with debug information enabled rustc embeds the output directory into the artifact, so unless the caller passed --remap-path-prefix the output directory is a real compilation input and must remain in the key; dropping it would let one project's bytes be served to another as a false hit"
+              },
+              {
+                "id": "normalize-remap-prefix",
+                "todo": "for --remap-path-prefix keep only the destination the path is remapped onto, never the project-specific path it is remapped from; the flag exists precisely to make outputs identical across projects, so keying on its left-hand side would defeat the sharing it enables"
+              },
+              {
+                "id": "pair-flag-with-value",
+                "todo": "when a flag's value arrives as a separate argv token, fold it into the same normalized token; keeping only the flag name would let -C opt-level=0 and -C opt-level=3 share a build key, which is a false hit"
+              }
+            ]
+          },
+          {
+            "name": "compute_key",
+            "label": "Compute the build key",
+            "in": [
+              {
+                "name": "normalized",
+                "type": "NormalizedInvocation"
+              },
+              {
+                "name": "compiler",
+                "type": "CompilerIdentity"
+              },
+              {
+                "name": "env",
+                "type": "Vec<InputDigest>"
+              }
+            ],
+            "out": "BuildKey",
+            "needs": [],
+            "todos": [
+              {
+                "id": "bind-schema-version",
+                "todo": "start the digest with the cache schema version so that changing the keying logic itself invalidates every previously stored entry instead of silently reusing entries keyed by older rules"
+              },
+              {
+                "id": "fold-compiler",
+                "todo": "fold in the compiler binary hash, its version string and the host triple, because the same source compiled by a different rustc is a different compilation"
+              },
+              {
+                "id": "fold-inputs",
+                "todo": "fold in the canonical token stream, every input digest and the environment allowlist, in a length-prefixed way so no two different input sets can produce the same byte sequence"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "cache",
+        "label": "Cache storage and verification",
+        "about": "Decide what to store, plan restores, and prove a hit is byte-identical to a real compile.",
+        "use_cases": [
+          {
+            "name": "plan_store",
+            "label": "Plan how to store outputs",
+            "in": [
+              {
+                "name": "key",
+                "type": "BuildKey"
+              },
+              {
+                "name": "parsed",
+                "type": "ParsedInvocation"
+              },
+              {
+                "name": "produced",
+                "type": "Vec<OutputFile>"
+              }
+            ],
+            "out": "StorePlan",
+            "needs": [],
+            "todos": [
+              {
+                "id": "capture-emit-set",
+                "todo": "include every file the emit set implies the compiler produced, because a restore missing one of them will not satisfy Cargo and the hit becomes worthless"
+              },
+              {
+                "id": "relative-names",
+                "todo": "record each output under its file name only, never an absolute path, so the same entry can be restored into any project's out directory"
+              },
+              {
+                "id": "exclude-dep-info",
+                "todo": "never cache a .d dependency-info file: it records absolute paths into the producing project's target directory, so restoring it into another project would hand Cargo dependency data naming a directory that project does not own. Cargo regenerates it cheaply."
+              }
+            ]
+          },
+          {
+            "name": "plan_restore",
+            "label": "Plan how to restore a hit",
+            "in": [
+              {
+                "name": "manifest",
+                "type": "Manifest"
+              },
+              {
+                "name": "out_dir",
+                "type": "PathBuf"
+              }
+            ],
+            "out": "RestorePlan",
+            "needs": [],
+            "todos": [
+              {
+                "id": "reconstruct-paths",
+                "todo": "rebuild each output's destination by joining the current out directory with the stored relative name, so cached artifacts land exactly where this invocation expects them"
+              },
+              {
+                "id": "preserve-mode",
+                "todo": "carry the stored file mode into the placement, because an executable that loses its executable bit breaks the build that depends on it"
+              }
+            ]
+          },
+          {
+            "name": "decide_cacheability",
+            "label": "Decide whether to store a result",
+            "in": [
+              {
+                "name": "decision",
+                "type": "KeyDecision"
+              },
+              {
+                "name": "elapsed_ms",
+                "type": "u64"
+              },
+              {
+                "name": "policy",
+                "type": "CachePolicy"
+              }
+            ],
+            "out": "bool",
+            "needs": [],
+            "todos": [
+              {
+                "id": "honour-decision",
+                "todo": "never store a result the classifier already ruled uncacheable"
+              },
+              {
+                "id": "threshold-skip",
+                "todo": "skip storing an invocation that compiled faster than the configured minimum, because hashing and writing it costs more than simply recompiling it"
+              },
+              {
+                "id": "respect-read-only",
+                "todo": "in read-only mode consume the cache but never write to it, so a CI job can share a warmed cache without mutating it"
+              }
+            ]
+          },
+          {
+            "name": "verify_hit",
+            "label": "Verify a hit against a real compile",
+            "in": [
+              {
+                "name": "restored",
+                "type": "Vec<OutputFile>"
+              },
+              {
+                "name": "restored_bytes",
+                "type": "Vec<Vec<u8>>"
+              },
+              {
+                "name": "recompiled",
+                "type": "Vec<OutputFile>"
+              },
+              {
+                "name": "recompiled_bytes",
+                "type": "Vec<Vec<u8>>"
+              }
+            ],
+            "out": "VerifyVerdict",
+            "needs": [],
+            "todos": [
+              {
+                "id": "compare-file-set",
+                "todo": "the restored and recompiled output sets must name the same files; a difference in the set is itself a divergence"
+              },
+              {
+                "id": "compare-bytes",
+                "todo": "compare every output byte for byte and report the first file that differs, because this is the only empirical check that the key captured every input"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "lock",
+        "label": "Build key locking",
+        "about": "One writer per build key, degrading to an uncached build rather than blocking.",
+        "use_cases": [
+          {
+            "name": "acquire_key_lock",
+            "label": "Acquire a lock for a build key",
+            "in": [
+              {
+                "name": "key",
+                "type": "BuildKey"
+              },
+              {
+                "name": "attempts",
+                "type": "u32"
+              }
+            ],
+            "out": "LockToken",
+            "needs": [
+              {
+                "name": "LockManager",
+                "functions": [
+                  {
+                    "name": "try_acquire",
+                    "in": [
+                      {
+                        "type": "String"
+                      }
+                    ],
+                    "out": "bool"
+                  },
+                  {
+                    "name": "release",
+                    "in": [
+                      {
+                        "type": "String"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "exclusive-per-key",
+                "todo": "take an exclusive lock named by the build key so two concurrent builds cannot write the same entry at once"
+              },
+              {
+                "id": "timeout-degrades",
+                "todo": "after the configured attempts give up and return an unacquired token, so the caller compiles without caching instead of blocking a developer's build indefinitely"
+              }
+            ]
+          }
+        ]
       }
     ],
     "surfaces": [
@@ -492,6 +1162,20 @@
           "observe.record_observation",
           "observe.summarize_machine"
         ]
+      },
+      {
+        "name": "wrapper",
+        "kind": "cli",
+        "calls": [
+          "cache.decide_cacheability",
+          "cache.plan_restore",
+          "cache.plan_store",
+          "invocation.classify_invocation",
+          "invocation.compute_key",
+          "invocation.normalize_arguments",
+          "invocation.parse_invocation",
+          "lock.acquire_key_lock"
+        ]
       }
     ],
     "infra": [
@@ -499,7 +1183,16 @@
         "name": "blake3_hasher"
       },
       {
+        "name": "bundle_store_fs"
+      },
+      {
         "name": "cargo_runner"
+      },
+      {
+        "name": "compiler_probe"
+      },
+      {
+        "name": "file_lock"
       },
       {
         "name": "fs_artifact_lister"
@@ -508,13 +1201,34 @@
         "name": "observation_db"
       },
       {
+        "name": "output_scanner"
+      },
+      {
+        "name": "real_rustc"
+      },
+      {
+        "name": "rustc_flag_registry"
+      },
+      {
+        "name": "source_digester"
+      },
+      {
         "name": "system_clock"
       },
       {
         "name": "Blake3Hasher"
       },
       {
+        "name": "BundleStoreFs"
+      },
+      {
         "name": "CargoRunner"
+      },
+      {
+        "name": "CompilerProbe"
+      },
+      {
+        "name": "FileLockManager"
       },
       {
         "name": "FsArtifactLister"
@@ -523,11 +1237,480 @@
         "name": "ObservationDb"
       },
       {
+        "name": "FsOutputScanner"
+      },
+      {
+        "name": "RealRustc"
+      },
+      {
+        "name": "RustcFlagRegistry"
+      },
+      {
+        "name": "Blake3SourceDigester"
+      },
+      {
         "name": "SystemClock"
       }
     ]
   },
   "flows": [
+    {
+      "action": "cache.decide_cacheability",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "decision",
+          "type": "KeyDecision"
+        },
+        {
+          "name": "elapsed_ms",
+          "type": "u64"
+        },
+        {
+          "name": "policy",
+          "type": "CachePolicy"
+        }
+      ],
+      "output": "bool",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "DecideCacheability()",
+          "role": "The exact call for \u201cDecide whether to store a result\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "cache.decide_cacheability",
+          "role": "The real work for \u201cDecide whether to store a result\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "bool",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "cache.plan_restore",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "manifest",
+          "type": "Manifest"
+        },
+        {
+          "name": "out_dir",
+          "type": "PathBuf"
+        }
+      ],
+      "output": "RestorePlan",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "PlanRestore()",
+          "role": "The exact call for \u201cPlan how to restore a hit\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "cache.plan_restore",
+          "role": "The real work for \u201cPlan how to restore a hit\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "RestorePlan",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "cache.plan_store",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "key",
+          "type": "BuildKey"
+        },
+        {
+          "name": "parsed",
+          "type": "ParsedInvocation"
+        },
+        {
+          "name": "produced",
+          "type": "Vec<OutputFile>"
+        }
+      ],
+      "output": "StorePlan",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "PlanStore()",
+          "role": "The exact call for \u201cPlan how to store outputs\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "cache.plan_store",
+          "role": "The real work for \u201cPlan how to store outputs\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "StorePlan",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "cache.verify_hit",
+      "input": [
+        {
+          "name": "restored",
+          "type": "Vec<OutputFile>"
+        },
+        {
+          "name": "restored_bytes",
+          "type": "Vec<Vec<u8>>"
+        },
+        {
+          "name": "recompiled",
+          "type": "Vec<OutputFile>"
+        },
+        {
+          "name": "recompiled_bytes",
+          "type": "Vec<Vec<u8>>"
+        }
+      ],
+      "output": "VerifyVerdict",
+      "handling": [
+        {
+          "layer": "feature.use_case",
+          "ref": "cache.verify_hit",
+          "role": "The real work for \u201cVerify a hit against a real compile\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "VerifyVerdict",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "invocation.classify_invocation",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "parsed",
+          "type": "ParsedInvocation"
+        },
+        {
+          "name": "policy",
+          "type": "CachePolicy"
+        },
+        {
+          "name": "cargo_home",
+          "type": "PathBuf"
+        }
+      ],
+      "output": "KeyDecision",
+      "handling": [
+        {
+          "layer": "Without",
+          "ref": "an output directory we cannot restore anything, so there is nothing to cache.",
+          "role": "",
+          "lane": "an output directory we cannot restore anything, so there is nothing to cache"
+        }
+      ]
+    },
+    {
+      "action": "invocation.compute_key",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "normalized",
+          "type": "NormalizedInvocation"
+        },
+        {
+          "name": "compiler",
+          "type": "CompilerIdentity"
+        },
+        {
+          "name": "env",
+          "type": "Vec<InputDigest>"
+        }
+      ],
+      "output": "BuildKey",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "ComputeKey()",
+          "role": "The exact call for \u201cCompute the build key\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "invocation.compute_key",
+          "role": "The real work for \u201cCompute the build key\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "BuildKey",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "invocation.normalize_arguments",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "parsed",
+          "type": "ParsedInvocation"
+        },
+        {
+          "name": "argv",
+          "type": "Vec<String>"
+        }
+      ],
+      "through": [
+        "SourceDigester"
+      ],
+      "output": "NormalizedInvocation",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "NormalizeArguments()",
+          "role": "The exact call for \u201cNormalize an invocation for keying\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "invocation.normalize_arguments",
+          "role": "The real work for \u201cNormalize an invocation for keying\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "port",
+          "ref": "SourceDigester",
+          "role": "It uses SourceDigester (a plug-in chosen in the orchestrator) to reach the outside world."
+        },
+        {
+          "layer": "respond",
+          "ref": "NormalizedInvocation",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "invocation.parse_invocation",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "argv",
+          "type": "Vec<String>"
+        }
+      ],
+      "through": [
+        "FlagRegistry"
+      ],
+      "output": "ParsedInvocation",
+      "handling": [
+        {
+          "layer": "The",
+          "ref": "crate root and any further inputs are the code being compiled.",
+          "role": "",
+          "lane": "crate root and any further inputs are the code being compiled"
+        }
+      ]
+    },
+    {
+      "action": "lock.acquire_key_lock",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "key",
+          "type": "BuildKey"
+        },
+        {
+          "name": "attempts",
+          "type": "u32"
+        }
+      ],
+      "through": [
+        "LockManager"
+      ],
+      "output": "LockToken",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "AcquireKeyLock()",
+          "role": "The exact call for \u201cAcquire a lock for a build key\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "lock.acquire_key_lock",
+          "role": "The real work for \u201cAcquire a lock for a build key\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "port",
+          "ref": "LockManager",
+          "role": "It uses LockManager (a plug-in chosen in the orchestrator) to reach the outside world."
+        },
+        {
+          "layer": "respond",
+          "ref": "LockToken",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
     {
       "action": "observe.analyze_duplication",
       "surfaces": [

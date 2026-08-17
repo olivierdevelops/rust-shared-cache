@@ -1,6 +1,6 @@
 [package]
 name = "rust-shared-cache"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Global compilation caching and content deduplication for Cargo — Milestone 1: artifact observer"
 license = "MIT OR Apache-2.0"
@@ -12,6 +12,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "cargo-shared-cache"
 path = "src/orchestrator/main.rs"
+
+[[bin]]
+name = "rust-cache-rustc"
+path = "src/orchestrator/wrapper_main.rs"
 
 [dependencies]
 blake3 = "1"

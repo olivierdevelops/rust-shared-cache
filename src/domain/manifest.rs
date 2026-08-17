@@ -1,0 +1,51 @@
+use super::cache_key::BuildKey;
+use super::invocation::OutputRole;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+// vhco:domain OutputFile { role: OutputRole; relative_name: String; size: u64; mode: u32 }
+// vhco:about One file a compilation produced, named relatively so it can be restored into any project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputFile {
+    pub role: OutputRole,
+    pub relative_name: String,
+    pub size: u64,
+    pub mode: u32,
+}
+
+// vhco:domain Manifest { schema_version: u32; build_key: BuildKey; crate_name: String; outputs: Vec<OutputFile> }
+// vhco:about The record of one cached compilation. Written last when storing, so its presence implies its files exist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Manifest {
+    pub schema_version: u32,
+    pub build_key: BuildKey,
+    pub crate_name: String,
+    pub outputs: Vec<OutputFile>,
+}
+
+// vhco:domain StorePlan { build_key: BuildKey; files: Vec<OutputFile> }
+// vhco:about What to write into the cache for one compilation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorePlan {
+    pub build_key: BuildKey,
+    pub crate_name: String,
+    pub files: Vec<OutputFile>,
+    pub source_dir: PathBuf,
+}
+
+// vhco:domain Placement { relative_name: String; destination: PathBuf; mode: u32 }
+// vhco:about Where one cached file must land in this project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    pub relative_name: String,
+    pub destination: PathBuf,
+    pub mode: u32,
+}
+
+// vhco:domain RestorePlan { build_key: BuildKey; placements: Vec<Placement> }
+// vhco:about Where every file of a cache hit must be written for this invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestorePlan {
+    pub build_key: BuildKey,
+    pub placements: Vec<Placement>,
+}

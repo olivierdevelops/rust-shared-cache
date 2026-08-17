@@ -1,9 +1,64 @@
-# Manual — rust-shared-cache v0.1.0
+# Manual — rust-shared-cache v0.2.0
 
-**Version:** 0.1.0 (artifact observer)
-**This version measures; it does not cache.**
+**Version:** 0.2.0 (artifact observer + exact invocation cache)
 
-## Commands
+v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
+
+## Caching builds (v0.2)
+
+The cache works through Cargo's `RUSTC_WRAPPER`:
+
+```bash
+export RUSTC_WRAPPER=/path/to/rust-cache-rustc
+cargo build                       # dependencies are cached and restored
+```
+
+| Environment variable | Effect |
+|---|---|
+| `RUST_CACHE_VERBOSE=1` | Report each `hit`, `miss` and `uncacheable` decision |
+| `RUST_CACHE_VERIFY=1` | Recompile every hit and byte-compare it; fail loudly on divergence |
+| `RUST_CACHE_READ_ONLY=1` | Consume the cache but never write to it (for CI) |
+| `RUST_CACHE_DISABLE=1` | Bypass the cache entirely; behave as bare rustc |
+
+### What is cached, and what is not
+
+| Kind | Cached | Why |
+|---|---|---|
+| Registry and git dependencies | **Yes** | Stable, expensive, shared between projects |
+| Workspace-local crates | No | They change constantly; Cargo's incremental mode already covers them |
+| Units built with `-C incremental` | No | Mutable per-project compiler state |
+| Capability probes (`-vV`, `--print`) | No | Not compilations |
+| Invocations with an unrecognised flag | No | A flag we cannot interpret may change the output, so we refuse to guess |
+| Compilations faster than 250 ms | No | Hashing costs more than recompiling |
+| `.d` dependency-info files | No | They record absolute paths; regenerated per project on restore |
+
+Every refusal is reported with a typed reason under `RUST_CACHE_VERBOSE=1`.
+
+### Cross-project sharing requires path remapping
+
+With debug information enabled, rustc embeds the output directory into compiled artifacts, so two
+projects compiling identical source produce **different bytes** (see INC-2026-0001). The cache keys
+on the output directory unless you remap paths:
+
+```bash
+export RUSTFLAGS="--remap-path-prefix=$PWD=/build"
+```
+
+Each project must remap **its own root** onto the **same** destination string. Without it, caching
+still works and still helps — it is confined to one project, which covers `cargo clean` and
+branch-switch rebuilds (measured 5.7×–6.3× faster).
+
+### Verifying correctness
+
+```bash
+RUST_CACHE_VERIFY=1 cargo build
+```
+
+Every hit is recompiled into a scratch directory and compared byte for byte. A divergence means the
+build key missed an input; the wrapper prints `CACHE DIVERGENCE` and exits non-zero. Measured on the
+v0.2.0 release: **38 hits verified, 0 divergences.**
+
+## Observation commands
 
 ### `cargo shared-cache observe`
 

@@ -11,9 +11,28 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.1.0 — artifact observer
+## Status: v0.2.0 — exact invocation cache
 
-**This version does not cache anything and does not speed up any build.** It measures.
+**v0.2 makes builds faster.** It caches rustc invocations and restores them on later builds.
+v0.1's observer is still present and still measures duplication.
+
+| Measured on release | Result |
+|---|---|
+| Rebuild speedup after `cargo clean` | **5.68× / 6.31×** (two projects, n=5 median) |
+| Overhead when nothing hits | **+3.5% / +4.1%** (threshold: ≤5%) |
+| Cache hits recompiled and byte-compared | **38 verified, 0 divergences** |
+
+```bash
+export RUSTC_WRAPPER=/path/to/rust-cache-rustc
+cargo build
+```
+
+Cross-project sharing additionally needs `--remap-path-prefix`, because rustc embeds the output
+directory into artifacts under debug info — see INC-2026-0001.
+
+### The observer (v0.1, still available)
+
+The observer measures duplication without changing any build.
 
 The observer runs a real `cargo build`, hashes every artifact it produces, and reports how much of
 that content is duplicated across the projects on your machine. That measurement is what decides
@@ -85,8 +104,8 @@ Each milestone is gated on a measured result, not on green tests:
 
 | Version | Milestone | Gate |
 |---|---|---|
-| **v0.1** | **Artifact observer** | **E4: duplication ≥ 20% — passed at 32.2%** |
-| v0.2 | Exact rustc invocation cache (`RUSTC_WRAPPER`) | Speedup demonstrated; zero byte-divergences under `--verify-cache-hit` |
+| v0.1 | Artifact observer | E4: duplication ≥ 20% — **passed at 32.2%** |
+| **v0.2** | **Exact rustc invocation cache** | **Speedup 5.7–6.3×; 0 divergences — passed** |
 | v0.3 | Content-addressed object store | Realized dedup within 10 points of E4's potential |
 | v0.4 | Hard-link / reflink materialization | Union physical disk < 90% of stock |
 
@@ -104,7 +123,7 @@ Full design: PROPOSAL-2026-0001.
 ## Development
 
 ```bash
-cargo test                  # 31 tests
+cargo test                  # 86 tests
 cargo clippy --all-targets -- -D warnings
 vhco validate .             # architecture gate
 vhco sync .                 # code matches the design contract

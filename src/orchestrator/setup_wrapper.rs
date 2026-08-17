@@ -1,0 +1,266 @@
+use crate::domain::{BuildKey, CachePolicy, UncacheableReason};
+use crate::features::{cache, invocation, lock};
+use crate::infra::{
+    Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsOutputScanner,
+    RealRustc, RustcFlagRegistry,
+};
+use crate::io::wrapper::WrapperInvocation;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+// vhco:surface wrapper kind cli calls invocation.parse_invocation, invocation.classify_invocation, invocation.normalize_arguments, invocation.compute_key, cache.plan_store, cache.plan_restore, cache.decide_cacheability, lock.acquire_key_lock
+// vhco:about The RUSTC_WRAPPER composition root. Adapters are built here and handed to the pure use cases as ports.
+
+// vhco:trigger wrapper invocation/parse_invocation = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper invocation/classify_invocation = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper invocation/normalize_arguments = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper invocation/compute_key = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper cache/plan_restore = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper cache/plan_store = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper cache/decide_cacheability = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper lock/acquire_key_lock = RUSTC_WRAPPER=rust-cache-rustc cargo build
+pub fn run_wrapper(argv: &[String]) -> i32 {
+    let Some(call) = WrapperInvocation::from_argv(argv) else {
+        eprintln!("rust-cache-rustc: expected a rustc path");
+        return 1;
+    };
+    let rustc = PathBuf::from(&call.rustc);
+
+    // Caching disabled entirely: behave exactly like the bare compiler.
+    if std::env::var_os("RUST_CACHE_DISABLE").is_some() {
+        return passthrough(&rustc, &call.args);
+    }
+
+    let registry = RustcFlagRegistry::new();
+    let parsed = invocation::parse_invocation(&call.args, &registry);
+
+    let policy = CachePolicy {
+        read_only: std::env::var_os("RUST_CACHE_READ_ONLY").is_some(),
+        ..CachePolicy::default()
+    };
+    let cargo_home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let decision = invocation::classify_invocation(&parsed, &policy, &cargo_home);
+
+    if !decision.cacheable {
+        record_skip(decision.reason);
+        return passthrough(&rustc, &call.args);
+    }
+
+    let digester = Blake3SourceDigester;
+    let normalized = invocation::normalize_arguments(&parsed, &call.args, &digester);
+    let compiler = CompilerProbe.identify(&rustc);
+    let key = invocation::compute_key(&normalized, &compiler, &env_digests());
+
+    let store = BundleStoreFs::new(BundleStoreFs::default_root());
+
+    // Try a hit first.
+    if let Some(manifest) = cache::ports::BundleStore::load_manifest(&store, &key) {
+        let plan = cache::plan_restore(&manifest, &parsed.out_dir);
+        // An incomplete entry falls through to a real compile: a damaged cache
+        // entry is a miss, never a failure.
+        if cache::ports::BundleStore::restore(&store, &plan).is_ok() {
+            // A .d file is never cached (it names the producing project's
+            // absolute paths), so write this project's own copy from the
+            // manifest and the invocation's sources. Cargo needs it present
+            // for the emit set to be satisfied.
+            write_dep_info(&parsed, &manifest);
+            report("hit", &parsed.crate_name);
+            if std::env::var_os("RUST_CACHE_VERIFY").is_some() {
+                return verify_against_real_compile(&rustc, &call, &parsed, &key);
+            }
+            return 0;
+        }
+    }
+
+    // Miss: compile for real, then consider storing the result.
+    let started = Instant::now();
+    let code = passthrough(&rustc, &call.args);
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    if code != 0 {
+        return code;
+    }
+
+    report("miss", &parsed.crate_name);
+    let store_decision = cache::decide_cacheability(&decision, elapsed_ms, &policy);
+    if !store_decision.store {
+        record_skip(store_decision.reason);
+        return code;
+    }
+
+    let locks = FileLockManager::new(&BundleStoreFs::default_root());
+    let token = lock::acquire_key_lock(&key, 50, &locks);
+    if !token.acquired {
+        // Another process is writing this entry; ours simply is not stored.
+        return code;
+    }
+
+    let scanner = FsOutputScanner;
+    let produced =
+        cache::ports::OutputScanner::scan(&scanner, &parsed.out_dir, &parsed.extra_filename);
+    let plan = cache::plan_store(&key, &parsed, &produced);
+    if let Err(error) = cache::ports::BundleStore::store(&store, &plan) {
+        eprintln!("rust-cache-rustc: could not store entry: {error}");
+    }
+    locks.release_token(&token.key);
+
+    code
+}
+
+/// Recreate the `--emit=dep-info` file for a restored unit.
+///
+/// The format is `make`-style: each output path, then a colon, then the source
+/// files it depends on. Both halves are known here — outputs from the manifest,
+/// sources from this invocation — so the file can be written correctly for THIS
+/// project rather than restored from the one that produced the cache entry.
+fn write_dep_info(parsed: &crate::domain::ParsedInvocation, manifest: &crate::domain::Manifest) {
+    if !parsed.emit.iter().any(|emit| emit == "dep-info") {
+        return;
+    }
+    let sources: Vec<String> = parsed
+        .sources
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect();
+    if sources.is_empty() {
+        return;
+    }
+
+    let mut text = String::new();
+    for output in &manifest.outputs {
+        let path = parsed.out_dir.join(&output.relative_name);
+        text.push_str(&format!("{}: {}\n", path.display(), sources.join(" ")));
+    }
+    // rustc also names the dep-info file itself as a target.
+    let dep_name = format!("{}{}.d", manifest.crate_name, parsed.extra_filename);
+    let dep_path = parsed.out_dir.join(&dep_name);
+    text.push_str(&format!("{}: {}\n", dep_path.display(), sources.join(" ")));
+    text.push('\n');
+    for source in &sources {
+        text.push_str(&format!("{source}:\n"));
+    }
+
+    let _ = std::fs::write(&dep_path, text);
+}
+
+/// Run the real compiler, forwarding everything unchanged.
+fn passthrough(rustc: &Path, args: &[String]) -> i32 {
+    match RealRustc.run(rustc, args) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("rust-cache-rustc: could not execute rustc: {error}");
+            1
+        }
+    }
+}
+
+/// `--verify-cache-hit`: recompile into a scratch directory and byte-compare.
+/// This is the only empirical proof that the key captured every input.
+fn verify_against_real_compile(
+    rustc: &Path,
+    call: &WrapperInvocation,
+    parsed: &crate::domain::ParsedInvocation,
+    key: &BuildKey,
+) -> i32 {
+    let scratch = std::env::temp_dir().join(format!("rust-cache-verify-{}", key.short()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    if std::fs::create_dir_all(&scratch).is_err() {
+        return 0;
+    }
+
+    let mut args = call.args.clone();
+    redirect_out_dir(&mut args, &scratch);
+    if passthrough(rustc, &args) != 0 {
+        let _ = std::fs::remove_dir_all(&scratch);
+        return 0;
+    }
+
+    let scanner = FsOutputScanner;
+    let restored =
+        cache::ports::OutputScanner::scan(&scanner, &parsed.out_dir, &parsed.extra_filename);
+    let recompiled = cache::ports::OutputScanner::scan(&scanner, &scratch, &parsed.extra_filename);
+    let restored_bytes = read_all(&parsed.out_dir, &restored);
+    let recompiled_bytes = read_all(&scratch, &recompiled);
+
+    let verdict = cache::verify_hit(&restored, &restored_bytes, &recompiled, &recompiled_bytes);
+    let _ = std::fs::remove_dir_all(&scratch);
+
+    if !verdict.identical {
+        eprintln!(
+            "rust-cache-rustc: CACHE DIVERGENCE for {} ({}): {}",
+            parsed.crate_name,
+            key.short(),
+            verdict.first_divergence.unwrap_or_default()
+        );
+        // A divergence means the key is incomplete. Fail loudly: this is a
+        // correctness alarm, never a warning to be logged and ignored.
+        return 101;
+    }
+    0
+}
+
+fn redirect_out_dir(args: &mut [String], scratch: &Path) {
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == "--out-dir" && index + 1 < args.len() {
+            args[index + 1] = scratch.to_string_lossy().to_string();
+            return;
+        }
+        if let Some(rest) = args[index].strip_prefix("--out-dir=") {
+            let _ = rest;
+            args[index] = format!("--out-dir={}", scratch.display());
+            return;
+        }
+        index += 1;
+    }
+}
+
+fn read_all(dir: &Path, files: &[crate::domain::OutputFile]) -> Vec<Vec<u8>> {
+    files
+        .iter()
+        .map(|file| std::fs::read(dir.join(&file.relative_name)).unwrap_or_default())
+        .collect()
+}
+
+/// Environment inputs that affect compilation and must enter the key.
+fn env_digests() -> Vec<crate::domain::InputDigest> {
+    // Deliberately NOT here: CARGO_PKG_NAME and CARGO_PKG_VERSION. Cargo sets
+    // those to the package being built, so including them would key every
+    // dependency to its consumer and destroy cross-project reuse — the whole
+    // point of the cache. The crate's own identity is already covered by its
+    // source digest and by -C metadata in the token stream.
+    const KEYS: &[&str] = &["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_BOOTSTRAP"];
+    KEYS.iter()
+        .filter_map(|name| {
+            let value = std::env::var(name).ok()?;
+            Some(crate::domain::InputDigest {
+                role: (*name).to_string(),
+                hash: crate::domain::ContentHash::new(
+                    blake3::hash(value.as_bytes()).to_hex().to_string(),
+                ),
+            })
+        })
+        .collect()
+}
+
+/// Report a hit or miss when the caller asked for verbose output.
+fn report(kind: &str, crate_name: &str) {
+    if std::env::var_os("RUST_CACHE_VERBOSE").is_some() {
+        eprintln!("rust-cache-rustc: {kind} {crate_name}");
+    }
+}
+
+fn record_skip(reason: Option<UncacheableReason>) {
+    if std::env::var_os("RUST_CACHE_VERBOSE").is_some() {
+        if let Some(reason) = reason {
+            eprintln!("rust-cache-rustc: uncacheable ({})", reason.label());
+        }
+    }
+}
+
+impl FileLockManager {
+    fn release_token(&self, key: &str) {
+        crate::features::lock::LockManager::release(self, key);
+    }
+}

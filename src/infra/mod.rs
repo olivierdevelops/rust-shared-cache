@@ -1,11 +1,25 @@
 pub mod blake3_hasher;
+pub mod bundle_store_fs;
 pub mod cargo_runner;
+pub mod compiler_probe;
+pub mod file_lock;
 pub mod fs_artifact_lister;
 pub mod observation_db;
+pub mod output_scanner;
+pub mod real_rustc;
+pub mod rustc_flag_registry;
+pub mod source_digester;
 pub mod system_clock;
 
 pub use blake3_hasher::Blake3Hasher;
+pub use bundle_store_fs::BundleStoreFs;
 pub use cargo_runner::CargoRunner;
+pub use compiler_probe::CompilerProbe;
+pub use file_lock::FileLockManager;
 pub use fs_artifact_lister::FsArtifactLister;
 pub use observation_db::ObservationDb;
+pub use output_scanner::FsOutputScanner;
+pub use real_rustc::RealRustc;
+pub use rustc_flag_registry::RustcFlagRegistry;
+pub use source_digester::Blake3SourceDigester;
 pub use system_clock::SystemClock;

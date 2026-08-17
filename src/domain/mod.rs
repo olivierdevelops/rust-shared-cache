@@ -1,15 +1,25 @@
 pub mod artifact;
+pub mod cache_key;
 pub mod cargo_message;
 pub mod duplication;
 pub mod error;
+pub mod invocation;
+pub mod manifest;
 pub mod observation;
+pub mod policy;
 
 pub use artifact::{
     ArtifactKind, ArtifactRef, ContentHash, FileIdentity, HashedArtifact, HashedFile,
 };
+pub use cache_key::{BuildKey, CompilerIdentity, KeyDecision, UncacheableReason};
 pub use cargo_message::CargoMessage;
 pub use duplication::{
     ContentFingerprint, DuplicationReport, KindBreakdown, MachineSummary, PackageDuplication,
 };
 pub use error::ObserveError;
+pub use invocation::{
+    FlagArity, FlagSpec, InputDigest, NormalizedInvocation, OutputRole, ParsedInvocation,
+};
+pub use manifest::{Manifest, OutputFile, Placement, RestorePlan, StorePlan};
 pub use observation::{Observation, ObservationId};
+pub use policy::{CachePolicy, LockToken, VerifyVerdict};
