@@ -212,3 +212,116 @@ fn walk_manifests(root: &Path) -> usize {
     }
     count
 }
+
+// vhco:test gc.plan_eviction -- a dry-run collection deletes nothing on disk
+#[test]
+fn gc_dry_run_deletes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let app = dir.path().join("app");
+    project(
+        &app,
+        "app",
+        "clap = { version = \"4\", features = [\"derive\"] }",
+    );
+    assert!(build(&app, &cache, &[]).success);
+
+    let before = walk_manifests(&cache);
+    assert!(before > 0, "the cache must have entries to collect");
+
+    let output = Command::new(cli())
+        .args(["gc", "--dry-run", "--max-size", "1"])
+        .env("XDG_CACHE_HOME", &cache)
+        .output()
+        .expect("gc");
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("dry run"),
+        "a dry run must say so"
+    );
+    assert_eq!(
+        walk_manifests(&cache),
+        before,
+        "a dry run must not remove anything"
+    );
+}
+
+// vhco:test gc.plan_eviction -- a real collection with a tiny cap empties the cache
+#[test]
+fn gc_evicts_to_meet_the_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let app = dir.path().join("app");
+    project(
+        &app,
+        "app",
+        "clap = { version = \"4\", features = [\"derive\"] }",
+    );
+    assert!(build(&app, &cache, &[]).success);
+    assert!(walk_manifests(&cache) > 0);
+
+    let output = Command::new(cli())
+        .args(["gc", "--max-size", "1", "--older-than-days", "0"])
+        .env("XDG_CACHE_HOME", &cache)
+        .output()
+        .expect("gc");
+    assert!(output.status.success());
+    assert_eq!(walk_manifests(&cache), 0, "the cap must be met");
+}
+
+// vhco:test doctor.diagnose_cache -- doctor reports the filesystem facts that decide whether the cache can work
+#[test]
+fn doctor_reports_the_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let output = Command::new(cli())
+        .arg("doctor")
+        .env("XDG_CACHE_HOME", &cache)
+        .output()
+        .expect("doctor");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("filesystem"), "got: {stdout}");
+    assert!(stdout.contains("materialization"), "got: {stdout}");
+}
+
+// vhco:test invocation.compute_key -- two projects sharing a dependency reuse ONE cache entry when paths are remapped; a per-project RUSTFLAGS must not split the key
+#[test]
+fn remapped_projects_share_one_cache_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let first = dir.path().join("first");
+    let second = dir.path().join("second");
+    let dependency = "clap = { version = \"4\", features = [\"derive\"] }";
+    project(&first, "first", dependency);
+    project(&second, "second", dependency);
+
+    let remap_first = format!("--remap-path-prefix={}=/build", first.display());
+    let remap_second = format!("--remap-path-prefix={}=/build", second.display());
+
+    assert!(build(&first, &cache, &[("RUSTFLAGS", &remap_first)]).success);
+    let entries_after_first = walk_manifests(&cache);
+    assert!(entries_after_first > 0);
+
+    let second_build = build(&second, &cache, &[("RUSTFLAGS", &remap_second)]);
+    assert!(second_build.success);
+
+    assert!(
+        count(&second_build.stderr, ": hit") > 0,
+        "the second project must reuse the first's entries:\n{}",
+        second_build.stderr
+    );
+    assert_eq!(
+        walk_manifests(&cache),
+        entries_after_first,
+        "a per-project RUSTFLAGS must not create a second set of entries"
+    );
+}
+
+fn cli() -> PathBuf {
+    let mut path = std::env::current_exe().unwrap();
+    path.pop();
+    if path.ends_with("deps") {
+        path.pop();
+    }
+    path.join("cargo-shared-cache")
+}

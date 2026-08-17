@@ -11,7 +11,7 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.2.0 — exact invocation cache
+## Status: v0.3.0 — link materialization and garbage collection
 
 **v0.2 makes builds faster.** It caches rustc invocations and restores them on later builds.
 v0.1's observer is still present and still measures duplication.
@@ -21,6 +21,7 @@ v0.1's observer is still present and still measures duplication.
 | Rebuild speedup after `cargo clean` | **5.68× / 6.31×** (two projects, n=5 median) |
 | Overhead when nothing hits | **+3.5% / +4.1%** (threshold: ≤5%) |
 | Cache hits recompiled and byte-compared | **38 verified, 0 divergences** |
+| **Total physical disk, 3 projects sharing a dependency** | **−22.1%** vs stock Cargo |
 
 ```bash
 export RUSTC_WRAPPER=/path/to/rust-cache-rustc
@@ -105,9 +106,10 @@ Each milestone is gated on a measured result, not on green tests:
 | Version | Milestone | Gate |
 |---|---|---|
 | v0.1 | Artifact observer | E4: duplication ≥ 20% — **passed at 32.2%** |
-| **v0.2** | **Exact rustc invocation cache** | **Speedup 5.7–6.3×; 0 divergences — passed** |
-| v0.3 | Content-addressed object store | Realized dedup within 10 points of E4's potential |
-| v0.4 | Hard-link / reflink materialization | Union physical disk < 90% of stock |
+| v0.2 | Exact rustc invocation cache | Speedup 5.7–6.3×; 0 divergences — **passed** |
+| **v0.3** | **Link materialization, GC, doctor** | **Union disk −22.1% — passed** |
+| — | Content-addressed object store | **Deferred** — RPT-2026-0002 found 0% of duplication needs it |
+
 
 Full design: PROPOSAL-2026-0001.
 
@@ -123,7 +125,7 @@ Full design: PROPOSAL-2026-0001.
 ## Development
 
 ```bash
-cargo test                  # 86 tests
+cargo test                  # 112 tests
 cargo clippy --all-targets -- -D warnings
 vhco validate .             # architecture gate
 vhco sync .                 # code matches the design contract

@@ -29,6 +29,20 @@ pub enum Command {
     Stats,
     /// Report the observer's environment and store health.
     Doctor,
+    /// Remove cache entries to bring the cache under its size and age limits.
+    Gc {
+        /// Report what would be removed without removing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Maximum total cache size, e.g. 20GB. Zero disables the size limit.
+        #[arg(long, default_value = "30GB")]
+        max_size: String,
+        /// Evict entries unused for longer than this many days. Zero disables.
+        #[arg(long, default_value_t = 90)]
+        older_than_days: i64,
+    },
 }
 
-pub use report_render::{human_bytes, render_machine_summary, render_report};
+pub use report_render::{
+    human_bytes, parse_size, render_doctor, render_gc, render_machine_summary, render_report,
+};

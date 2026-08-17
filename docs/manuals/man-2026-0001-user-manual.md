@@ -1,6 +1,6 @@
-# Manual — rust-shared-cache v0.2.0
+# Manual — rust-shared-cache v0.3.0
 
-**Version:** 0.2.0 (artifact observer + exact invocation cache)
+**Version:** 0.3.0 (observer + invocation cache + link materialization and garbage collection)
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -19,6 +19,52 @@ cargo build                       # dependencies are cached and restored
 | `RUST_CACHE_VERIFY=1` | Recompile every hit and byte-compare it; fail loudly on divergence |
 | `RUST_CACHE_READ_ONLY=1` | Consume the cache but never write to it (for CI) |
 | `RUST_CACHE_DISABLE=1` | Bypass the cache entirely; behave as bare rustc |
+| `RUST_CACHE_MATERIALIZE=` | Force `hardlink`, `reflink` or `copy` instead of automatic selection |
+
+### Disk sharing (v0.3)
+
+Restored artifacts are placed into `target/` by **hard link** where possible, so the bytes exist once
+on disk no matter how many projects use them. Measured across three projects sharing a dependency:
+**22.1% less total physical disk** than stock Cargo, counting the global cache.
+
+Selection is automatic and probed, never assumed:
+
+| Order | Strategy | When |
+|---|---|---|
+| 1 | hard link | cache and `target/` are on one device — consumes no extra blocks |
+| 2 | reflink | filesystem supports copy-on-write (btrfs, XFS) |
+| 3 | copy | always available |
+
+**One consequence to know about:** a hard-linked artifact shares an inode with a read-only cache
+object, so a tool that rewrites an artifact *in place* gets a permission error rather than silently
+corrupting the copy every other project sees. That is the safe failure. If your pipeline rewrites
+artifacts, use `RUST_CACHE_MATERIALIZE=copy`. `cargo shared-cache doctor` warns about this whenever
+hard links are active.
+
+### Bounding the cache
+
+```bash
+cargo shared-cache gc --dry-run                      # report only, deletes nothing
+cargo shared-cache gc --max-size 20GB
+cargo shared-cache gc --older-than-days 30
+```
+
+Collection removes unreachable entries first, then entries older than the age limit, then the
+least-recently-used until the size cap is met — and stops as soon as it is, so nothing is discarded
+that did not have to be. `--dry-run` produces the identical plan without deleting anything.
+
+### Diagnosing
+
+```bash
+cargo shared-cache doctor
+```
+
+```
+cache directory     /home/you/.cache/rust-cache
+filesystem          same-device=true hardlink=true reflink=false
+materialization     hardlink
+entries             3 (39.6 MiB)
+```
 
 ### What is cached, and what is not
 

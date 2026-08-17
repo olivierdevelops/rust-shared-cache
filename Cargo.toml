@@ -1,6 +1,6 @@
 [package]
 name = "rust-shared-cache"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Global compilation caching and content deduplication for Cargo — Milestone 1: artifact observer"
 license = "MIT OR Apache-2.0"
@@ -25,6 +25,9 @@ clap = { version = "4", features = ["derive"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 anyhow = "1"
 thiserror = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

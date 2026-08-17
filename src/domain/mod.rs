@@ -3,8 +3,10 @@ pub mod cache_key;
 pub mod cargo_message;
 pub mod duplication;
 pub mod error;
+pub mod gc;
 pub mod invocation;
 pub mod manifest;
+pub mod materialization;
 pub mod observation;
 pub mod policy;
 
@@ -17,9 +19,11 @@ pub use duplication::{
     ContentFingerprint, DuplicationReport, KindBreakdown, MachineSummary, PackageDuplication,
 };
 pub use error::ObserveError;
+pub use gc::{DoctorReport, EntryUsage, EvictionPlan, GcReport, ReachabilitySet};
 pub use invocation::{
     FlagArity, FlagSpec, InputDigest, NormalizedInvocation, OutputRole, ParsedInvocation,
 };
 pub use manifest::{Manifest, OutputFile, Placement, RestorePlan, StorePlan};
+pub use materialization::{FsCapabilities, Strategy};
 pub use observation::{Observation, ObservationId};
 pub use policy::{CachePolicy, LockToken, VerifyVerdict};

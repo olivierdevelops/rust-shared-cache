@@ -347,11 +347,12 @@ dependencies = [
 
 [[package]]
 name = "rust-shared-cache"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "blake3",
  "clap",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

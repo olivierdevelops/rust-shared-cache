@@ -1,8 +1,9 @@
-use crate::domain::{BuildKey, CachePolicy, UncacheableReason};
+use crate::domain::{BuildKey, CachePolicy, Strategy, UncacheableReason};
+use crate::features::materialize::{choose_strategy, FsProbe};
 use crate::features::{cache, invocation, lock};
 use crate::infra::{
-    Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsOutputScanner,
-    RealRustc, RustcFlagRegistry,
+    Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsCapabilityProbe,
+    FsOutputScanner, RealRustc, RustcFlagRegistry,
 };
 use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
@@ -53,7 +54,17 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     let compiler = CompilerProbe.identify(&rustc);
     let key = invocation::compute_key(&normalized, &compiler, &env_digests());
 
-    let store = BundleStoreFs::new(BundleStoreFs::default_root());
+    // Choose how restored files are placed. Probing costs two syscalls and a
+    // scratch file, and it is the difference between one physical copy serving
+    // every project and one copy per project.
+    let root = BundleStoreFs::default_root();
+    let requested = std::env::var("RUST_CACHE_MATERIALIZE")
+        .ok()
+        .and_then(|value| Strategy::parse(&value))
+        .unwrap_or(Strategy::Auto);
+    let capabilities = FsCapabilityProbe.capabilities(&root, &parsed.out_dir);
+    let strategy = choose_strategy(&capabilities, requested);
+    let store = BundleStoreFs::with_strategy(root, strategy);
 
     // Try a hit first.
     if let Some(manifest) = cache::ports::BundleStore::load_manifest(&store, &key) {
@@ -234,14 +245,43 @@ fn env_digests() -> Vec<crate::domain::InputDigest> {
     KEYS.iter()
         .filter_map(|name| {
             let value = std::env::var(name).ok()?;
+            let normalized = normalize_env_value(&value);
             Some(crate::domain::InputDigest {
                 role: (*name).to_string(),
                 hash: crate::domain::ContentHash::new(
-                    blake3::hash(value.as_bytes()).to_hex().to_string(),
+                    blake3::hash(normalized.as_bytes()).to_hex().to_string(),
                 ),
             })
         })
         .collect()
+}
+
+/// Apply the same remap normalization to environment values as to the argument
+/// stream.
+///
+/// `RUSTFLAGS` typically carries `--remap-path-prefix=<this project>=/build`,
+/// whose left-hand side is necessarily project-specific. Hashing it verbatim
+/// gives every project a different key for an identical compilation — defeating
+/// the sharing the flag exists to enable. Only the destination is kept, exactly
+/// as `normalize_arguments` does for the same flag on the command line.
+fn normalize_env_value(value: &str) -> String {
+    // CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f rather than spaces.
+    let separator = if value.contains('\u{1f}') {
+        '\u{1f}'
+    } else {
+        ' '
+    };
+    value
+        .split(separator)
+        .map(|token| match token.strip_prefix("--remap-path-prefix=") {
+            Some(mapping) => match mapping.rsplit_once('=') {
+                Some((_from, to)) => format!("--remap-path-prefix-to={to}"),
+                None => token.to_string(),
+            },
+            None => token.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(&separator.to_string())
 }
 
 /// Report a hit or miss when the caller asked for verbose output.

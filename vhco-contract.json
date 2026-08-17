@@ -557,6 +557,125 @@
           "type": "bool"
         }
       ]
+    },
+    {
+      "name": "Strategy",
+      "fields": [
+        {
+          "name": "strategy",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "FsCapabilities",
+      "fields": [
+        {
+          "name": "same_device",
+          "type": "bool"
+        },
+        {
+          "name": "hardlink",
+          "type": "bool"
+        },
+        {
+          "name": "reflink",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "ReachabilitySet",
+      "fields": [
+        {
+          "name": "keys",
+          "type": "Vec<BuildKey>"
+        }
+      ]
+    },
+    {
+      "name": "EvictionPlan",
+      "fields": [
+        {
+          "name": "evict",
+          "type": "Vec<BuildKey>"
+        },
+        {
+          "name": "freed_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "dry_run",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "EntryUsage",
+      "fields": [
+        {
+          "name": "build_key",
+          "type": "BuildKey"
+        },
+        {
+          "name": "size",
+          "type": "u64"
+        },
+        {
+          "name": "last_used",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "GcReport",
+      "fields": [
+        {
+          "name": "scanned",
+          "type": "usize"
+        },
+        {
+          "name": "evicted",
+          "type": "usize"
+        },
+        {
+          "name": "freed_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "dry_run",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "DoctorReport",
+      "fields": [
+        {
+          "name": "cache_dir",
+          "type": "PathBuf"
+        },
+        {
+          "name": "capabilities",
+          "type": "FsCapabilities"
+        },
+        {
+          "name": "strategy",
+          "type": "Strategy"
+        },
+        {
+          "name": "entry_count",
+          "type": "usize"
+        },
+        {
+          "name": "total_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "warnings",
+          "type": "Vec<String>"
+        }
+      ]
     }
   ],
   "definition": {
@@ -1145,6 +1264,265 @@
               {
                 "id": "timeout-degrades",
                 "todo": "after the configured attempts give up and return an unacquired token, so the caller compiles without caching instead of blocking a developer's build indefinitely"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "materialize",
+        "label": "Artifact materialization",
+        "about": "Place cached artifacts into a project's target directory by hard link, reflink or copy, so shared bytes exist once on disk.",
+        "use_cases": [
+          {
+            "name": "choose_strategy",
+            "label": "Choose a materialization strategy",
+            "in": [
+              {
+                "name": "capabilities",
+                "type": "FsCapabilities"
+              },
+              {
+                "name": "requested",
+                "type": "Strategy"
+              }
+            ],
+            "out": "Strategy",
+            "needs": [
+              {
+                "name": "FsProbe",
+                "functions": [
+                  {
+                    "name": "capabilities",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      },
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "FsCapabilities"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "honour-explicit-request",
+                "todo": "when the user names a strategy, use it if the filesystem can support it, because an explicit choice is usually made to work around a tool that cannot cope with the default"
+              },
+              {
+                "id": "prefer-hardlink",
+                "todo": "in automatic mode prefer a hard link when the cache and the target directory sit on one device, since it consumes no additional blocks at all"
+              },
+              {
+                "id": "then-reflink",
+                "todo": "otherwise prefer a reflink where the filesystem supports copy-on-write, which shares blocks until one side is written"
+              },
+              {
+                "id": "always-fall-back-to-copy",
+                "todo": "fall back to a plain copy whenever neither is available, so materialization can never fail for want of a filesystem feature"
+              }
+            ]
+          },
+          {
+            "name": "materialize_file",
+            "label": "Materialize one cached file",
+            "in": [
+              {
+                "name": "strategy",
+                "type": "Strategy"
+              },
+              {
+                "name": "source",
+                "type": "PathBuf"
+              },
+              {
+                "name": "destination",
+                "type": "PathBuf"
+              }
+            ],
+            "out": "Strategy",
+            "needs": [
+              {
+                "name": "FsLinker",
+                "functions": [
+                  {
+                    "name": "hardlink",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      },
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "bool"
+                  },
+                  {
+                    "name": "reflink",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      },
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "bool"
+                  },
+                  {
+                    "name": "copy",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      },
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "bool"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "attempt-chosen",
+                "todo": "attempt the chosen strategy first and report which one actually succeeded, so the caller and doctor can tell what the filesystem really did rather than what was requested"
+              },
+              {
+                "id": "degrade-on-failure",
+                "todo": "if the chosen strategy fails at runtime fall back down the chain to copy rather than failing the build; a cross-device link or an exhausted link count must never break a compile"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "gc",
+        "label": "Cache garbage collection",
+        "about": "Bound the cache by size and age using reachability and least-recent-use, never refcounts.",
+        "use_cases": [
+          {
+            "name": "mark_reachable",
+            "label": "Mark reachable entries",
+            "in": [
+              {
+                "name": "entries",
+                "type": "Vec<EntryUsage>"
+              },
+              {
+                "name": "pinned",
+                "type": "Vec<BuildKey>"
+              }
+            ],
+            "out": "ReachabilitySet",
+            "needs": [],
+            "todos": [
+              {
+                "id": "trace-not-refcount",
+                "todo": "derive reachability by tracing the entries that exist right now, never by maintaining a reference count; a build killed midway would leave a refcount permanently wrong and unrepairable without a full scan"
+              },
+              {
+                "id": "pin-in-use",
+                "todo": "treat any key a live build has pinned as reachable, so collection can never delete an entry a running compile is restoring from"
+              }
+            ]
+          },
+          {
+            "name": "plan_eviction",
+            "label": "Plan which entries to evict",
+            "in": [
+              {
+                "name": "entries",
+                "type": "Vec<EntryUsage>"
+              },
+              {
+                "name": "reachable",
+                "type": "ReachabilitySet"
+              },
+              {
+                "name": "max_bytes",
+                "type": "u64"
+              },
+              {
+                "name": "max_age_seconds",
+                "type": "i64"
+              },
+              {
+                "name": "now",
+                "type": "i64"
+              },
+              {
+                "name": "dry_run",
+                "type": "bool"
+              }
+            ],
+            "out": "EvictionPlan",
+            "needs": [],
+            "todos": [
+              {
+                "id": "evict-unreachable-first",
+                "todo": "evict everything unreachable before touching anything reachable, because unreachable entries cost space and can never produce a hit"
+              },
+              {
+                "id": "evict-by-age",
+                "todo": "then evict reachable entries older than the age limit, since an entry unused for months is unlikely to be worth its space"
+              },
+              {
+                "id": "evict-lru-until-under-cap",
+                "todo": "then evict least-recently-used entries until the total is under the size cap, so the cache stays bounded no matter how much is built"
+              },
+              {
+                "id": "never-exceed-need",
+                "todo": "stop as soon as the cap is met so no entry is discarded that did not have to be"
+              },
+              {
+                "id": "dry-run-is-inert",
+                "todo": "in dry-run mode produce the identical plan but mark it so the caller performs no deletion; a dry run a user cannot trust is worse than none"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "doctor",
+        "label": "Cache diagnostics",
+        "about": "Report the facts that decide whether the cache can work at all.",
+        "use_cases": [
+          {
+            "name": "diagnose_cache",
+            "label": "Diagnose the cache",
+            "in": [
+              {
+                "name": "capabilities",
+                "type": "FsCapabilities"
+              },
+              {
+                "name": "strategy",
+                "type": "Strategy"
+              },
+              {
+                "name": "entries",
+                "type": "Vec<EntryUsage>"
+              }
+            ],
+            "out": "DoctorReport",
+            "needs": [],
+            "todos": [
+              {
+                "id": "report-capabilities",
+                "todo": "report the probed filesystem capabilities and the strategy actually selected, because a user seeing no disk saving needs to know whether links were even possible"
+              },
+              {
+                "id": "warn-hardlink-readonly",
+                "todo": "when hard links are in use, warn that artifacts in the target directory share an inode with an immutable cache object, so a tool that rewrites an artifact in place will get a permission error rather than silently corrupting the shared copy"
+              },
+              {
+                "id": "summarise-usage",
+                "todo": "summarise entry count and total size so the user can see whether garbage collection is keeping the cache within its cap"
               }
             ]
           }

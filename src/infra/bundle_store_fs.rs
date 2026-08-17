@@ -1,5 +1,6 @@
-use crate::domain::{BuildKey, Manifest, RestorePlan, StorePlan};
+use crate::domain::{BuildKey, Manifest, RestorePlan, StorePlan, Strategy};
 use crate::features::cache::BundleStore;
+use crate::features::materialize::materialize_file;
 use std::path::{Path, PathBuf};
 
 // vhco:infra BundleStoreFs -- cached compilation outputs on disk
@@ -7,11 +8,22 @@ use std::path::{Path, PathBuf};
 // vhco:about Milestone 2 stores whole bundles. Content-addressed objects arrive in Milestone 3; the store interface is shaped so that change stays internal.
 pub struct BundleStoreFs {
     root: PathBuf,
+    /// How restored files are placed. Hard links make one physical copy serve
+    /// every project; copy is the always-available fallback.
+    strategy: Strategy,
 }
 
 impl BundleStoreFs {
     pub fn new(root: PathBuf) -> Self {
-        BundleStoreFs { root }
+        BundleStoreFs {
+            root,
+            strategy: Strategy::Copy,
+        }
+    }
+
+    /// Materialize restored files with this strategy.
+    pub fn with_strategy(root: PathBuf, strategy: Strategy) -> Self {
+        BundleStoreFs { root, strategy }
     }
 
     pub fn default_root() -> PathBuf {
@@ -100,16 +112,42 @@ impl BundleStore for BundleStoreFs {
             }
         }
 
+        let linker = crate::infra::FsMaterializer;
         for placement in &plan.placements {
             let source = files_dir.join(&placement.relative_name);
             if let Some(parent) = placement.destination.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            std::fs::copy(&source, &placement.destination).map_err(|e| e.to_string())?;
-            set_mode(&placement.destination, placement.mode);
+            let used = materialize_file(self.strategy, &source, &placement.destination, &linker)
+                .ok_or_else(|| format!("could not materialize {}", placement.relative_name))?;
+            // A hard link shares the cache object's inode, so its mode is the
+            // object's and must not be rewritten -- doing so would change the
+            // permissions of the shared copy every other project sees.
+            if used != Strategy::Hardlink {
+                set_mode(&placement.destination, placement.mode);
+            }
+            // Cargo decides freshness by comparing an artifact's mtime against
+            // its fingerprint. A hard link carries the cache object's original
+            // mtime, which predates the fingerprint Cargo is about to write, so
+            // without this the unit is judged stale and rebuilt -- silently
+            // discarding the hit. Touching the shared inode updates the cache
+            // object too, which is harmless: mtime is not part of any build key.
+            touch(&placement.destination);
         }
         Ok(())
     }
+}
+
+/// Set a file's modification time to now.
+fn touch(path: &Path) {
+    let now = std::time::SystemTime::now();
+    let _ = std::fs::File::open(path).and_then(|file| {
+        file.set_times(
+            std::fs::FileTimes::new()
+                .set_accessed(now)
+                .set_modified(now),
+        )
+    });
 }
 
 #[cfg(unix)]

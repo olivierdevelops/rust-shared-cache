@@ -108,3 +108,72 @@ pub fn render_machine_summary(summary: &MachineSummary) -> String {
     ));
     out
 }
+
+use crate::domain::{DoctorReport, GcReport};
+
+/// Parse a human size such as `20GB`, `512MiB` or a bare byte count.
+pub fn parse_size(text: &str) -> Option<u64> {
+    let trimmed = text.trim();
+    let split = trimmed
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(split);
+    let value: f64 = number.parse().ok()?;
+    let multiplier = match unit.trim().to_ascii_lowercase().as_str() {
+        "" | "b" => 1.0,
+        "kb" => 1_000.0,
+        "kib" | "k" => 1024.0,
+        "mb" => 1_000_000.0,
+        "mib" | "m" => 1024.0 * 1024.0,
+        "gb" => 1_000_000_000.0,
+        "gib" | "g" => 1024.0 * 1024.0 * 1024.0,
+        "tb" => 1_000_000_000_000.0,
+        "tib" | "t" => 1024.0_f64.powi(4),
+        _ => return None,
+    };
+    Some((value * multiplier) as u64)
+}
+
+pub fn render_gc(report: &GcReport) -> String {
+    let verb = if report.dry_run {
+        "would remove"
+    } else {
+        "removed"
+    };
+    format!(
+        "garbage collection: scanned {} entries, {verb} {} ({}){}\n",
+        report.scanned,
+        report.evicted,
+        human_bytes(report.freed_bytes),
+        if report.dry_run {
+            " — dry run, nothing was deleted"
+        } else {
+            ""
+        }
+    )
+}
+
+pub fn render_doctor(report: &DoctorReport) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "cache directory     {}\n",
+        report.cache_dir.display()
+    ));
+    out.push_str(&format!(
+        "filesystem          same-device={} hardlink={} reflink={}\n",
+        report.capabilities.same_device, report.capabilities.hardlink, report.capabilities.reflink
+    ));
+    out.push_str(&format!(
+        "materialization     {}\n",
+        report.strategy.label()
+    ));
+    out.push_str(&format!(
+        "entries             {} ({})\n",
+        report.entry_count,
+        human_bytes(report.total_bytes)
+    ));
+    for warning in &report.warnings {
+        out.push_str(&format!("\nwarning: {warning}\n"));
+    }
+    out
+}

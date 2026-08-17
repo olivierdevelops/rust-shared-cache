@@ -1,10 +1,12 @@
 use crate::domain::ObserveError;
 use crate::features::observe;
-use crate::infra::{Blake3Hasher, CargoRunner, FsArtifactLister, ObservationDb, SystemClock};
+use crate::infra::{
+    Blake3Hasher, BundleStoreFs, CargoRunner, FsArtifactLister, ObservationDb, SystemClock,
+};
 use crate::io::cli::{render_machine_summary, render_report, Cli, Command};
 use std::path::{Path, PathBuf};
 
-// vhco:surface cli kind cli calls observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine
+// vhco:surface cli kind cli calls observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, doctor.diagnose_cache
 // vhco:about The Cargo subcommand. Composition happens here and only here: adapters are built and passed into the pure use cases as ports.
 
 // vhco:trigger cli observe/collect_artifacts = cargo shared-cache observe
@@ -12,6 +14,9 @@ use std::path::{Path, PathBuf};
 // vhco:trigger cli observe/analyze_duplication = cargo shared-cache observe
 // vhco:trigger cli observe/record_observation = cargo shared-cache observe
 // vhco:trigger cli observe/summarize_machine = cargo shared-cache stats
+// vhco:trigger cli gc/mark_reachable = cargo shared-cache gc
+// vhco:trigger cli gc/plan_eviction = cargo shared-cache gc --max-size 20GB
+// vhco:trigger cli doctor/diagnose_cache = cargo shared-cache doctor
 pub fn run(cli: Cli) -> Result<i32, ObserveError> {
     match cli.command {
         Command::Observe { path, cargo_args } => observe_project(Path::new(&path), &cargo_args),
@@ -23,9 +28,14 @@ pub fn run(cli: Cli) -> Result<i32, ObserveError> {
             Ok(0)
         }
         Command::Doctor => {
-            doctor();
+            run_doctor();
             Ok(0)
         }
+        Command::Gc {
+            dry_run,
+            max_size,
+            older_than_days,
+        } => run_gc(dry_run, &max_size, older_than_days),
     }
 }
 
@@ -77,7 +87,72 @@ fn project_name(path: &Path) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-fn doctor() {
+/// Bring the cache under its size and age limits.
+fn run_gc(dry_run: bool, max_size: &str, older_than_days: i64) -> Result<i32, ObserveError> {
+    use crate::features::gc::{mark_reachable, plan_eviction, EntryEnumerator};
+    use crate::infra::FsEntryStore;
+
+    let max_bytes = crate::io::cli::parse_size(max_size)
+        .ok_or_else(|| ObserveError::Io(format!("could not parse size: {max_size}")))?;
+    let store = FsEntryStore::new(BundleStoreFs::default_root());
+    let entries = store.entries();
+
+    // Nothing is pinned here: this is a standalone run, not a build. A build
+    // holds its own per-key lock, which is what keeps a live restore safe.
+    let reachable = mark_reachable(&entries, &[]);
+    let now = SystemClock.now_unix_public();
+    let plan = plan_eviction(
+        &entries,
+        &reachable,
+        max_bytes,
+        older_than_days.saturating_mul(86_400),
+        now,
+        dry_run,
+    );
+
+    let mut evicted = 0usize;
+    if !plan.dry_run {
+        for key in &plan.evict {
+            if store.remove(key) {
+                evicted += 1;
+            }
+        }
+    } else {
+        evicted = plan.evict.len();
+    }
+
+    print!(
+        "{}",
+        crate::io::cli::render_gc(&crate::domain::GcReport {
+            scanned: entries.len(),
+            evicted,
+            freed_bytes: plan.freed_bytes,
+            dry_run: plan.dry_run,
+        })
+    );
+    Ok(0)
+}
+
+fn run_doctor() {
+    use crate::features::doctor::diagnose_cache;
+    use crate::features::gc::EntryEnumerator;
+    use crate::features::materialize::{choose_strategy, FsProbe};
+    use crate::infra::{FsCapabilityProbe, FsEntryStore};
+
+    // Probe against the current project's target directory, since that is the
+    // pairing that decides whether links are possible in practice.
+    let root = BundleStoreFs::default_root();
+    let target = std::env::current_dir()
+        .unwrap_or_default()
+        .join("target/debug/deps");
+    let capabilities = FsCapabilityProbe.capabilities(&root, &target);
+    let strategy = choose_strategy(&capabilities, crate::domain::Strategy::Auto);
+    let entries = FsEntryStore::new(root.clone()).entries();
+    print!(
+        "{}",
+        crate::io::cli::render_doctor(&diagnose_cache(&root, &capabilities, strategy, &entries))
+    );
+
     let db_path = ObservationDb::default_path();
     println!("observation store   {}", db_path.display());
     match ObservationDb::open(&db_path) {
