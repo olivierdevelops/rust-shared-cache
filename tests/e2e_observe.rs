@@ -1,0 +1,174 @@
+//! End-to-end: run the built binary against a real Cargo project.
+//!
+//! The central claim of Milestone 1 is that the observer is **inert** — running a
+//! build under it must be indistinguishable from running Cargo directly. That is
+//! what `e2e_observe_changes_nothing` pins down.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn binary() -> PathBuf {
+    let mut path = std::env::current_exe().unwrap();
+    path.pop();
+    if path.ends_with("deps") {
+        path.pop();
+    }
+    path.join("cargo-shared-cache")
+}
+
+/// A tiny crate with a dependency-free build, so the test stays fast and offline.
+fn fixture(dir: &Path) {
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "fn main() { println!(\"fixture\"); }\n",
+    )
+    .unwrap();
+}
+
+/// Snapshot every file under a directory as (relative path, len, mtime).
+fn snapshot(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    let mut entries = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                stack.push(path);
+            } else {
+                entries.push((
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    meta.len(),
+                    meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+                ));
+            }
+        }
+    }
+    entries.sort();
+    entries
+}
+
+// vhco:test observe.analyze_duplication -- the observer runs a real build end to end and reports duplication
+#[test]
+fn e2e_observe_reports_duplication() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let store = dir.path().join("cache");
+
+    let output = Command::new(binary())
+        .arg("observe")
+        .arg("--path")
+        .arg(dir.path())
+        .env("XDG_CACHE_HOME", &store)
+        .output()
+        .expect("run observer");
+
+    assert!(
+        output.status.success(),
+        "observer failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Artifact observation for"), "got: {stdout}");
+    assert!(stdout.contains("duplication ratio"), "got: {stdout}");
+    assert!(stdout.contains("unique content"), "got: {stdout}");
+}
+
+// vhco:test observe.collect_artifacts -- THE MILESTONE 1 INVARIANT: observing changes nothing in target/ and forwards the exit code
+#[test]
+fn e2e_observe_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let store = dir.path().join("cache");
+
+    // Build once directly so target/ is already warm and complete.
+    let direct = Command::new("cargo")
+        .arg("build")
+        .current_dir(dir.path())
+        .output()
+        .expect("cargo build");
+    assert!(direct.status.success());
+
+    let before = snapshot(&dir.path().join("target"));
+
+    let observed = Command::new(binary())
+        .arg("observe")
+        .arg("--path")
+        .arg(dir.path())
+        .env("XDG_CACHE_HOME", &store)
+        .output()
+        .expect("run observer");
+    assert!(observed.status.success());
+    assert_eq!(
+        observed.status.code(),
+        Some(0),
+        "the build's exit code is forwarded unchanged"
+    );
+
+    let after = snapshot(&dir.path().join("target"));
+
+    assert_eq!(
+        before, after,
+        "the observer must not add, remove, or rewrite a single file in target/"
+    );
+}
+
+// vhco:test observe.collect_artifacts -- a failing build has its non-zero exit code forwarded rather than masked
+#[test]
+fn e2e_forwards_failing_exit_code() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    std::fs::write(
+        dir.path().join("src/main.rs"),
+        "fn main() { this is not rust }\n",
+    )
+    .unwrap();
+    let store = dir.path().join("cache");
+
+    let output = Command::new(binary())
+        .arg("observe")
+        .arg("--path")
+        .arg(dir.path())
+        .env("XDG_CACHE_HOME", &store)
+        .output()
+        .expect("run observer");
+
+    assert!(
+        !output.status.success(),
+        "a broken build must not report success"
+    );
+}
+
+// vhco:test observe.summarize_machine -- the stats command aggregates what observe recorded
+#[test]
+fn e2e_stats_reports_recorded_observations() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let store = dir.path().join("cache");
+
+    Command::new(binary())
+        .args(["observe", "--path"])
+        .arg(dir.path())
+        .env("XDG_CACHE_HOME", &store)
+        .output()
+        .expect("observe");
+
+    let output = Command::new(binary())
+        .arg("stats")
+        .env("XDG_CACHE_HOME", &store)
+        .output()
+        .expect("stats");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Machine-wide"), "got: {stdout}");
+    assert!(stdout.contains("observed project"), "got: {stdout}");
+}

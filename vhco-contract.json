@@ -1,0 +1,786 @@
+{
+  "name": "rust-shared-cache",
+  "about": "Global compilation caching, content deduplication, and build acceleration for Cargo. Milestone 1 ships the artifact observer: it measures duplication without changing any build.",
+  "domain": [
+    {
+      "name": "ArtifactKind",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "FileIdentity",
+      "fields": [
+        {
+          "name": "device",
+          "type": "u64"
+        },
+        {
+          "name": "inode",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "ArtifactRef",
+      "fields": [
+        {
+          "name": "package_name",
+          "type": "String"
+        },
+        {
+          "name": "package_version",
+          "type": "String"
+        },
+        {
+          "name": "path",
+          "type": "PathBuf"
+        },
+        {
+          "name": "kind",
+          "type": "ArtifactKind"
+        },
+        {
+          "name": "profile",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "ContentHash",
+      "fields": [
+        {
+          "name": "hex",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "HashedArtifact",
+      "fields": [
+        {
+          "name": "artifact",
+          "type": "ArtifactRef"
+        },
+        {
+          "name": "hash",
+          "type": "ContentHash"
+        },
+        {
+          "name": "size",
+          "type": "u64"
+        },
+        {
+          "name": "identity",
+          "type": "FileIdentity"
+        }
+      ]
+    },
+    {
+      "name": "CargoMessage",
+      "fields": [
+        {
+          "name": "reason",
+          "type": "String"
+        },
+        {
+          "name": "package_id",
+          "type": "String"
+        },
+        {
+          "name": "filenames",
+          "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "target_kind",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "profile_debug",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "KindBreakdown",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "ArtifactKind"
+        },
+        {
+          "name": "total_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "unique_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "file_count",
+          "type": "usize"
+        }
+      ]
+    },
+    {
+      "name": "PackageDuplication",
+      "fields": [
+        {
+          "name": "package_name",
+          "type": "String"
+        },
+        {
+          "name": "total_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "unique_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "wasted_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "copies",
+          "type": "usize"
+        }
+      ]
+    },
+    {
+      "name": "ContentFingerprint",
+      "fields": [
+        {
+          "name": "hash",
+          "type": "ContentHash"
+        },
+        {
+          "name": "size",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "DuplicationReport",
+      "fields": [
+        {
+          "name": "total_files",
+          "type": "usize"
+        },
+        {
+          "name": "unique_files",
+          "type": "usize"
+        },
+        {
+          "name": "total_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "unique_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "duplication_ratio",
+          "type": "f64"
+        },
+        {
+          "name": "by_kind",
+          "type": "Vec<KindBreakdown>"
+        },
+        {
+          "name": "by_package",
+          "type": "Vec<PackageDuplication>"
+        },
+        {
+          "name": "skipped_missing",
+          "type": "usize"
+        },
+        {
+          "name": "contents",
+          "type": "Vec<ContentFingerprint>"
+        }
+      ]
+    },
+    {
+      "name": "ObservationId",
+      "fields": [
+        {
+          "name": "value",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "Observation",
+      "fields": [
+        {
+          "name": "id",
+          "type": "ObservationId"
+        },
+        {
+          "name": "project",
+          "type": "String"
+        },
+        {
+          "name": "observed_at",
+          "type": "i64"
+        },
+        {
+          "name": "report",
+          "type": "DuplicationReport"
+        }
+      ]
+    },
+    {
+      "name": "MachineSummary",
+      "fields": [
+        {
+          "name": "project_count",
+          "type": "usize"
+        },
+        {
+          "name": "total_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "unique_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "potential_saving_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "duplication_ratio",
+          "type": "f64"
+        }
+      ]
+    },
+    {
+      "name": "ObserveError",
+      "fields": [
+        {
+          "name": "message",
+          "type": "String"
+        }
+      ]
+    }
+  ],
+  "definition": {
+    "features": [
+      {
+        "name": "observe",
+        "label": "Artifact observation",
+        "about": "Measure how much compiled-artifact content is duplicated, without changing any build.",
+        "use_cases": [
+          {
+            "name": "collect_artifacts",
+            "label": "Collect artifacts from a Cargo build",
+            "in": [
+              {
+                "name": "messages",
+                "type": "Vec<CargoMessage>"
+              }
+            ],
+            "out": "Vec<ArtifactRef>",
+            "needs": [
+              {
+                "name": "ArtifactLister",
+                "functions": [
+                  {
+                    "name": "exists",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "bool"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "parse-stream",
+                "todo": "keep only compiler-artifact messages and turn each filename into an ArtifactRef; ignore every other message kind so a future Cargo release cannot break the observer"
+              },
+              {
+                "id": "skip-missing",
+                "todo": "an artifact path that does not exist on disk is skipped and counted, never an error"
+              }
+            ]
+          },
+          {
+            "name": "hash_artifacts",
+            "label": "Content-hash each artifact",
+            "in": [
+              {
+                "name": "refs",
+                "type": "Vec<ArtifactRef>"
+              }
+            ],
+            "out": "Vec<HashedArtifact>",
+            "needs": [
+              {
+                "name": "ContentHasher",
+                "functions": [
+                  {
+                    "name": "hash_file",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "Option<HashedFile>"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "hash-each",
+                "todo": "BLAKE3 each artifact by streaming it, so a multi-hundred-megabyte rlib never has to be held in memory at once"
+              },
+              {
+                "id": "record-size",
+                "todo": "record byte size and (device, inode) identity next to the hash, because the duplication report is measured in bytes and must be able to recognise hard links"
+              }
+            ]
+          },
+          {
+            "name": "analyze_duplication",
+            "label": "Analyze duplication",
+            "in": [
+              {
+                "name": "artifacts",
+                "type": "Vec<HashedArtifact>"
+              },
+              {
+                "name": "skipped_missing",
+                "type": "usize"
+              }
+            ],
+            "out": "DuplicationReport",
+            "needs": [],
+            "todos": [
+              {
+                "id": "count-once-per-inode",
+                "todo": "collapse artifacts sharing a (device, inode) to a single physical file BEFORE any counting, so hard links the filesystem already shares are never counted as separate copies and cannot inflate the savings figure"
+              },
+              {
+                "id": "group-by-hash",
+                "todo": "group the remaining physical files by content hash to find identical content stored more than once"
+              },
+              {
+                "id": "compute-unique",
+                "todo": "total bytes versus unique bytes, and the duplication ratio as (total - unique) / total, guarding against division by zero on empty input"
+              },
+              {
+                "id": "split-by-kind",
+                "todo": "break the same totals down per artifact kind (rlib, rmeta, so, o, bin, other) because metadata and code deduplicate at very different rates"
+              },
+              {
+                "id": "rank-waste",
+                "todo": "rank packages by wasted bytes descending so the report names the worst offenders first"
+              },
+              {
+                "id": "emit-fingerprints",
+                "todo": "carry the distinct (content hash, size) pairs into the report, because the machine-wide summary can only deduplicate across projects if it can see each project's content identities"
+              }
+            ]
+          },
+          {
+            "name": "record_observation",
+            "label": "Record an observation",
+            "in": [
+              {
+                "name": "project",
+                "type": "String"
+              },
+              {
+                "name": "report",
+                "type": "DuplicationReport"
+              }
+            ],
+            "out": "ObservationId",
+            "needs": [
+              {
+                "name": "ObservationStore",
+                "functions": [
+                  {
+                    "name": "insert",
+                    "in": [
+                      {
+                        "type": "Observation"
+                      }
+                    ],
+                    "out": "ObservationId"
+                  },
+                  {
+                    "name": "all",
+                    "out": "Vec<Observation>"
+                  }
+                ]
+              },
+              {
+                "name": "Clock",
+                "functions": [
+                  {
+                    "name": "now_unix",
+                    "out": "i64"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "persist-report",
+                "todo": "stamp the report with the current time and the project identity, then hand it to the store and return the new id"
+              }
+            ]
+          },
+          {
+            "name": "summarize_machine",
+            "label": "Summarize machine-wide duplication",
+            "in": [],
+            "out": "MachineSummary",
+            "needs": [
+              {
+                "name": "ObservationStore",
+                "functions": [
+                  {
+                    "name": "insert",
+                    "in": [
+                      {
+                        "type": "Observation"
+                      }
+                    ],
+                    "out": "ObservationId"
+                  },
+                  {
+                    "name": "all",
+                    "out": "Vec<Observation>"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "aggregate-machine",
+                "todo": "keep only the newest observation per project so repeated runs never double-count, then sum each project's total bytes"
+              },
+              {
+                "id": "dedupe-across-projects",
+                "todo": "union the content fingerprints of every project and sum each distinct hash once, so a crate compiled identically in five projects counts once \u2014 this cross-project figure IS experiment E4's headline number and the gate on milestones 3 and 4"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "surfaces": [
+      {
+        "name": "cli",
+        "kind": "cli",
+        "calls": [
+          "observe.collect_artifacts",
+          "observe.hash_artifacts",
+          "observe.analyze_duplication",
+          "observe.record_observation",
+          "observe.summarize_machine"
+        ]
+      }
+    ],
+    "infra": [
+      {
+        "name": "blake3_hasher"
+      },
+      {
+        "name": "cargo_runner"
+      },
+      {
+        "name": "fs_artifact_lister"
+      },
+      {
+        "name": "observation_db"
+      },
+      {
+        "name": "system_clock"
+      },
+      {
+        "name": "Blake3Hasher"
+      },
+      {
+        "name": "CargoRunner"
+      },
+      {
+        "name": "FsArtifactLister"
+      },
+      {
+        "name": "ObservationDb"
+      },
+      {
+        "name": "SystemClock"
+      }
+    ]
+  },
+  "flows": [
+    {
+      "action": "observe.analyze_duplication",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache observe"
+        }
+      ],
+      "input": [
+        {
+          "name": "artifacts",
+          "type": "Vec<HashedArtifact>"
+        },
+        {
+          "name": "skipped_missing",
+          "type": "usize"
+        }
+      ],
+      "output": "DuplicationReport",
+      "handling": [
+        {
+          "layer": "Totals",
+          "ref": "are over physical files only \u2014 this is the honest denominator.",
+          "role": "",
+          "lane": "are over physical files only \u2014 this is the honest denominator"
+        }
+      ]
+    },
+    {
+      "action": "observe.collect_artifacts",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache observe"
+        }
+      ],
+      "input": [
+        {
+          "name": "messages",
+          "type": "Vec<CargoMessage>"
+        }
+      ],
+      "through": [
+        "ArtifactLister"
+      ],
+      "output": "Vec<ArtifactRef>",
+      "handling": [
+        {
+          "layer": "Walk",
+          "ref": "every message Cargo emitted, in order.",
+          "role": "",
+          "lane": "every message cargo emitted, in order"
+        },
+        {
+          "layer": "Resolve",
+          "ref": "the package identity once per message, not once per file.",
+          "role": "",
+          "lane": "the package identity once per message, not once per file"
+        },
+        {
+          "layer": "Classify",
+          "ref": "by extension and record one ArtifactRef per real file.",
+          "role": "",
+          "lane": "by extension and record one artifactref per real file"
+        }
+      ]
+    },
+    {
+      "action": "observe.hash_artifacts",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache observe"
+        }
+      ],
+      "input": [
+        {
+          "name": "refs",
+          "type": "Vec<ArtifactRef>"
+        }
+      ],
+      "through": [
+        "ContentHasher"
+      ],
+      "output": "Vec<HashedArtifact>",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "cli",
+          "role": "Your request arrives at the cli."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/cli handler",
+          "role": "The cli reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/cli controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "HashArtifacts()",
+          "role": "The exact call for \u201cContent-hash each artifact\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "observe.hash_artifacts",
+          "role": "The real work for \u201cContent-hash each artifact\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "port",
+          "ref": "ContentHasher",
+          "role": "It uses ContentHasher (a plug-in chosen in the orchestrator) to reach the outside world."
+        },
+        {
+          "layer": "respond",
+          "ref": "Vec<HashedArtifact>",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "observe.record_observation",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache observe"
+        }
+      ],
+      "input": [
+        {
+          "name": "project",
+          "type": "String"
+        },
+        {
+          "name": "report",
+          "type": "DuplicationReport"
+        }
+      ],
+      "through": [
+        "ObservationStore",
+        "Clock"
+      ],
+      "output": "ObservationId",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "cli",
+          "role": "Your request arrives at the cli."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/cli handler",
+          "role": "The cli reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/cli controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "RecordObservation()",
+          "role": "The exact call for \u201cRecord an observation\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "observe.record_observation",
+          "role": "The real work for \u201cRecord an observation\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "port",
+          "ref": "ObservationStore",
+          "role": "It uses ObservationStore (a plug-in chosen in the orchestrator) to reach the outside world."
+        },
+        {
+          "layer": "port",
+          "ref": "Clock",
+          "role": "It uses Clock (a plug-in chosen in the orchestrator) to reach the outside world."
+        },
+        {
+          "layer": "respond",
+          "ref": "ObservationId",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "observe.summarize_machine",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache stats"
+        }
+      ],
+      "through": [
+        "ObservationStore"
+      ],
+      "output": "MachineSummary",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "cli",
+          "role": "Your request arrives at the cli."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/cli handler",
+          "role": "The cli reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/cli controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "SummarizeMachine()",
+          "role": "The exact call for \u201cSummarize machine-wide duplication\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "observe.summarize_machine",
+          "role": "The real work for \u201cSummarize machine-wide duplication\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "port",
+          "ref": "ObservationStore",
+          "role": "It uses ObservationStore (a plug-in chosen in the orchestrator) to reach the outside world."
+        },
+        {
+          "layer": "respond",
+          "ref": "MachineSummary",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    }
+  ]
+}

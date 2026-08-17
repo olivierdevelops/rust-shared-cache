@@ -1,0 +1,26 @@
+[package]
+name = "rust-shared-cache"
+version = "0.1.0"
+edition = "2021"
+description = "Global compilation caching and content deduplication for Cargo — Milestone 1: artifact observer"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "rust_shared_cache"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cargo-shared-cache"
+path = "src/orchestrator/main.rs"
+
+[dependencies]
+blake3 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+anyhow = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

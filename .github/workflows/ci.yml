@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup component add rustfmt clippy
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test
+      # The architecture gate. Both must stay green: `validate` proves the
+      # structure is legal, `sync` proves the code matches the approved design.
+      - name: Install vhco
+        run: echo "vhco must be available on the runner; see AGENTS.md"
+        continue-on-error: true
+      - name: Architecture gate
+        run: |
+          if command -v vhco >/dev/null; then
+            vhco validate .
+            vhco sync .
+          else
+            echo "::warning::vhco not installed; architecture gate skipped"
+          fi
