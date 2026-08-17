@@ -1,34 +1,56 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-// vhco:domain SourceClosure { fast_key: String; paths: Vec<PathBuf>; recorded_at: i64 }
-// vhco:about Every source file a compilation actually read, as rustc reported it through dep-info. The crate root names only itself; a crate's `mod` declarations pull in files that appear nowhere on the command line, and v0.3.1 therefore keyed on the root alone — so editing a module served an artifact built from the old one.
+// vhco:domain EnvEntry { name: String; value: Option<String> }
+// vhco:about One environment variable a compilation read, as rustc reported it. `value: None` means the variable was READ AND FOUND UNSET — which `option_env!` turns into `None` and is a different compilation from reading it as an empty string.
+//
+// Measured: the same source built with `MY_SETTING=alpha` and `MY_SETTING=beta`
+// produces different `.rmeta` bytes. Up to v0.3.3 both produced the same key,
+// because only RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS and RUSTC_BOOTSTRAP were
+// digested and a crate's own reads reached the key not at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvEntry {
+    pub name: String,
+    pub value: Option<String>,
+}
+
+// vhco:domain SourceClosure { fast_key: String; paths: Vec<PathBuf>; env: Option<Vec<EnvEntry>>; recorded_at: i64 }
+// vhco:about Everything a compilation actually read — source files and environment — as rustc reported it through dep-info. The crate root names only itself; a crate's `mod` declarations and its `env!` reads both pull in inputs that appear nowhere on the command line.
 //
 // This is a PREDICTION of what to hash, never an authority on correctness. If
 // it under-reports, the artifact it points at was compiled from the fuller set
 // and carries a different full key, so the manifest lookup misses. A stale
 // closure can only cause a false MISS.
+//
+// `env` is optional because records written by v0.3.2 and v0.3.3 predate it.
+// Such a record cannot complete a v4 key, so it is treated as stale rather than
+// as "read no environment" — the difference between those two would otherwise
+// be a false hit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceClosure {
-    /// The key computed from everything EXCEPT the closure. Two compilations
-    /// with the same fast key read the same set of files often enough that one
-    /// recorded closure serves both; when they do not, the shape change forces
-    /// a miss and the record is rewritten.
+    /// The key computed from everything EXCEPT what the compilation reads. Two
+    /// compilations with the same fast key read the same set often enough that
+    /// one recorded closure serves both; when they do not, the shape change
+    /// forces a miss and the record is rewritten.
     pub fast_key: String,
     /// In the order rustc reported them. The order is part of the key, so a
     /// re-recorded closure re-keys rather than silently colliding.
     pub paths: Vec<PathBuf>,
+    /// The environment rustc reported, or `None` for a record written before
+    /// environment was keyed.
+    #[serde(default)]
+    pub env: Option<Vec<EnvEntry>>,
     pub recorded_at: i64,
 }
 
 // vhco:domain ClosureDecision { decision: String }
-// vhco:about What to do about a compilation's source closure. There is no third option that keys on a subset: a partial digest is how a cache serves code it never compiled.
+// vhco:about What to do about a compilation's closure. There is no third option that keys on a subset: a partial digest is how a cache serves code it never compiled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClosureDecision {
     /// No usable closure. Run the compiler, record what it read, and key on
     /// that. Never approximate with the crate root.
     CompileAndRecord,
-    /// A recorded closure whose every member could be digested. These are the
-    /// files whose contents complete the key.
-    DigestThese(Vec<PathBuf>),
+    /// A complete record whose every source could be digested. These files and
+    /// this environment complete the key.
+    DigestThese(Vec<PathBuf>, Vec<EnvEntry>),
 }

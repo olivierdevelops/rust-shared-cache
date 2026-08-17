@@ -1,14 +1,23 @@
-use crate::domain::SourceClosure;
+use crate::domain::{EnvEntry, SourceClosure};
+use std::path::PathBuf;
+
+// vhco:domain DepInfo { paths: Vec<PathBuf>; env: Vec<EnvEntry> }
+// vhco:about Everything a compilation read, as rustc reported it: the source files its `mod` declarations reached, and the environment variables it consulted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DepInfo {
+    pub paths: Vec<PathBuf>,
+    pub env: Vec<EnvEntry>,
+}
 
 // vhco:port ClosureStore { load(String) -> Option<SourceClosure>; save(SourceClosure) -> bool }
-// vhco:about Remembers which files a compilation read, keyed by its fast key. The store is a cache of a prediction, never an authority: losing it costs a recompile, never correctness.
+// vhco:about Remembers what a compilation read, keyed by its fast key. The store is a cache of a prediction, never an authority: losing it costs a recompile, never correctness.
 pub trait ClosureStore {
     fn load(&self, fast_key: &str) -> Option<SourceClosure>;
     fn save(&self, closure: &SourceClosure) -> bool;
 }
 
-// vhco:port DepInfoReader { read(PathBuf) -> Option<Vec<PathBuf>> }
-// vhco:about Reads the source paths out of a rustc `.d` dependency-info file. rustc enumerates the module closure for us, so the wrapper never reimplements `mod` resolution.
+// vhco:port DepInfoReader { read(PathBuf) -> Option<DepInfo> }
+// vhco:about Reads the source paths and environment reads out of a rustc `.d` dependency-info file. rustc enumerates both for us, so the wrapper never reimplements module resolution or guesses which variables a crate consulted.
 pub trait DepInfoReader {
-    fn read(&self, dep_info: &std::path::Path) -> Option<Vec<std::path::PathBuf>>;
+    fn read(&self, dep_info: &std::path::Path) -> Option<DepInfo>;
 }

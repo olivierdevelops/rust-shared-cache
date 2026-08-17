@@ -21,7 +21,11 @@ impl BuildKey {
     /// root alone. A v2 entry could be served for a compilation whose non-root
     /// modules had changed since it was stored, so v2 entries must never be
     /// served under v3 rules either.
-    pub const SCHEMA_VERSION: u32 = 3;
+    /// v4 (N2b): the key covers the compile-time environment rustc reports, so
+    /// a crate reading `env!("X")` is keyed on the value it actually read. A v3
+    /// entry could be served for a compilation that read a different value, so
+    /// v3 entries must never be served under v4 rules.
+    pub const SCHEMA_VERSION: u32 = 4;
 
     pub fn new(hex: impl Into<String>) -> Self {
         BuildKey { hex: hex.into() }
@@ -51,6 +55,10 @@ pub enum UncacheableReason {
     /// so the key would cover only the crate root — which omits every file
     /// reached through a `mod` declaration.
     ClosureUnavailable,
+    /// The compile-time environment the compilation reads could not be
+    /// established. Keying without it would let a crate reading `env!("X")` be
+    /// served an artifact built against a different value.
+    EnvironmentUnavailable,
     /// `-C incremental` — mutable, project-local compiler state.
     Incremental,
     /// A workspace-local crate, excluded by default policy.
@@ -71,6 +79,7 @@ impl UncacheableReason {
             UncacheableReason::UnclassifiedFlagOrdering => "unclassified-flag-ordering",
             UncacheableReason::LibPathUnenumerable => "lib-path-unenumerable",
             UncacheableReason::ClosureUnavailable => "closure-unavailable",
+            UncacheableReason::EnvironmentUnavailable => "environment-unavailable",
             UncacheableReason::Incremental => "incremental",
             UncacheableReason::WorkspaceLocal => "workspace-local",
             UncacheableReason::DependenciesDisabled => "dependencies-disabled",

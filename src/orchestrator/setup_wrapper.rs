@@ -87,19 +87,37 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     // only produce a false MISS: the files it lists still digest to something,
     // but the resulting full key has no manifest, so we recompile and re-record.
     let closure_store = FsClosureStore::new(BundleStoreFs::default_root());
-    let recorded = ClosureStore::load(&closure_store, &fast_key.hex).map(|c| c.paths);
+    let recorded = ClosureStore::load(&closure_store, &fast_key.hex);
     let plan = closure::plan_closure_lookup(recorded, &digester);
 
     let key = match &plan {
-        ClosureDecision::DigestThese(paths) => {
-            closure::fold_full_key(&fast_key.hex, paths, &digester)
+        ClosureDecision::DigestThese(paths, env) => {
+            // The record says WHICH variables this compilation reads; the values
+            // must be re-read from the CURRENT environment, exactly as the source
+            // paths are re-digested rather than trusted from the record.
+            //
+            // Folding the recorded values instead would key every build on what
+            // the *last* build read, so changing MY_SETTING would look up under
+            // the old value and hit — which is the defect being closed, merely
+            // relocated. Caught end-to-end: the value was recorded correctly and
+            // `beta` still hit.
+            let mut folded = current_values_of(env);
+            // Declared extras cover values that reach a compilation by a route
+            // rustc cannot see — a proc macro calling std::env::var at expansion.
+            folded.extend(extra_env_entries());
+            closure::fold_full_key(&fast_key.hex, paths, &folded, &digester)
         }
         // No usable record: we cannot complete the key, so this is a miss by
         // construction. Use a key that cannot collide with any complete one, so
         // the lookup below misses and the compile path records the closure.
         ClosureDecision::CompileAndRecord => BuildKey::new(format!("{}-unclosed", fast_key.hex)),
     };
-    let closure_known = matches!(plan, ClosureDecision::DigestThese(_));
+    let closure_known = matches!(plan, ClosureDecision::DigestThese(..));
+    // The recorded sources, for reconstructing this project's `.d` on a hit.
+    let restored_closure: &[PathBuf] = match &plan {
+        ClosureDecision::DigestThese(paths, _) => paths,
+        ClosureDecision::CompileAndRecord => &[],
+    };
 
     // Choose how restored files are placed. Probing costs two syscalls and a
     // scratch file, and it is the difference between one physical copy serving
@@ -138,7 +156,7 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
                 // absolute paths), so write this project's own copy from the
                 // manifest and the invocation's sources. Cargo needs it present
                 // for the emit set to be satisfied.
-                write_dep_info(&parsed, &manifest);
+                write_dep_info(&parsed, &manifest, restored_closure);
                 report("hit", &parsed.crate_name);
                 if std::env::var_os("RUST_CACHE_VERIFY").is_some() {
                     return verify_against_real_compile(&rustc, &call, &parsed, &key);
@@ -171,11 +189,13 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     // Without a closure the entry is not stored at all: storing it under the
     // `-unclosed` key would create an entry no future build can address, since
     // any build that does know its closure computes a different key.
-    let Some(closure_paths) = record_closure(&parsed, &fast_key.hex, &closure_store) else {
+    let Some(recorded) = record_closure(&parsed, &fast_key.hex, &closure_store) else {
         record_skip(Some(UncacheableReason::ClosureUnavailable));
         return code;
     };
-    let key = closure::fold_full_key(&fast_key.hex, &closure_paths, &digester);
+    let mut folded_env = recorded.env.clone().unwrap_or_default();
+    folded_env.extend(extra_env_entries());
+    let key = closure::fold_full_key(&fast_key.hex, &recorded.paths, &folded_env, &digester);
 
     let locks = FileLockManager::new(&BundleStoreFs::default_root());
     let token = lock::acquire_key_lock(&key, 50, &locks);
@@ -219,7 +239,7 @@ fn record_closure(
     parsed: &crate::domain::ParsedInvocation,
     fast_key: &str,
     store: &FsClosureStore,
-) -> Option<Vec<PathBuf>> {
+) -> Option<crate::domain::SourceClosure> {
     // Cargo asks for dep-info on essentially every real compilation, so this is
     // the normal path. When it did not, we have no closure and say so rather
     // than guessing.
@@ -230,14 +250,18 @@ fn record_closure(
     let dep_info = parsed
         .out_dir
         .join(format!("{}{}.d", parsed.crate_name, parsed.extra_filename));
-    let paths = FsDepInfoReader.read(&dep_info)?;
-    if paths.is_empty() {
+    let info = FsDepInfoReader.read(&dep_info)?;
+    if info.paths.is_empty() {
         return None;
     }
 
     let closure = crate::domain::SourceClosure {
         fast_key: fast_key.to_string(),
-        paths: paths.clone(),
+        paths: info.paths,
+        // Present-but-empty is a legitimate "this compilation read no
+        // environment"; absent means we never asked, which is what makes a
+        // pre-v0.3.4 record stale rather than usable.
+        env: Some(info.env),
         recorded_at: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
@@ -246,24 +270,83 @@ fn record_closure(
     // A failed save costs the next build a recompile; it is never a correctness
     // problem, so it does not fail the build.
     ClosureStore::save(store, &closure);
-    Some(paths)
+    Some(closure)
+}
+
+/// Re-read the CURRENT value of each variable a recorded closure names.
+///
+/// The closure record is a prediction of *which* variables matter, in the same
+/// way its path list predicts which files matter. Both are re-evaluated against
+/// the world as it is now: paths are re-digested, and variables are re-read.
+/// Trusting the recorded values would key every build on what the previous one
+/// saw, so a changed value would look up under the old one and hit.
+///
+/// A variable that was set when recorded and is unset now folds as unset, and
+/// vice versa — which is the distinction `EnvEntry::value: Option` exists for.
+fn current_values_of(recorded: &[crate::domain::EnvEntry]) -> Vec<crate::domain::EnvEntry> {
+    recorded
+        .iter()
+        .map(|entry| crate::domain::EnvEntry {
+            name: entry.name.clone(),
+            value: std::env::var(&entry.name).ok(),
+        })
+        .collect()
+}
+
+/// Variables the user declared, for values that reach a compilation by a route
+/// rustc does not report.
+///
+/// The known case is a proc macro calling `std::env::var` while expanding: that
+/// read happens in the macro's own process, so it never appears as an
+/// `env-dep`. Declaring such a variable folds it into every key.
+fn extra_env_entries() -> Vec<crate::domain::EnvEntry> {
+    let Ok(declared) = std::env::var("RUST_CACHE_EXTRA_ENV_KEYS") else {
+        return Vec::new();
+    };
+    declared
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| crate::domain::EnvEntry {
+            name: name.to_string(),
+            value: std::env::var(name).ok(),
+        })
+        .collect()
 }
 
 /// Recreate the `--emit=dep-info` file for a restored unit.
 ///
 /// The format is `make`-style: each output path, then a colon, then the source
 /// files it depends on. Both halves are known here — outputs from the manifest,
-/// sources from this invocation — so the file can be written correctly for THIS
-/// project rather than restored from the one that produced the cache entry.
-fn write_dep_info(parsed: &crate::domain::ParsedInvocation, manifest: &crate::domain::Manifest) {
+/// sources from the recorded closure — so the file can be written correctly for
+/// THIS project rather than restored from the one that produced the cache entry.
+///
+/// The sources come from the CLOSURE, not from `parsed.sources`. The latter is
+/// the crate root alone, so a reconstructed `.d` named one file where rustc had
+/// named the whole module tree. Measured, closures do not currently erode from
+/// this — a hit does not re-record — but writing a `.d` that disagrees with
+/// what the compilation actually read is a trap waiting for the first path that
+/// does re-record from it.
+fn write_dep_info(
+    parsed: &crate::domain::ParsedInvocation,
+    manifest: &crate::domain::Manifest,
+    closure: &[PathBuf],
+) {
     if !parsed.emit.iter().any(|emit| emit == "dep-info") {
         return;
     }
-    let sources: Vec<String> = parsed
-        .sources
-        .iter()
-        .map(|path| path.to_string_lossy().to_string())
-        .collect();
+    let sources: Vec<String> = if closure.is_empty() {
+        parsed
+            .sources
+            .iter()
+            .map(|path| path.to_string_lossy().to_string())
+            .collect()
+    } else {
+        closure
+            .iter()
+            .map(|path| path.to_string_lossy().to_string())
+            .collect()
+    };
     if sources.is_empty() {
         return;
     }

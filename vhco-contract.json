@@ -169,6 +169,19 @@
       ]
     },
     {
+      "name": "DepInfo",
+      "fields": [
+        {
+          "name": "paths",
+          "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "env",
+          "type": "Vec<EnvEntry>"
+        }
+      ]
+    },
+    {
       "name": "DoctorReport",
       "fields": [
         {
@@ -252,6 +265,19 @@
         {
           "name": "last_used",
           "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "EnvEntry",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "value",
+          "type": "Option<String>"
         }
       ]
     },
@@ -777,6 +803,10 @@
           "type": "Vec<PathBuf>"
         },
         {
+          "name": "env",
+          "type": "Option<Vec<EnvEntry>>"
+        },
+        {
           "name": "recorded_at",
           "type": "i64"
         }
@@ -975,7 +1005,7 @@
             "in": [
               {
                 "name": "recorded",
-                "type": "Option<Vec<PathBuf>>"
+                "type": "Option<SourceClosure>"
               }
             ],
             "out": "ClosureDecision",
@@ -995,6 +1025,10 @@
                 "todo": "a record naming no files cannot complete a key; treat it as absent rather than as nothing-to-add"
               },
               {
+                "id": "reject-records-predating-the-environment-closure",
+                "todo": "a record written by v0.3.2 or v0.3.3 has no environment section at all. That is not the same as \"this compilation read no environment\": it means we never asked. Using it would key on a subset, so the record is stale and the compiler re-runs"
+              },
+              {
                 "id": "verify-every-member-is-digestible",
                 "todo": "a remembered file that has since been deleted or become unreadable makes the record stale. Digesting the survivors would key on a SUBSET of what the compiler reads, which is how a cache serves code it never compiled, so the whole record is discarded and the compiler re-runs"
               }
@@ -1011,6 +1045,10 @@
               {
                 "name": "closure",
                 "type": "Vec<PathBuf>"
+              },
+              {
+                "name": "env",
+                "type": "Vec<EnvEntry>"
               }
             ],
             "out": "BuildKey",
@@ -1032,6 +1070,14 @@
               {
                 "id": "poison-on-undigestible-member",
                 "todo": "a member we cannot read must not silently drop out of the key, or the remaining files would key as if the compilation were smaller than it is. Fold a marker naming the path instead, so the key is distinct from both the complete closure and any other incomplete one"
+              },
+              {
+                "id": "fold-environment-name-and-value",
+                "todo": "fold each variable the compilation read, in recorded order, hashing the NAME and the VALUE. Folding only names would leave MY_SETTING=alpha and =beta sharing a key while producing different artifact bytes \u2014 measured, and exactly the defect this closes"
+              },
+              {
+                "id": "distinguish-unset-from-empty",
+                "todo": "a variable READ AND FOUND UNSET folds a distinct marker rather than an empty value, because option_env! yields None in that case and Some(\"\") when the variable is set but empty, and those two compile differently"
               }
             ]
           }
@@ -1073,6 +1119,10 @@
               {
                 "id": "summarise-usage",
                 "todo": "summarise entry count and total size so the user can see whether garbage collection is keeping the cache within its cap"
+              },
+              {
+                "id": "state-the-residual-environment-gap",
+                "todo": "the key covers every environment variable rustc REPORTS reading, but a proc macro that calls std::env::var while expanding reads it in its own process, where rustc never sees it. That is a real and unclosed hole, so it is stated rather than left for a user to discover through a wrong artifact"
               }
             ]
           }
@@ -2335,6 +2385,10 @@
         {
           "name": "closure",
           "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "env",
+          "type": "Vec<EnvEntry>"
         }
       ],
       "through": [
@@ -2353,6 +2407,21 @@
           "role": "the crate root and every file reached through a `mod` declaration"
         },
         {
+          "layer": "env-marker",
+          "ref": "hasher.update",
+          "role": "a section marker separates the environment from the file digests"
+        },
+        {
+          "layer": "env-value",
+          "ref": "hasher.update",
+          "role": "the value is separated from the name so (\"AB\",\"C\") and (\"A\",\"BC\") cannot fold identically"
+        },
+        {
+          "layer": "env-unset",
+          "ref": "hasher.update",
+          "role": "the unset marker can never be produced by any value"
+        },
+        {
           "layer": "finalize",
           "ref": "hasher.finalize",
           "role": "the full key, covering everything the compilation actually reads"
@@ -2366,7 +2435,7 @@
       "input": [
         {
           "name": "recorded",
-          "type": "Option<Vec<PathBuf>>"
+          "type": "Option<SourceClosure>"
         }
       ],
       "through": [
@@ -2380,6 +2449,11 @@
           "role": "no record => CompileAndRecord, never an approximation"
         },
         {
+          "layer": "env-section",
+          "ref": "match",
+          "role": "absent section => CompileAndRecord; an empty-but-present section is a legitimate read-nothing"
+        },
+        {
           "layer": "verify",
           "ref": "digester.digest",
           "role": "probe each remembered path; one failure invalidates the record"
@@ -2387,7 +2461,7 @@
         {
           "layer": "accept",
           "ref": "return",
-          "role": "every member digested, so these files complete the key"
+          "role": "every member digested and the environment known, so these complete the key"
         }
       ]
     },

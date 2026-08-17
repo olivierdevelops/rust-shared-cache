@@ -37,6 +37,14 @@ pub fn diagnose_cache(
         );
     }
 
+    // vhco:todo state-the-residual-environment-gap -- the key covers every environment variable rustc REPORTS reading, but a proc macro that calls std::env::var while expanding reads it in its own process, where rustc never sees it. That is a real and unclosed hole, so it is stated rather than left for a user to discover through a wrong artifact
+    warnings.push(
+        "compile-time environment is keyed from what rustc reports (env!, option_env!, and \
+         build-script cargo:rustc-env). A proc macro that calls std::env::var while expanding \
+         is NOT reported and therefore not keyed: add such variables to extra_env_keys"
+            .to_string(),
+    );
+
     // vhco:todo summarise-usage -- entry count and total size let the user see whether collection is keeping the cache within its cap
     DoctorReport {
         cache_dir: cache_dir.to_path_buf(),

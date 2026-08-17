@@ -170,8 +170,11 @@ Gates: **138 tests green**, clippy clean, `vhco validate .` green, `vhco sync .`
 
 ## Known gaps, unchanged by this release
 
-- **The environment closure is still incomplete** — `env!()`, `CARGO_FEATURE_*` and `CARGO_CFG_*`
-  are not in the key. This is N2's unshipped half and remains the largest open correctness gap.
+- **The environment closure is still incomplete** — `env!()` reads are not in the key. This is N2's
+  unshipped half and remains the largest open correctness gap. **Corrected 2026-08-17:** this note
+  originally also named `CARGO_FEATURE_*` and `CARGO_CFG_*`. That was wrong — Cargo passes feature
+  selection as `--cfg`, which has been keyed since v0.2. Closed in v0.3.4; see
+  [REL-0.3.4](rel-0.3.4-release-notes.md).
 - **Default disk saving is still +0.1%.** Closes in v0.3.5.
 - **GC still over-reports freed bytes** when artifacts are hardlinked into live targets; cache
   objects are still writable; there is still no content-addressed store. Close in v0.3.4.

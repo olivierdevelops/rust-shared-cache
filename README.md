@@ -11,9 +11,9 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.3.3 — hot path, locks and GC roots
+## Status: v0.3.4 — the environment closure
 
-**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.2 make the key trustworthy; v0.3.3 makes it cheaper and its lifecycle safe.**
+**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy.**
 v0.1's observer is still present and still measures duplication.
 
 | Measured on release | Result |
@@ -36,6 +36,27 @@ info. See INC-2026-0001
 and RPT-2026-0005. Making that
 the default is PROPOSAL-2026-0002 N5;
 it has not shipped.
+
+### What v0.3.4 changed — the environment closure
+
+**A crate reading `env!("X")` is now keyed on the value it read.** Measured: the same source built
+with `MY_SETTING=alpha` and `MY_SETTING=beta` produces different `.rmeta` bytes
+(`6469ec7c…` vs `f0519b17…`) — and up to v0.3.3 produced the *same key*.
+
+rustc already reports this. Its dep-info output carries `# env-dep:NAME=VALUE` lines, so the same
+mechanism v0.3.2 built for source files extends to environment. The record names *which* variables
+matter; their values are re-read on every build, exactly as source paths are re-digested.
+
+Covered: `env!`, `option_env!` (including the unset case, which keys distinctly from empty), and
+values injected by a build script via `cargo:rustc-env`. **Not** covered: a proc macro calling
+`std::env::var` while expanding — see *Known correctness gap*.
+
+**Correction.** v0.3.3's notes and an earlier version of this README warned that `CARGO_FEATURE_*`
+could produce a wrong hit. That was wrong: Cargo passes feature selection as `--cfg 'feature="x"'`,
+which has been keyed since v0.2. The real gap was narrower than advertised, and an overstated
+warning trains readers to discount the accurate ones.
+
+**Existing cache entries are invalidated** (key schema 3 → 4).
 
 ### What v0.3.3 changed — cost and lifecycle
 
@@ -104,10 +125,12 @@ being trusted — see `tests/invocation_ordering.rs`.
 
 ### Known correctness gap
 
-**Compile-time environment is not fully keyed.** A crate reading `env!("X")`, or one whose behaviour
-depends on `CARGO_FEATURE_*` / `CARGO_CFG_*`, can still get a hit it should not: only `RUSTFLAGS`,
-`CARGO_ENCODED_RUSTFLAGS` and `RUSTC_BOOTSTRAP` reach the key. This is the unshipped half of
-PROPOSAL-2026-0002 N2 and the largest open correctness gap.
+**A proc macro that reads `std::env::var` while expanding is not keyed.** That read happens in the
+macro's own process, so rustc never reports it and the wrapper cannot see it. Declare such variables
+in `extra_env_keys`. This is the one input rustc reports nothing about, and it is stated rather than
+papered over.
+
+Everything rustc *does* report is keyed as of v0.3.4 — see below.
 
 The remaining three storage defects — GC over-reporting freed bytes when artifacts are hardlinked,
 cache objects not being read-only, and no content-addressed storage — are scheduled in
@@ -192,7 +215,8 @@ Each milestone is gated on a measured result, not on green tests:
 | v0.3 | Link materialization, GC, doctor | Union disk −22.1% (remapped) — **passed** |
 | v0.3.1 | Semantic argument model, typed path inputs | Ordering tests fail on v0.3.0, pass here — **passed** |
 | v0.3.2 | Source closure via dep-info | A non-root module edit must miss — **passed** |
-| **v0.3.3** | **Hot-path memos, lock reclaim, GC roots** | **All-hit rebuild −7.9%; keys unchanged — passed** |
+| v0.3.3 | Hot-path memos, lock reclaim, GC roots | All-hit rebuild −7.9%; keys unchanged — **passed** |
+| **v0.3.4** | **Environment closure** | **`env!` value change must miss — test fails on v0.3.3, passes here** |
 | v0.3.4 | Content-addressed store, honest GC accounting | A planted corruption must be detected |
 | v0.3.5 | Automatic path remapping | No path leak; default union disk ≤ −15% |
 | v0.4.0 | Head-to-head against `sccache` | Published either way |
@@ -214,7 +238,7 @@ and PROPOSAL-2026-0002.
 ## Development
 
 ```bash
-cargo test                  # 138 tests
+cargo test                  # 152 tests
 cargo clippy --all-targets -- -D warnings
 vhco validate .             # architecture gate
 vhco sync .                 # code matches the design contract

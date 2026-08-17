@@ -40,6 +40,17 @@ fn parsed() -> ParsedInvocation {
     }
 }
 
+/// A complete closure record: paths plus a present (possibly empty) environment
+/// section. Absent `env` means "recorded before v0.3.4", which is stale.
+fn record(paths: Vec<PathBuf>) -> rust_shared_cache::domain::SourceClosure {
+    rust_shared_cache::domain::SourceClosure {
+        fast_key: "fast".into(),
+        paths,
+        env: Some(vec![]),
+        recorded_at: 0,
+    }
+}
+
 fn fast_key(digester: &RecordedDigester) -> String {
     let args = argv(&["--crate-name", "modtest"]);
     let normalized = normalize_arguments(&parsed(), &args, digester, &TestRegistry);
@@ -60,8 +71,8 @@ fn module_edit_changes_the_key() {
     let after =
         RecordedDigester::new(&[("/p/src/lib.rs", "root-v1"), ("/p/src/helper.rs", "mod-v2")]);
 
-    let key_before = fold_full_key(&fast_key(&before), &closure, &before).hex;
-    let key_after = fold_full_key(&fast_key(&after), &closure, &after).hex;
+    let key_before = fold_full_key(&fast_key(&before), &closure, &[], &before).hex;
+    let key_after = fold_full_key(&fast_key(&after), &closure, &[], &after).hex;
 
     assert_ne!(
         key_before, key_after,
@@ -79,8 +90,8 @@ fn unchanged_closure_keys_identically() {
     let digester =
         RecordedDigester::new(&[("/p/src/lib.rs", "root-v1"), ("/p/src/helper.rs", "mod-v1")]);
 
-    let a = fold_full_key(&fast_key(&digester), &closure, &digester).hex;
-    let b = fold_full_key(&fast_key(&digester), &closure, &digester).hex;
+    let a = fold_full_key(&fast_key(&digester), &closure, &[], &digester).hex;
+    let b = fold_full_key(&fast_key(&digester), &closure, &[], &digester).hex;
     assert_eq!(a, b, "the same closure must produce the same key");
 }
 
@@ -98,8 +109,8 @@ fn closure_order_is_the_recorded_order() {
         PathBuf::from("/p/src/lib.rs"),
     ];
     assert_ne!(
-        fold_full_key(&fast_key(&digester), &forward, &digester).hex,
-        fold_full_key(&fast_key(&digester), &reversed, &digester).hex,
+        fold_full_key(&fast_key(&digester), &forward, &[], &digester).hex,
+        fold_full_key(&fast_key(&digester), &reversed, &[], &digester).hex,
         "the recorded closure order is part of the key, so a re-recorded closure re-keys rather than silently colliding"
     );
 }
@@ -122,8 +133,8 @@ fn recorded_closure_is_digested() {
         PathBuf::from("/p/src/helper.rs"),
     ];
     assert_eq!(
-        plan_closure_lookup(Some(recorded.clone()), &ConstantDigester),
-        ClosureDecision::DigestThese(recorded),
+        plan_closure_lookup(Some(record(recorded.clone())), &ConstantDigester),
+        ClosureDecision::DigestThese(recorded, vec![]),
     );
 }
 
@@ -137,7 +148,7 @@ fn vanished_closure_member_forces_recompile() {
     // The digester reports None for the deleted file, as a real one would.
     let digester = RecordedDigester::new(&[("/p/src/lib.rs", "root")]);
     assert_eq!(
-        plan_closure_lookup(Some(recorded), &digester),
+        plan_closure_lookup(Some(record(recorded)), &digester),
         ClosureDecision::CompileAndRecord,
         "a closure we cannot fully digest must force a miss, never a partial key"
     );
