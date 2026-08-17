@@ -94,12 +94,12 @@ Full design: PROPOSAL-2026-0001.
 
 ## Documentation
 
-- [Manual](docs/manual.md) — commands and configuration
+- Manual — commands and configuration
 - Architecture — layers and the VHCO structure
 - File layout — on-disk formats
 - Proposal — the full design and its 14 experiments
 - E4 report — the duplication measurement
-- [Release notes](docs/releases/release-v0.1.0.md) · [Demo](docs/demos/demo-v0.1.0.md)
+- Release notes · Demo
 
 ## Development
 
