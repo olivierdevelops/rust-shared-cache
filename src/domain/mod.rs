@@ -21,7 +21,8 @@ pub use duplication::{
 pub use error::ObserveError;
 pub use gc::{DoctorReport, EntryUsage, EvictionPlan, GcReport, ReachabilitySet};
 pub use invocation::{
-    FlagArity, FlagSpec, InputDigest, NormalizedInvocation, OutputRole, ParsedInvocation,
+    Extern, FlagArity, FlagOrdering, FlagSpec, InputDigest, LibPath, NormalizedInvocation,
+    OutputRole, ParsedInvocation,
 };
 pub use manifest::{Manifest, OutputFile, Placement, RestorePlan, StorePlan};
 pub use materialization::{FsCapabilities, Strategy};

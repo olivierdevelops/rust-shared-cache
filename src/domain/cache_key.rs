@@ -10,7 +10,13 @@ pub struct BuildKey {
 impl BuildKey {
     /// Bumping this invalidates every stored entry. Change it whenever the keying
     /// rules change, so entries keyed by older logic can never be reused.
-    pub const SCHEMA_VERSION: u32 = 1;
+    ///
+    /// v2 (N1, PLAN-2026-0006): argument ordering became class-aware rather than
+    /// globally sorted, extern digests carry their crate name, and `-L` and
+    /// `--sysroot` contents entered the key. A v1 entry was keyed by rules that
+    /// could collide two different compilations, so v1 entries must never be
+    /// served under v2 rules.
+    pub const SCHEMA_VERSION: u32 = 2;
 
     pub fn new(hex: impl Into<String>) -> Self {
         BuildKey { hex: hex.into() }
@@ -29,6 +35,13 @@ pub enum UncacheableReason {
     Probe,
     /// A flag we do not recognise; it may affect output, so we refuse to guess.
     UnknownFlag,
+    /// A flag we can parse but whose ordering class is not yet declared. We
+    /// cannot prove that reordering its occurrences is safe, and assuming it is
+    /// would be a false hit rather than a slow build.
+    UnclassifiedFlagOrdering,
+    /// A `-L` search directory whose contents could not be enumerated, so the
+    /// native inputs reachable from it cannot enter the key.
+    LibPathUnenumerable,
     /// `-C incremental` — mutable, project-local compiler state.
     Incremental,
     /// A workspace-local crate, excluded by default policy.
@@ -46,6 +59,8 @@ impl UncacheableReason {
         match self {
             UncacheableReason::Probe => "probe",
             UncacheableReason::UnknownFlag => "unknown-flag",
+            UncacheableReason::UnclassifiedFlagOrdering => "unclassified-flag-ordering",
+            UncacheableReason::LibPathUnenumerable => "lib-path-unenumerable",
             UncacheableReason::Incremental => "incremental",
             UncacheableReason::WorkspaceLocal => "workspace-local",
             UncacheableReason::DependenciesDisabled => "dependencies-disabled",

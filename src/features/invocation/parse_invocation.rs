@@ -1,5 +1,5 @@
 use super::ports::FlagRegistry;
-use crate::domain::ParsedInvocation;
+use crate::domain::{Extern, FlagOrdering, LibPath, ParsedInvocation};
 use std::path::PathBuf;
 
 /// Flags that alter diagnostics only. Recognised so they never count as
@@ -44,7 +44,13 @@ pub fn parse_invocation(argv: &[String], registry: &dyn FlagRegistry) -> ParsedI
         // vhco:todo allowlist-flags -- a flag absent from the registry may change the output, so record it; classification will refuse to cache the invocation
         let spec = registry.lookup(&name);
         let takes_value = match &spec {
-            Some(spec) => spec.arity.takes_value,
+            Some(spec) => {
+                // vhco:todo record-unclassified-ordering -- a flag we can PARSE but whose ordering we have not proven is recorded separately; normalization would otherwise have to guess whether reordering it is safe, and guessing wrong is a false hit rather than a slow build
+                if spec.ordering == FlagOrdering::Unclassified {
+                    parsed.unordered_flags.push(name.clone());
+                }
+                spec.arity.takes_value
+            }
             None => {
                 parsed.unknown_flags.push(name.clone());
                 inline_value.is_none() && looks_like_value(argv.get(index + 1))
@@ -86,11 +92,36 @@ fn record_role(parsed: &mut ParsedInvocation, name: &str, value: Option<&str>) {
         "--out-dir" => parsed.out_dir = PathBuf::from(value),
         "--target" => parsed.target = Some(value.to_string()),
         "--extern" => {
-            // `name=path` — the path half is what we later digest.
-            if let Some((_, path)) = value.split_once('=') {
-                parsed.externs.push(PathBuf::from(path));
+            // `name=path` — BOTH halves matter. The path is digested; the name
+            // is how source refers to the crate, so two invocations that swap
+            // which file each name points at are different compilations.
+            if let Some((name, path)) = value.split_once('=') {
+                parsed.externs.push(Extern {
+                    name: name.to_string(),
+                    path: PathBuf::from(path),
+                });
             }
         }
+        // `-L [kind=]path` — a native library search directory. Its contents are
+        // compilation inputs, so the directory is recorded and digested later.
+        "-L" => {
+            let (kind, path) = match value.split_once('=') {
+                Some((kind, path))
+                    if matches!(
+                        kind,
+                        "native" | "crate" | "dependency" | "framework" | "all"
+                    ) =>
+                {
+                    (kind.to_string(), path.to_string())
+                }
+                _ => ("all".to_string(), value.to_string()),
+            };
+            parsed.lib_paths.push(LibPath {
+                kind,
+                path: PathBuf::from(path),
+            });
+        }
+        "--sysroot" => parsed.sysroot = Some(PathBuf::from(value)),
         "-C" | "--codegen" => {
             if let Some(rest) = value.strip_prefix("metadata=") {
                 parsed.metadata = rest.to_string();

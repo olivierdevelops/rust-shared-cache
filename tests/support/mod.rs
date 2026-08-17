@@ -125,6 +125,10 @@ impl SourceDigester for PathDigester {
                 .to_string(),
         ))
     }
+
+    fn digest_directory(&self, path: &std::path::Path) -> Option<ContentHash> {
+        self.digest(path)
+    }
 }
 
 /// Digests every path to one fixed value, so two projects' paths look identical.
@@ -133,6 +137,10 @@ pub struct ConstantDigester;
 impl SourceDigester for ConstantDigester {
     fn digest(&self, _path: &std::path::Path) -> Option<ContentHash> {
         Some(ContentHash::new("constant"))
+    }
+
+    fn digest_directory(&self, _path: &std::path::Path) -> Option<ContentHash> {
+        Some(ContentHash::new("constant-dir"))
     }
 }
 

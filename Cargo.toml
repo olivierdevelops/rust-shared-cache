@@ -1,8 +1,8 @@
 [package]
 name = "rust-shared-cache"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
-description = "Global compilation caching and content deduplication for Cargo — Milestone 1: artifact observer"
+description = "Global compilation caching and content deduplication for Cargo — exact rustc invocation cache with link materialization"
 license = "MIT OR Apache-2.0"
 
 [lib]

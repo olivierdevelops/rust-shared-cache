@@ -7,8 +7,15 @@ pub trait FlagRegistry {
     fn lookup(&self, flag: &str) -> Option<FlagSpec>;
 }
 
-// vhco:port SourceDigester { digest(PathBuf) -> Option<ContentHash> }
-// vhco:about Content digest of a file the compiler reads, so keys follow bytes rather than paths.
+// vhco:port SourceDigester { digest(PathBuf) -> Option<ContentHash>; digest_directory(PathBuf) -> Option<ContentHash> }
+// vhco:about Content digest of a file the compiler reads, so keys follow bytes rather than paths. `digest_directory` covers the inputs reachable from a search path (`-L`, `--sysroot`), which are compilation inputs even though no single path names them.
 pub trait SourceDigester {
     fn digest(&self, path: &Path) -> Option<ContentHash>;
+
+    /// Digest the library-like files directly inside a search directory.
+    ///
+    /// Returns `None` when the directory cannot be enumerated or is larger than
+    /// the adapter's bound — the caller turns that into a cache refusal rather
+    /// than keying on a subset of the inputs.
+    fn digest_directory(&self, path: &Path) -> Option<ContentHash>;
 }

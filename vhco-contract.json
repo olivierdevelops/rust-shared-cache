@@ -326,6 +326,45 @@
         {
           "name": "arity",
           "type": "FlagArity"
+        },
+        {
+          "name": "ordering",
+          "type": "FlagOrdering"
+        }
+      ]
+    },
+    {
+      "name": "FlagOrdering",
+      "fields": [
+        {
+          "name": "ordering",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "Extern",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "path",
+          "type": "PathBuf"
+        }
+      ]
+    },
+    {
+      "name": "LibPath",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "String"
+        },
+        {
+          "name": "path",
+          "type": "PathBuf"
         }
       ]
     },
@@ -384,7 +423,15 @@
         },
         {
           "name": "externs",
-          "type": "Vec<PathBuf>"
+          "type": "Vec<Extern>"
+        },
+        {
+          "name": "lib_paths",
+          "type": "Vec<LibPath>"
+        },
+        {
+          "name": "sysroot",
+          "type": "Option<PathBuf>"
         },
         {
           "name": "has_incremental",
@@ -392,6 +439,10 @@
         },
         {
           "name": "unknown_flags",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "unordered_flags",
           "type": "Vec<String>"
         },
         {
@@ -931,7 +982,11 @@
               },
               {
                 "id": "extract-roles",
-                "todo": "pull crate name, crate types, emit set, -C metadata, -C extra-filename, --out-dir, --extern paths and source paths into typed fields, and record whether -C incremental was present"
+                "todo": "pull crate name, crate types, emit set, -C metadata, -C extra-filename, --out-dir, the --extern NAME=PATH pairs (both halves: the name is how source refers to the crate), the -L search paths with their kind, --sysroot, and the source paths into typed fields, and record whether -C incremental was present"
+              },
+              {
+                "id": "record-unclassified-ordering",
+                "todo": "a flag we can parse but whose ordering class the registry has not declared is recorded in unordered_flags, separately from unknown_flags; normalization would otherwise have to guess whether reordering its occurrences is safe, and a wrong guess is a false hit rather than a slow build"
               }
             ]
           },
@@ -974,6 +1029,10 @@
               {
                 "id": "apply-policy",
                 "todo": "apply the configured policy: dependencies cached by default, workspace-local crates not, so the crates that change constantly and carry the highest false-hit risk are excluded"
+              },
+              {
+                "id": "reject-unclassified-ordering",
+                "todo": "any recognised flag with no declared ordering class makes the invocation uncacheable: we cannot prove that sorting its occurrences preserves meaning, so we refuse rather than guess. Refusing costs one recompile; guessing costs correctness"
               }
             ]
           },
@@ -1003,6 +1062,29 @@
                       }
                     ],
                     "out": "Option<ContentHash>"
+                  },
+                  {
+                    "name": "digest_directory",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "Option<ContentHash>"
+                  }
+                ]
+              },
+              {
+                "name": "FlagRegistry",
+                "functions": [
+                  {
+                    "name": "lookup",
+                    "in": [
+                      {
+                        "type": "String"
+                      }
+                    ],
+                    "out": "Option<FlagSpec>"
                   }
                 ]
               }
@@ -1022,11 +1104,7 @@
               },
               {
                 "id": "hash-extern-inputs",
-                "todo": "digest each --extern artifact's contents, so a dependency rebuilt differently produces a different key even though its path is unchanged"
-              },
-              {
-                "id": "canonical-order",
-                "todo": "sort the surviving tokens into a canonical order so a reordered but equivalent command line yields the same key"
+                "todo": "digest each dependency artifact's contents and tag the digest with the extern's NAME, so a dependency rebuilt differently changes this key even though its path did not, and so two invocations that swap which file each extern name refers to do not collide"
               },
               {
                 "id": "keep-out-dir-unless-remapped",
@@ -1039,6 +1117,22 @@
               {
                 "id": "pair-flag-with-value",
                 "todo": "when a flag's value arrives as a separate argv token, fold it into the same normalized token; keeping only the flag name would let -C opt-level=0 and -C opt-level=3 share a build key, which is a false hit"
+              },
+              {
+                "id": "classify-ordering",
+                "todo": "resolve each flag's ordering class BEFORE emitting its token, so the token can be sorted with its peers or pinned to its argv position. v0.3.0 sorted every token alike, which made reordered -C link-arg occurrences share a key even though they link a different binary"
+              },
+              {
+                "id": "canonical-input-order",
+                "todo": "sort digests by ROLE first, so the ordering is stable and name-tagged extern digests cannot swap places with one another; sorting by hash alone let two externs with swapped names collide"
+              },
+              {
+                "id": "hash-native-lib-paths",
+                "todo": "digest the libraries reachable from each NATIVE -L directory (native, framework, crate), so replacing a .a under a vendored search path changes the key. Cargo's own -L dependency=<project>/target/debug/deps is deliberately excluded: it is project-specific, its contents grow as unrelated crates in the same build finish, and the crates actually consumed from it already reach the key through --extern"
+              },
+              {
+                "id": "hash-sysroot-identity",
+                "todo": "digest the sysroot's library directory so a swapped standard library changes the key even when the rustc driver binary is byte-identical; the driver hash alone cannot distinguish them"
               }
             ]
           },
@@ -1073,6 +1167,43 @@
               {
                 "id": "fold-inputs",
                 "todo": "fold in the canonical token stream, every input digest and the environment allowlist, in a length-prefixed way so no two different input sets can produce the same byte sequence"
+              }
+            ]
+          },
+          {
+            "name": "classify_flag_ordering",
+            "label": "Classify a flag's ordering",
+            "in": [
+              {
+                "name": "flag",
+                "type": "String"
+              }
+            ],
+            "out": "FlagOrdering",
+            "needs": [
+              {
+                "name": "FlagRegistry",
+                "functions": [
+                  {
+                    "name": "lookup",
+                    "in": [
+                      {
+                        "type": "String"
+                      }
+                    ],
+                    "out": "Option<FlagSpec>"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "look-up-ordering",
+                "todo": "ask the registry for the flag's declared ordering class; the registry is the single place a classification is stated, so a new rustc flag is classified once and every caller agrees"
+              },
+              {
+                "id": "refuse-unregistered",
+                "todo": "a flag absent from the registry has no proven ordering, so report Unclassified rather than assuming it is sortable; the caller turns that into a cache refusal"
               }
             ]
           }
@@ -1534,9 +1665,12 @@
         "name": "cli",
         "kind": "cli",
         "calls": [
+          "doctor.diagnose_cache",
+          "gc.mark_reachable",
+          "gc.plan_eviction",
+          "observe.analyze_duplication",
           "observe.collect_artifacts",
           "observe.hash_artifacts",
-          "observe.analyze_duplication",
           "observe.record_observation",
           "observe.summarize_machine"
         ]
@@ -1628,6 +1762,26 @@
       },
       {
         "name": "SystemClock"
+      },
+      {
+        "name": "filesystem",
+        "about": "Filesystem capability probing and the hardlink/reflink/copy primitives."
+      },
+      {
+        "name": "entry_store",
+        "about": "Enumerates cache entries and their sizes for GC and inspection."
+      },
+      {
+        "name": "FsCapabilityProbe",
+        "about": "Probes whether the cache and target directories support hardlink or reflink."
+      },
+      {
+        "name": "FsMaterializer",
+        "about": "Places a cached artifact into target/ by hardlink, reflink or copy."
+      },
+      {
+        "name": "FsEntryStore",
+        "about": "Reads cache entries from disk for GC planning and doctor."
       }
     ]
   },
@@ -1840,6 +1994,216 @@
       ]
     },
     {
+      "action": "doctor.diagnose_cache",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache doctor"
+        }
+      ],
+      "input": [
+        {
+          "name": "capabilities",
+          "type": "FsCapabilities"
+        },
+        {
+          "name": "strategy",
+          "type": "Strategy"
+        },
+        {
+          "name": "entries",
+          "type": "Vec<EntryUsage>"
+        }
+      ],
+      "through": [],
+      "output": "DoctorReport",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "cli",
+          "role": "Your request arrives at the command line."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/cli handler",
+          "role": "The command line reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/cli controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "DiagnoseCache()",
+          "role": "The exact call for \u201cDiagnose the cache\u201d."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "doctor.diagnose_cache",
+          "role": "Reports the filesystem facts that decide whether the cache can work at all, and warns about the consequences of the strategy in force."
+        },
+        {
+          "layer": "respond",
+          "ref": "DoctorReport",
+          "role": "What to show the user."
+        }
+      ]
+    },
+    {
+      "action": "gc.mark_reachable",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache gc"
+        }
+      ],
+      "input": [
+        {
+          "name": "entries",
+          "type": "Vec<EntryUsage>"
+        },
+        {
+          "name": "pinned",
+          "type": "Vec<BuildKey>"
+        }
+      ],
+      "through": [],
+      "output": "ReachabilitySet",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "cli",
+          "role": "Your request arrives at the command line."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/cli handler",
+          "role": "The command line reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/cli controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "MarkReachable()",
+          "role": "The exact call for \u201cMark reachable entries\u201d."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "gc.mark_reachable",
+          "role": "Traces which entries are still referenced, so sweeping never removes a live one."
+        },
+        {
+          "layer": "respond",
+          "ref": "ReachabilitySet",
+          "role": "The set that survives collection."
+        }
+      ]
+    },
+    {
+      "action": "gc.plan_eviction",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache gc --max-size 20GB"
+        }
+      ],
+      "input": [
+        {
+          "name": "entries",
+          "type": "Vec<EntryUsage>"
+        },
+        {
+          "name": "reachable",
+          "type": "ReachabilitySet"
+        },
+        {
+          "name": "max_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "max_age_seconds",
+          "type": "i64"
+        },
+        {
+          "name": "now",
+          "type": "i64"
+        },
+        {
+          "name": "dry_run",
+          "type": "bool"
+        }
+      ],
+      "through": [],
+      "output": "EvictionPlan",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "cli",
+          "role": "Your request arrives at the command line."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/cli handler",
+          "role": "The command line reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/cli controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "PlanEviction()",
+          "role": "The exact call for \u201cPlan an eviction\u201d."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "gc.plan_eviction",
+          "role": "Drops unreachable entries first, then ages out, then evicts by least-recent use until the cache is under its cap."
+        },
+        {
+          "layer": "respond",
+          "ref": "EvictionPlan",
+          "role": "What would be removed, and how much it frees."
+        }
+      ]
+    },
+    {
+      "action": "invocation.classify_flag_ordering",
+      "surfaces": [],
+      "triggers": [],
+      "input": [
+        {
+          "name": "flag",
+          "type": "String"
+        }
+      ],
+      "through": [
+        "FlagRegistry"
+      ],
+      "output": "FlagOrdering",
+      "handling": [
+        {
+          "layer": "lookup",
+          "ref": "registry.lookup",
+          "role": "Resolves both `--flag value` and the glued `-Cdebuginfo=2` spelling, the latter inheriting its short flag's class."
+        }
+      ]
+    },
+    {
       "action": "invocation.classify_invocation",
       "surfaces": [
         "wrapper"
@@ -1955,44 +2319,40 @@
         }
       ],
       "through": [
-        "SourceDigester"
+        "SourceDigester",
+        "FlagRegistry"
       ],
       "output": "NormalizedInvocation",
       "handling": [
         {
-          "layer": "receive",
-          "ref": "wrapper",
-          "role": "Your request arrives at the wrapper."
+          "layer": "classify",
+          "ref": "classify_flag_ordering",
+          "role": "Set is sortable, Sequence is pinned, LastWins collapses to its final occurrence."
         },
         {
-          "layer": "io.handler",
-          "ref": "io/wrapper handler",
-          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+          "layer": "partition",
+          "ref": "",
+          "role": "Split by ordering class; each class has its own canonical form."
         },
         {
-          "layer": "io.controller",
-          "ref": "io/wrapper controller",
-          "role": "Checks your request makes sense and turns the result into something to show."
+          "layer": "sort-set",
+          "ref": "",
+          "role": "Order-independent tokens sort, so `--cfg a --cfg b` and `--cfg b --cfg a` share a key."
         },
         {
-          "layer": "io.protocol",
-          "ref": "NormalizeArguments()",
-          "role": "The exact call for \u201cNormalize an invocation for keying\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "layer": "pin-sequence",
+          "ref": "",
+          "role": "Order-significant tokens keep their argv order, so reversed -C link-arg pairs produce different keys."
         },
         {
-          "layer": "feature.use_case",
-          "ref": "invocation.normalize_arguments",
-          "role": "The real work for \u201cNormalize an invocation for keying\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "layer": "collapse-last-wins",
+          "ref": "",
+          "role": "Keep only the final occurrence of each last-wins flag, which is what rustc compiles."
         },
         {
-          "layer": "port",
-          "ref": "SourceDigester",
-          "role": "It uses SourceDigester (a plug-in chosen in the orchestrator) to reach the outside world."
-        },
-        {
-          "layer": "respond",
-          "ref": "NormalizedInvocation",
-          "role": "The result travels back up and is shown to you."
+          "layer": "assemble",
+          "ref": "",
+          "role": "The three groups concatenate in a fixed order, deterministic without being globally sorted."
         }
       ]
     },
@@ -2086,6 +2446,82 @@
           "layer": "respond",
           "ref": "LockToken",
           "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "materialize.choose_strategy",
+      "surfaces": [],
+      "triggers": [],
+      "input": [
+        {
+          "name": "capabilities",
+          "type": "FsCapabilities"
+        },
+        {
+          "name": "requested",
+          "type": "Strategy"
+        }
+      ],
+      "through": [
+        "FsProbe"
+      ],
+      "output": "Strategy",
+      "handling": [
+        {
+          "layer": "feature.use_case",
+          "ref": "materialize.choose_strategy",
+          "role": "Picks hardlink when the cache and target share a device, else reflink, else copy."
+        },
+        {
+          "layer": "port",
+          "ref": "FsProbe",
+          "role": "It uses FsProbe (a plug-in chosen in the orchestrator) to reach the outside world."
+        },
+        {
+          "layer": "respond",
+          "ref": "Strategy",
+          "role": "The strategy restore will use."
+        }
+      ]
+    },
+    {
+      "action": "materialize.materialize_file",
+      "surfaces": [],
+      "triggers": [],
+      "input": [
+        {
+          "name": "strategy",
+          "type": "Strategy"
+        },
+        {
+          "name": "source",
+          "type": "PathBuf"
+        },
+        {
+          "name": "destination",
+          "type": "PathBuf"
+        }
+      ],
+      "through": [
+        "FsLinker"
+      ],
+      "output": "Strategy",
+      "handling": [
+        {
+          "layer": "feature.use_case",
+          "ref": "materialize.materialize_file",
+          "role": "Tries the chosen strategy and degrades hardlink \u2192 reflink \u2192 copy on failure."
+        },
+        {
+          "layer": "port",
+          "ref": "FsLinker",
+          "role": "It uses FsLinker (a plug-in chosen in the orchestrator) to reach the outside world."
+        },
+        {
+          "layer": "respond",
+          "ref": "Strategy",
+          "role": "Which strategy actually placed the file."
         }
       ]
     },

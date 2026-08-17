@@ -50,7 +50,7 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     }
 
     let digester = Blake3SourceDigester;
-    let normalized = invocation::normalize_arguments(&parsed, &call.args, &digester);
+    let normalized = invocation::normalize_arguments(&parsed, &call.args, &digester, &registry);
     let compiler = CompilerProbe.identify(&rustc);
     let key = invocation::compute_key(&normalized, &compiler, &env_digests());
 

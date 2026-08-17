@@ -1,9 +1,11 @@
+pub mod classify_flag_ordering;
 pub mod classify_invocation;
 pub mod compute_key;
 pub mod normalize_arguments;
 pub mod parse_invocation;
 pub mod ports;
 
+pub use classify_flag_ordering::classify_flag_ordering;
 pub use classify_invocation::classify_invocation;
 pub use compute_key::compute_key;
 pub use normalize_arguments::normalize_arguments;

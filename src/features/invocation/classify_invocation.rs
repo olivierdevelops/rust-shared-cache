@@ -19,6 +19,12 @@ pub fn classify_invocation(
         return KeyDecision::refuse(UncacheableReason::UnknownFlag);
     }
 
+    // vhco:todo reject-unclassified-ordering -- a flag we can parse but whose ordering class is undeclared cannot be normalized safely: sorting it would make two different orderings share a key, and we have no proof they are equivalent. Refusing costs one recompile; guessing costs correctness
+    // vhco:error unclassified-ordering -- a recognised flag has no declared ordering class => UncacheableReason::UnclassifiedFlagOrdering returns
+    if !parsed.unordered_flags.is_empty() {
+        return KeyDecision::refuse(UncacheableReason::UnclassifiedFlagOrdering);
+    }
+
     // vhco:todo reject-incremental -- -C incremental is mutable per-project compiler state, which the design deliberately keeps local
     if parsed.has_incremental {
         return KeyDecision::refuse(UncacheableReason::Incremental);

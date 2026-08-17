@@ -11,9 +11,9 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.3.0 — link materialization and garbage collection
+## Status: v0.3.1 — cache-key soundness
 
-**v0.2 makes builds faster.** It caches rustc invocations and restores them on later builds.
+**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1 makes the key trustworthy.**
 v0.1's observer is still present and still measures duplication.
 
 | Measured on release | Result |
@@ -21,15 +21,44 @@ v0.1's observer is still present and still measures duplication.
 | Rebuild speedup after `cargo clean` | **5.68× / 6.31×** (two projects, n=5 median) |
 | Overhead when nothing hits | **+3.5% / +4.1%** (threshold: ≤5%) |
 | Cache hits recompiled and byte-compared | **38 verified, 0 divergences** |
-| **Total physical disk, 3 projects sharing a dependency** | **−22.1%** vs stock Cargo |
+| Total physical disk, 3 projects sharing a dependency — **only with `--remap-path-prefix` set** | **−22.1%** vs stock Cargo |
+| Total physical disk, **default configuration** | **+0.1%** — effectively no saving |
 
 ```bash
 export RUSTC_WRAPPER=/path/to/rust-cache-rustc
 cargo build
 ```
 
-Cross-project sharing additionally needs `--remap-path-prefix`, because rustc embeds the output
-directory into artifacts under debug info — see INC-2026-0001.
+The two disk rows are the honest pair. **By default there is no disk saving.** Cross-project
+sharing — and with it the −22.1% — requires mapping every project root onto a common destination
+with `--remap-path-prefix`, because rustc embeds the output directory into artifacts under debug
+info. See INC-2026-0001
+and RPT-2026-0005. Making that
+the default is PROPOSAL-2026-0002 N5;
+it has not shipped.
+
+### What v0.3.1 changed
+
+v0.3.1 closes the first of eleven defects a code audit found in v0.3.0. It adds no feature — it
+makes the cache key cover inputs it previously ignored:
+
+| Defect | v0.3.0 behaviour | v0.3.1 |
+|---|---|---|
+| Argument ordering | The whole command line was sorted, so reversed `-C link-arg` occurrences shared a key despite linking a different binary | Each flag is classified `Set` / `Sequence` / `LastWins`; only `Set` sorts |
+| `--extern` names | Only the path was kept, so two externs with swapped names collided | The crate name is part of the key |
+| `-L` search paths | Dropped entirely and never digested | Native/framework/crate search paths are digested |
+| `--sysroot` | Dropped entirely | Digested, so a swapped stdlib changes the key |
+| Unclassifiable flags | Sorted on a guess | Refuse to cache |
+
+**Existing cache entries are invalidated** (key schema 1 → 2). Entries keyed by the old rules could
+collide two different compilations, so they are ignored rather than reused. You will see one cold
+build.
+
+The three ordering rules are held by tests that were **demonstrated failing against v0.3.0** before
+being trusted — see `tests/invocation_ordering.rs`.
+
+The remaining ten defects, including a stale-hit path when a non-root module is edited, are
+scheduled in PLAN-2026-0006.
 
 ### The observer (v0.1, still available)
 
@@ -107,25 +136,32 @@ Each milestone is gated on a measured result, not on green tests:
 |---|---|---|
 | v0.1 | Artifact observer | E4: duplication ≥ 20% — **passed at 32.2%** |
 | v0.2 | Exact rustc invocation cache | Speedup 5.7–6.3×; 0 divergences — **passed** |
-| **v0.3** | **Link materialization, GC, doctor** | **Union disk −22.1% — passed** |
-| — | Content-addressed object store | **Deferred** — RPT-2026-0002 found 0% of duplication needs it |
+| v0.3 | Link materialization, GC, doctor | Union disk −22.1% (remapped) — **passed** |
+| **v0.3.1** | **Semantic argument model, typed path inputs** | **Ordering tests fail on v0.3.0, pass here — passed** |
+| v0.3.2 | Source closure via dep-info | A non-root module edit must miss, not serve a stale hit |
+| v0.3.3 | Hot-path memos, lock reclaim, GC roots | Miss overhead ≤ +1.5%; keys unchanged |
+| v0.3.4 | Content-addressed store, honest GC accounting | A planted corruption must be detected |
+| v0.3.5 | Automatic path remapping | No path leak; default union disk ≤ −15% |
+| v0.4.0 | Head-to-head against `sccache` | Published either way |
 
-
-Full design: PROPOSAL-2026-0001.
+Full design: PROPOSAL-2026-0001
+and PROPOSAL-2026-0002.
 
 ## Documentation
 
-- Manual — commands and configuration
+- [Manual](docs/manuals/man-2026-0001-user-manual.md) — commands and configuration
 - Architecture — layers and the VHCO structure
 - File layout — on-disk formats
-- Proposal — the full design and its 14 experiments
-- E4 report — the duplication measurement
-- Release notes · Demo
+- PROPOSAL-2026-0001 — the original design and its 14 experiments
+- PROPOSAL-2026-0002 — the eleven audited defects and how they close
+- PLAN-2026-0006 — the implementation plan for v0.4.0
+- RPT-2026-0005 — honest product assessment against `sccache` and Cargo
+- [Release notes](docs/releases/rel-0.3.0-release-notes.md) · [Demo](docs/demos/demo-2026-0003-materialization-and-gc.md)
 
 ## Development
 
 ```bash
-cargo test                  # 112 tests
+cargo test                  # 118 tests
 cargo clippy --all-targets -- -D warnings
 vhco validate .             # architecture gate
 vhco sync .                 # code matches the design contract

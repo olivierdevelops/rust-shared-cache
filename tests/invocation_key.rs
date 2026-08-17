@@ -3,7 +3,7 @@ mod support;
 use rust_shared_cache::domain::{CompilerIdentity, InputDigest, ParsedInvocation};
 use rust_shared_cache::features::invocation::{compute_key, normalize_arguments};
 use std::path::PathBuf;
-use support::{ConstantDigester, PathDigester};
+use support::{ConstantDigester, PathDigester, TestRegistry};
 
 fn argv(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
@@ -28,7 +28,7 @@ fn parsed_for(out_dir: &str) -> ParsedInvocation {
 
 fn key_for(args: &[&str], parsed: &ParsedInvocation) -> String {
     let argv = argv(args);
-    let normalized = normalize_arguments(parsed, &argv, &ConstantDigester);
+    let normalized = normalize_arguments(parsed, &argv, &ConstantDigester, &TestRegistry);
     compute_key(&normalized, &compiler(), &[]).hex
 }
 
@@ -68,7 +68,7 @@ fn key_changes_per_compilation_flag() {
 fn key_changes_on_compiler() {
     let args = argv(&["--crate-name", "serde"]);
     let parsed = parsed_for("/p/deps");
-    let normalized = normalize_arguments(&parsed, &args, &ConstantDigester);
+    let normalized = normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry);
     let a = compute_key(&normalized, &compiler(), &[]);
     let b = compute_key(
         &normalized,
@@ -87,12 +87,12 @@ fn key_follows_source_contents() {
     let args = argv(&["--crate-name", "serde"]);
     let parsed = parsed_for("/p/deps");
     let with_constant = compute_key(
-        &normalize_arguments(&parsed, &args, &ConstantDigester),
+        &normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry),
         &compiler(),
         &[],
     );
     let with_path = compute_key(
-        &normalize_arguments(&parsed, &args, &PathDigester),
+        &normalize_arguments(&parsed, &args, &PathDigester, &TestRegistry),
         &compiler(),
         &[],
     );
@@ -104,7 +104,7 @@ fn key_follows_source_contents() {
 fn key_changes_on_environment() {
     let args = argv(&["--crate-name", "serde"]);
     let parsed = parsed_for("/p/deps");
-    let normalized = normalize_arguments(&parsed, &args, &ConstantDigester);
+    let normalized = normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry);
     let bare = compute_key(&normalized, &compiler(), &[]);
     let with_env = compute_key(
         &normalized,

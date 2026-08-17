@@ -107,8 +107,12 @@ fn extern_paths_are_captured() {
     );
     assert_eq!(parsed.externs.len(), 1);
     assert!(parsed.externs[0]
+        .path
         .to_string_lossy()
         .ends_with("libserde.rlib"));
+    // The crate NAME is retained too: it is how source refers to the dependency,
+    // so two invocations that swap which file each name points at differ.
+    assert_eq!(parsed.externs[0].name, "serde");
 }
 
 // vhco:test invocation.parse_invocation -- a flag value is never mistaken for a source path
