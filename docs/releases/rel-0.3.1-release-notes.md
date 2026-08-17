@@ -48,6 +48,16 @@ next_review_date: 2026-09-17
 > **Plan:** PLAN-2026-0006 increment N1
 > **Owner:** Oliver Luo
 
+## Release Identity
+
+| Field | Value |
+|---|---|
+| Version | 0.3.1 |
+| Git tag | `v0.3.1` |
+| Commit | `8b21d8c8fc5e857ce0f1743cd771a2b8c00df3d6` |
+| Toolchain | rustc 1.96.0 (pinned) |
+| Key schema | 2 (was 1) |
+
 ## TL;DR
 
 **This release makes the cache key trustworthy in four ways it was not. It adds no feature.**
