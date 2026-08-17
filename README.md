@@ -20,7 +20,7 @@ v0.1's observer is still present and still measures duplication.
 |---|---|
 | Rebuild speedup after `cargo clean` | **5.68× / 6.31×** (two projects, n=5 median) |
 | Overhead when nothing hits | **+3.5% / +4.1%** (threshold: ≤5%) |
-| Cache hits recompiled and byte-compared | **38 verified, 0 divergences** |
+| Cache hits recompiled and byte-compared | **1,466 verified, 0 divergences** (v0.3.4) |
 | Total physical disk, 3 projects sharing a dependency — **only with `--remap-path-prefix` set** | **−22.1%** vs stock Cargo |
 | Total physical disk, **default configuration** | **+0.1%** — effectively no saving |
 

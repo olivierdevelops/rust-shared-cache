@@ -57,6 +57,7 @@ next_review_date: 2026-09-17
 |---|---|
 | Version | 0.3.4 |
 | Git tag | `v0.3.4` |
+| Commit | `eb287cf3ed9e3afec5aa73448574df2f76f4d189` |
 | Toolchain | rustc 1.96.0 (pinned) |
 | Key schema | 4 (was 3) |
 
@@ -169,10 +170,16 @@ the project's only exact oracle for keying, and it had not been run across three
 
 | Measure | v0.3.0 | v0.3.4 |
 |---|---:|---:|
-| Verified hits | 29 | **see RPT-2026-0006** |
+| Verified hits | 29 | **1,466** |
 | Divergences | 0 | **0** |
 
-Full method and result: RPT-2026-0006.
+A 50× increase in the byte-comparison evidence base, across four projects, two profiles and twelve
+passes. **It is short of the ≥2,000 target** PROPOSAL-2026-0003 set — the default
+`minimum_compile_time_ms` excludes most crates from caching at all, so verifiable hits per pass are
+bounded by how many slow dependencies the corpus holds. Reported rather than rounded away: the
+correctness score moves to **3.5/5, not 4/5**, until the threshold is met.
+
+Full method, limits and scorecard impact: RPT-2026-0006.
 
 Gates: **152 tests green**, clippy clean, `vhco validate .` green, `vhco sync .` **0**,
 `vhco scan .` green, `cargo fmt` clean.
