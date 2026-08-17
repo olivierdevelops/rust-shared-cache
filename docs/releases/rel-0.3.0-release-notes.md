@@ -71,7 +71,7 @@ next_review_date: 2026-09-17
 |---|---|
 | Version | 0.3.0 |
 | Git tag | `v0.3.0` |
-| Commit | recorded below |
+| Commit | `0a2087bf6e753f7b14dcfe5c6def1b7425b6a1d6` |
 | Toolchain | rustc 1.96.0 (pinned) |
 
 ## Why this implements Milestone 4, not Milestone 3
