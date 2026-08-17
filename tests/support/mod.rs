@@ -131,6 +131,36 @@ impl SourceDigester for PathDigester {
     }
 }
 
+/// Digests each path to a value the test dictates, and reports `None` for any
+/// path it was not told about — which is how a real digester reports a file
+/// that no longer exists.
+pub struct RecordedDigester {
+    contents: HashMap<PathBuf, String>,
+}
+
+impl RecordedDigester {
+    pub fn new(entries: &[(&str, &str)]) -> Self {
+        RecordedDigester {
+            contents: entries
+                .iter()
+                .map(|(path, content)| (PathBuf::from(path), content.to_string()))
+                .collect(),
+        }
+    }
+}
+
+impl SourceDigester for RecordedDigester {
+    fn digest(&self, path: &std::path::Path) -> Option<ContentHash> {
+        self.contents
+            .get(path)
+            .map(|content| ContentHash::new(blake3::hash(content.as_bytes()).to_hex().to_string()))
+    }
+
+    fn digest_directory(&self, path: &std::path::Path) -> Option<ContentHash> {
+        self.digest(path)
+    }
+}
+
 /// Digests every path to one fixed value, so two projects' paths look identical.
 pub struct ConstantDigester;
 

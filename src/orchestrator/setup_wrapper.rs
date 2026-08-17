@@ -1,9 +1,10 @@
-use crate::domain::{BuildKey, CachePolicy, Strategy, UncacheableReason};
+use crate::domain::{BuildKey, CachePolicy, ClosureDecision, Strategy, UncacheableReason};
+use crate::features::closure::{ClosureStore, DepInfoReader};
 use crate::features::materialize::{choose_strategy, FsProbe};
-use crate::features::{cache, invocation, lock};
+use crate::features::{cache, closure, invocation, lock};
 use crate::infra::{
     Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsCapabilityProbe,
-    FsOutputScanner, RealRustc, RustcFlagRegistry,
+    FsClosureStore, FsDepInfoReader, FsOutputScanner, RealRustc, RustcFlagRegistry,
 };
 use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
@@ -52,7 +53,35 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     let digester = Blake3SourceDigester;
     let normalized = invocation::normalize_arguments(&parsed, &call.args, &digester, &registry);
     let compiler = CompilerProbe.identify(&rustc);
-    let key = invocation::compute_key(&normalized, &compiler, &env_digests());
+
+    // PHASE 1 — the fast key: everything except the files the compilation reads.
+    let fast_key = invocation::compute_key(&normalized, &compiler, &env_digests());
+
+    // PHASE 2 — fold in the source closure.
+    //
+    // Cargo names only the crate root on the command line, but a crate compiles
+    // every file its `mod` declarations reach. Keying on the root alone — which
+    // is what v0.3.1 did — means editing a module leaves the key unchanged and
+    // the cache serves an artifact built from the OLD module.
+    //
+    // The closure cannot be known before compiling, so it is remembered from the
+    // last compile of this fast key and re-validated here. A stale record can
+    // only produce a false MISS: the files it lists still digest to something,
+    // but the resulting full key has no manifest, so we recompile and re-record.
+    let closure_store = FsClosureStore::new(BundleStoreFs::default_root());
+    let recorded = ClosureStore::load(&closure_store, &fast_key.hex).map(|c| c.paths);
+    let plan = closure::plan_closure_lookup(recorded, &digester);
+
+    let key = match &plan {
+        ClosureDecision::DigestThese(paths) => {
+            closure::fold_full_key(&fast_key.hex, paths, &digester)
+        }
+        // No usable record: we cannot complete the key, so this is a miss by
+        // construction. Use a key that cannot collide with any complete one, so
+        // the lookup below misses and the compile path records the closure.
+        ClosureDecision::CompileAndRecord => BuildKey::new(format!("{}-unclosed", fast_key.hex)),
+    };
+    let closure_known = matches!(plan, ClosureDecision::DigestThese(_));
 
     // Choose how restored files are placed. Probing costs two syscalls and a
     // scratch file, and it is the difference between one physical copy serving
@@ -66,22 +95,25 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     let strategy = choose_strategy(&capabilities, requested);
     let store = BundleStoreFs::with_strategy(root, strategy);
 
-    // Try a hit first.
-    if let Some(manifest) = cache::ports::BundleStore::load_manifest(&store, &key) {
-        let plan = cache::plan_restore(&manifest, &parsed.out_dir);
-        // An incomplete entry falls through to a real compile: a damaged cache
-        // entry is a miss, never a failure.
-        if cache::ports::BundleStore::restore(&store, &plan).is_ok() {
-            // A .d file is never cached (it names the producing project's
-            // absolute paths), so write this project's own copy from the
-            // manifest and the invocation's sources. Cargo needs it present
-            // for the emit set to be satisfied.
-            write_dep_info(&parsed, &manifest);
-            report("hit", &parsed.crate_name);
-            if std::env::var_os("RUST_CACHE_VERIFY").is_some() {
-                return verify_against_real_compile(&rustc, &call, &parsed, &key);
+    // Try a hit first. An unknown closure never has a manifest, so this is
+    // skipped rather than probed.
+    if closure_known {
+        if let Some(manifest) = cache::ports::BundleStore::load_manifest(&store, &key) {
+            let plan = cache::plan_restore(&manifest, &parsed.out_dir);
+            // An incomplete entry falls through to a real compile: a damaged cache
+            // entry is a miss, never a failure.
+            if cache::ports::BundleStore::restore(&store, &plan).is_ok() {
+                // A .d file is never cached (it names the producing project's
+                // absolute paths), so write this project's own copy from the
+                // manifest and the invocation's sources. Cargo needs it present
+                // for the emit set to be satisfied.
+                write_dep_info(&parsed, &manifest);
+                report("hit", &parsed.crate_name);
+                if std::env::var_os("RUST_CACHE_VERIFY").is_some() {
+                    return verify_against_real_compile(&rustc, &call, &parsed, &key);
+                }
+                return 0;
             }
-            return 0;
         }
     }
 
@@ -100,6 +132,20 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
         return code;
     }
 
+    // The compile just told us, through its own dependency-info output, exactly
+    // which files it read. Record that closure and re-key on it, so this entry
+    // is stored under a key that covers every module — and so the NEXT build of
+    // this fast key can complete its key before compiling.
+    //
+    // Without a closure the entry is not stored at all: storing it under the
+    // `-unclosed` key would create an entry no future build can address, since
+    // any build that does know its closure computes a different key.
+    let Some(closure_paths) = record_closure(&parsed, &fast_key.hex, &closure_store) else {
+        record_skip(Some(UncacheableReason::ClosureUnavailable));
+        return code;
+    };
+    let key = closure::fold_full_key(&fast_key.hex, &closure_paths, &digester);
+
     let locks = FileLockManager::new(&BundleStoreFs::default_root());
     let token = lock::acquire_key_lock(&key, 50, &locks);
     if !token.acquired {
@@ -117,6 +163,51 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     locks.release_token(&token.key);
 
     code
+}
+
+/// Record which files the compilation just performed actually read.
+///
+/// rustc resolves every `mod` declaration and reports the result in its
+/// dependency-info output, so we read its answer rather than reimplementing
+/// module resolution — a reimplementation would drift from the compiler at
+/// every edition change.
+///
+/// Returns `None` when no closure can be established. The caller then declines
+/// to store, which is the conservative direction: a missing entry costs one
+/// recompile, whereas an entry keyed on the crate root alone can be served for
+/// a compilation whose modules have since changed.
+fn record_closure(
+    parsed: &crate::domain::ParsedInvocation,
+    fast_key: &str,
+    store: &FsClosureStore,
+) -> Option<Vec<PathBuf>> {
+    // Cargo asks for dep-info on essentially every real compilation, so this is
+    // the normal path. When it did not, we have no closure and say so rather
+    // than guessing.
+    if !parsed.emit.iter().any(|emit| emit == "dep-info") {
+        return None;
+    }
+
+    let dep_info = parsed
+        .out_dir
+        .join(format!("{}{}.d", parsed.crate_name, parsed.extra_filename));
+    let paths = FsDepInfoReader.read(&dep_info)?;
+    if paths.is_empty() {
+        return None;
+    }
+
+    let closure = crate::domain::SourceClosure {
+        fast_key: fast_key.to_string(),
+        paths: paths.clone(),
+        recorded_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0),
+    };
+    // A failed save costs the next build a recompile; it is never a correctness
+    // problem, so it does not fail the build.
+    ClosureStore::save(store, &closure);
+    Some(paths)
 }
 
 /// Recreate the `--emit=dep-info` file for a restored unit.

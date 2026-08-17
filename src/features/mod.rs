@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod closure;
 pub mod doctor;
 pub mod gc;
 pub mod invocation;

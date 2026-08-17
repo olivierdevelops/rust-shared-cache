@@ -1,6 +1,7 @@
 pub mod artifact;
 pub mod cache_key;
 pub mod cargo_message;
+pub mod closure;
 pub mod duplication;
 pub mod error;
 pub mod gc;
@@ -15,6 +16,7 @@ pub use artifact::{
 };
 pub use cache_key::{BuildKey, CompilerIdentity, KeyDecision, UncacheableReason};
 pub use cargo_message::CargoMessage;
+pub use closure::{ClosureDecision, SourceClosure};
 pub use duplication::{
     ContentFingerprint, DuplicationReport, KindBreakdown, MachineSummary, PackageDuplication,
 };

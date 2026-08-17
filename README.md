@@ -11,9 +11,9 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.3.1 — cache-key soundness
+## Status: v0.3.2 — source closure
 
-**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1 makes the key trustworthy.**
+**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.2 make the key trustworthy.**
 v0.1's observer is still present and still measures duplication.
 
 | Measured on release | Result |
@@ -37,10 +37,36 @@ and RPT-2026-0005. Making that
 the default is PROPOSAL-2026-0002 N5;
 it has not shipped.
 
+### What v0.3.2 changed — the source closure
+
+**Editing a module no longer serves a stale artifact.** Cargo names only the crate root on the
+command line, but a crate compiles every file its `mod` declarations reach. Up to v0.3.1 the key
+covered the root alone, so editing `src/parser.rs` while `src/lib.rs` was untouched produced the
+same key — and the cache served an artifact built from the *old* module. This was the most severe
+of the eleven audited defects, and it is now demonstrated by a test that fails against v0.3.0.
+
+The closure cannot be known before compiling, so it is read from rustc's own dependency-info
+output, remembered per fast key, and re-validated on the next build:
+
+```
+fast key = compiler + arguments + externs + environment + crate root
+              │
+   recorded closure?
+      ├── no  → compile, record what rustc read, key on that
+      └── yes → digest every recorded file → full key → look up
+```
+
+A stale record can only cause a **false miss**, never a false hit: the files it lists still digest,
+but the resulting key has no manifest, so the build recompiles and re-records. A closure that
+cannot be established at all refuses to cache rather than falling back to the crate root.
+
+**Cost:** each cached crate's sources are digested on every build. Measured on a two-project `clap`
+corpus, cross-project hits stayed in the same 7–8 range as v0.3.1.
+
 ### What v0.3.1 changed
 
-v0.3.1 closes the first of eleven defects a code audit found in v0.3.0. It adds no feature — it
-makes the cache key cover inputs it previously ignored:
+v0.3.1 closed the first four of eleven defects. It adds no feature — it makes the cache key cover
+inputs it previously ignored:
 
 | Defect | v0.3.0 behaviour | v0.3.1 |
 |---|---|---|
@@ -50,15 +76,17 @@ makes the cache key cover inputs it previously ignored:
 | `--sysroot` | Dropped entirely | Digested, so a swapped stdlib changes the key |
 | Unclassifiable flags | Sorted on a guess | Refuse to cache |
 
-**Existing cache entries are invalidated** (key schema 1 → 2). Entries keyed by the old rules could
-collide two different compilations, so they are ignored rather than reused. You will see one cold
-build.
+**Existing cache entries are invalidated** (key schema 1 → 2 → 3). Entries keyed by the old rules
+could collide two different compilations, so they are ignored rather than reused. You will see one
+cold build.
 
 The three ordering rules are held by tests that were **demonstrated failing against v0.3.0** before
 being trusted — see `tests/invocation_ordering.rs`.
 
-The remaining ten defects, including a stale-hit path when a non-root module is edited, are
-scheduled in PLAN-2026-0006.
+The remaining six defects — GC over-reporting freed bytes, restore taking no lock against GC, a
+leaked lock from a killed build, cache objects not being read-only, no content-addressed storage,
+and the per-invocation compiler probe — are scheduled in
+PLAN-2026-0006.
 
 ### The observer (v0.1, still available)
 
@@ -137,8 +165,8 @@ Each milestone is gated on a measured result, not on green tests:
 | v0.1 | Artifact observer | E4: duplication ≥ 20% — **passed at 32.2%** |
 | v0.2 | Exact rustc invocation cache | Speedup 5.7–6.3×; 0 divergences — **passed** |
 | v0.3 | Link materialization, GC, doctor | Union disk −22.1% (remapped) — **passed** |
-| **v0.3.1** | **Semantic argument model, typed path inputs** | **Ordering tests fail on v0.3.0, pass here — passed** |
-| v0.3.2 | Source closure via dep-info | A non-root module edit must miss, not serve a stale hit |
+| v0.3.1 | Semantic argument model, typed path inputs | Ordering tests fail on v0.3.0, pass here — **passed** |
+| **v0.3.2** | **Source closure via dep-info** | **A non-root module edit must miss — test fails on v0.3.0, passes here** |
 | v0.3.3 | Hot-path memos, lock reclaim, GC roots | Miss overhead ≤ +1.5%; keys unchanged |
 | v0.3.4 | Content-addressed store, honest GC accounting | A planted corruption must be detected |
 | v0.3.5 | Automatic path remapping | No path leak; default union disk ≤ −15% |
@@ -161,7 +189,7 @@ and PROPOSAL-2026-0002.
 ## Development
 
 ```bash
-cargo test                  # 118 tests
+cargo test                  # 126 tests
 cargo clippy --all-targets -- -D warnings
 vhco validate .             # architecture gate
 vhco sync .                 # code matches the design contract

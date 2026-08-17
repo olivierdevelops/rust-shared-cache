@@ -12,19 +12,6 @@
       ]
     },
     {
-      "name": "FileIdentity",
-      "fields": [
-        {
-          "name": "device",
-          "type": "u64"
-        },
-        {
-          "name": "inode",
-          "type": "u64"
-        }
-      ]
-    },
-    {
       "name": "ArtifactRef",
       "fields": [
         {
@@ -50,7 +37,7 @@
       ]
     },
     {
-      "name": "ContentHash",
+      "name": "BuildKey",
       "fields": [
         {
           "name": "hex",
@@ -59,23 +46,23 @@
       ]
     },
     {
-      "name": "HashedArtifact",
+      "name": "CachePolicy",
       "fields": [
         {
-          "name": "artifact",
-          "type": "ArtifactRef"
+          "name": "cache_project_crates",
+          "type": "bool"
         },
         {
-          "name": "hash",
-          "type": "ContentHash"
+          "name": "cache_dependencies",
+          "type": "bool"
         },
         {
-          "name": "size",
+          "name": "minimum_compile_time_ms",
           "type": "u64"
         },
         {
-          "name": "identity",
-          "type": "FileIdentity"
+          "name": "read_only",
+          "type": "bool"
         }
       ]
     },
@@ -105,48 +92,28 @@
       ]
     },
     {
-      "name": "KindBreakdown",
+      "name": "ClosureDecision",
       "fields": [
         {
-          "name": "kind",
-          "type": "ArtifactKind"
-        },
-        {
-          "name": "total_bytes",
-          "type": "u64"
-        },
-        {
-          "name": "unique_bytes",
-          "type": "u64"
-        },
-        {
-          "name": "file_count",
-          "type": "usize"
+          "name": "decision",
+          "type": "String"
         }
       ]
     },
     {
-      "name": "PackageDuplication",
+      "name": "CompilerIdentity",
       "fields": [
         {
-          "name": "package_name",
+          "name": "binary_hash",
           "type": "String"
         },
         {
-          "name": "total_bytes",
-          "type": "u64"
+          "name": "version",
+          "type": "String"
         },
         {
-          "name": "unique_bytes",
-          "type": "u64"
-        },
-        {
-          "name": "wasted_bytes",
-          "type": "u64"
-        },
-        {
-          "name": "copies",
-          "type": "usize"
+          "name": "host",
+          "type": "String"
         }
       ]
     },
@@ -160,6 +127,44 @@
         {
           "name": "size",
           "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "ContentHash",
+      "fields": [
+        {
+          "name": "hex",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "DoctorReport",
+      "fields": [
+        {
+          "name": "cache_dir",
+          "type": "PathBuf"
+        },
+        {
+          "name": "capabilities",
+          "type": "FsCapabilities"
+        },
+        {
+          "name": "strategy",
+          "type": "Strategy"
+        },
+        {
+          "name": "entry_count",
+          "type": "usize"
+        },
+        {
+          "name": "total_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "warnings",
+          "type": "Vec<String>"
         }
       ]
     },
@@ -205,32 +210,229 @@
       ]
     },
     {
-      "name": "ObservationId",
+      "name": "EntryUsage",
       "fields": [
         {
-          "name": "value",
+          "name": "build_key",
+          "type": "BuildKey"
+        },
+        {
+          "name": "size",
+          "type": "u64"
+        },
+        {
+          "name": "last_used",
           "type": "i64"
         }
       ]
     },
     {
-      "name": "Observation",
+      "name": "EvictionPlan",
       "fields": [
         {
-          "name": "id",
-          "type": "ObservationId"
+          "name": "evict",
+          "type": "Vec<BuildKey>"
         },
         {
-          "name": "project",
+          "name": "freed_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "dry_run",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "Extern",
+      "fields": [
+        {
+          "name": "name",
           "type": "String"
         },
         {
-          "name": "observed_at",
-          "type": "i64"
+          "name": "path",
+          "type": "PathBuf"
+        }
+      ]
+    },
+    {
+      "name": "FileIdentity",
+      "fields": [
+        {
+          "name": "device",
+          "type": "u64"
         },
         {
-          "name": "report",
-          "type": "DuplicationReport"
+          "name": "inode",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "FlagArity",
+      "fields": [
+        {
+          "name": "takes_value",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "FlagOrdering",
+      "fields": [
+        {
+          "name": "ordering",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "FlagSpec",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "arity",
+          "type": "FlagArity"
+        },
+        {
+          "name": "ordering",
+          "type": "FlagOrdering"
+        }
+      ]
+    },
+    {
+      "name": "FsCapabilities",
+      "fields": [
+        {
+          "name": "same_device",
+          "type": "bool"
+        },
+        {
+          "name": "hardlink",
+          "type": "bool"
+        },
+        {
+          "name": "reflink",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "GcReport",
+      "fields": [
+        {
+          "name": "scanned",
+          "type": "usize"
+        },
+        {
+          "name": "evicted",
+          "type": "usize"
+        },
+        {
+          "name": "freed_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "dry_run",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "HashedArtifact",
+      "fields": [
+        {
+          "name": "artifact",
+          "type": "ArtifactRef"
+        },
+        {
+          "name": "hash",
+          "type": "ContentHash"
+        },
+        {
+          "name": "size",
+          "type": "u64"
+        },
+        {
+          "name": "identity",
+          "type": "FileIdentity"
+        }
+      ]
+    },
+    {
+      "name": "InputDigest",
+      "fields": [
+        {
+          "name": "role",
+          "type": "String"
+        },
+        {
+          "name": "hash",
+          "type": "ContentHash"
+        }
+      ]
+    },
+    {
+      "name": "KeyDecision",
+      "fields": [
+        {
+          "name": "cacheable",
+          "type": "bool"
+        },
+        {
+          "name": "reason",
+          "type": "Option<UncacheableReason>"
+        }
+      ]
+    },
+    {
+      "name": "KindBreakdown",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "ArtifactKind"
+        },
+        {
+          "name": "total_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "unique_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "file_count",
+          "type": "usize"
+        }
+      ]
+    },
+    {
+      "name": "LibPath",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "String"
+        },
+        {
+          "name": "path",
+          "type": "PathBuf"
+        }
+      ]
+    },
+    {
+      "name": "LockToken",
+      "fields": [
+        {
+          "name": "key",
+          "type": "String"
+        },
+        {
+          "name": "acquired",
+          "type": "bool"
         }
       ]
     },
@@ -260,6 +462,70 @@
       ]
     },
     {
+      "name": "Manifest",
+      "fields": [
+        {
+          "name": "schema_version",
+          "type": "u32"
+        },
+        {
+          "name": "build_key",
+          "type": "BuildKey"
+        },
+        {
+          "name": "crate_name",
+          "type": "String"
+        },
+        {
+          "name": "outputs",
+          "type": "Vec<OutputFile>"
+        }
+      ]
+    },
+    {
+      "name": "NormalizedInvocation",
+      "fields": [
+        {
+          "name": "tokens",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "inputs",
+          "type": "Vec<InputDigest>"
+        }
+      ]
+    },
+    {
+      "name": "Observation",
+      "fields": [
+        {
+          "name": "id",
+          "type": "ObservationId"
+        },
+        {
+          "name": "project",
+          "type": "String"
+        },
+        {
+          "name": "observed_at",
+          "type": "i64"
+        },
+        {
+          "name": "report",
+          "type": "DuplicationReport"
+        }
+      ]
+    },
+    {
+      "name": "ObservationId",
+      "fields": [
+        {
+          "name": "value",
+          "type": "i64"
+        }
+      ]
+    },
+    {
       "name": "ObserveError",
       "fields": [
         {
@@ -269,111 +535,23 @@
       ]
     },
     {
-      "name": "BuildKey",
+      "name": "OutputFile",
       "fields": [
         {
-          "name": "hex",
-          "type": "String"
-        }
-      ]
-    },
-    {
-      "name": "UncacheableReason",
-      "fields": [
-        {
-          "name": "reason",
-          "type": "String"
-        }
-      ]
-    },
-    {
-      "name": "KeyDecision",
-      "fields": [
-        {
-          "name": "cacheable",
-          "type": "bool"
+          "name": "role",
+          "type": "OutputRole"
         },
         {
-          "name": "reason",
-          "type": "Option<UncacheableReason>"
-        }
-      ]
-    },
-    {
-      "name": "CompilerIdentity",
-      "fields": [
-        {
-          "name": "binary_hash",
+          "name": "relative_name",
           "type": "String"
         },
         {
-          "name": "version",
-          "type": "String"
+          "name": "size",
+          "type": "u64"
         },
         {
-          "name": "host",
-          "type": "String"
-        }
-      ]
-    },
-    {
-      "name": "FlagSpec",
-      "fields": [
-        {
-          "name": "name",
-          "type": "String"
-        },
-        {
-          "name": "arity",
-          "type": "FlagArity"
-        },
-        {
-          "name": "ordering",
-          "type": "FlagOrdering"
-        }
-      ]
-    },
-    {
-      "name": "FlagOrdering",
-      "fields": [
-        {
-          "name": "ordering",
-          "type": "String"
-        }
-      ]
-    },
-    {
-      "name": "Extern",
-      "fields": [
-        {
-          "name": "name",
-          "type": "String"
-        },
-        {
-          "name": "path",
-          "type": "PathBuf"
-        }
-      ]
-    },
-    {
-      "name": "LibPath",
-      "fields": [
-        {
-          "name": "kind",
-          "type": "String"
-        },
-        {
-          "name": "path",
-          "type": "PathBuf"
-        }
-      ]
-    },
-    {
-      "name": "FlagArity",
-      "fields": [
-        {
-          "name": "takes_value",
-          "type": "bool"
+          "name": "mode",
+          "type": "u32"
         }
       ]
     },
@@ -383,6 +561,31 @@
         {
           "name": "role",
           "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "PackageDuplication",
+      "fields": [
+        {
+          "name": "package_name",
+          "type": "String"
+        },
+        {
+          "name": "total_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "unique_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "wasted_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "copies",
+          "type": "usize"
         }
       ]
     },
@@ -452,100 +655,6 @@
       ]
     },
     {
-      "name": "InputDigest",
-      "fields": [
-        {
-          "name": "role",
-          "type": "String"
-        },
-        {
-          "name": "hash",
-          "type": "ContentHash"
-        }
-      ]
-    },
-    {
-      "name": "NormalizedInvocation",
-      "fields": [
-        {
-          "name": "tokens",
-          "type": "Vec<String>"
-        },
-        {
-          "name": "inputs",
-          "type": "Vec<InputDigest>"
-        }
-      ]
-    },
-    {
-      "name": "OutputFile",
-      "fields": [
-        {
-          "name": "role",
-          "type": "OutputRole"
-        },
-        {
-          "name": "relative_name",
-          "type": "String"
-        },
-        {
-          "name": "size",
-          "type": "u64"
-        },
-        {
-          "name": "mode",
-          "type": "u32"
-        }
-      ]
-    },
-    {
-      "name": "Manifest",
-      "fields": [
-        {
-          "name": "schema_version",
-          "type": "u32"
-        },
-        {
-          "name": "build_key",
-          "type": "BuildKey"
-        },
-        {
-          "name": "crate_name",
-          "type": "String"
-        },
-        {
-          "name": "outputs",
-          "type": "Vec<OutputFile>"
-        }
-      ]
-    },
-    {
-      "name": "StorePlan",
-      "fields": [
-        {
-          "name": "build_key",
-          "type": "BuildKey"
-        },
-        {
-          "name": "files",
-          "type": "Vec<OutputFile>"
-        }
-      ]
-    },
-    {
-      "name": "RestorePlan",
-      "fields": [
-        {
-          "name": "build_key",
-          "type": "BuildKey"
-        },
-        {
-          "name": "placements",
-          "type": "Vec<Placement>"
-        }
-      ]
-    },
-    {
       "name": "Placement",
       "fields": [
         {
@@ -563,49 +672,54 @@
       ]
     },
     {
-      "name": "VerifyVerdict",
+      "name": "ReachabilitySet",
       "fields": [
         {
-          "name": "identical",
-          "type": "bool"
-        },
-        {
-          "name": "first_divergence",
-          "type": "Option<String>"
+          "name": "keys",
+          "type": "Vec<BuildKey>"
         }
       ]
     },
     {
-      "name": "CachePolicy",
+      "name": "RestorePlan",
       "fields": [
         {
-          "name": "cache_project_crates",
-          "type": "bool"
+          "name": "build_key",
+          "type": "BuildKey"
         },
         {
-          "name": "cache_dependencies",
-          "type": "bool"
-        },
-        {
-          "name": "minimum_compile_time_ms",
-          "type": "u64"
-        },
-        {
-          "name": "read_only",
-          "type": "bool"
+          "name": "placements",
+          "type": "Vec<Placement>"
         }
       ]
     },
     {
-      "name": "LockToken",
+      "name": "SourceClosure",
       "fields": [
         {
-          "name": "key",
+          "name": "fast_key",
           "type": "String"
         },
         {
-          "name": "acquired",
-          "type": "bool"
+          "name": "paths",
+          "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "recorded_at",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "StorePlan",
+      "fields": [
+        {
+          "name": "build_key",
+          "type": "BuildKey"
+        },
+        {
+          "name": "files",
+          "type": "Vec<OutputFile>"
         }
       ]
     },
@@ -619,112 +733,24 @@
       ]
     },
     {
-      "name": "FsCapabilities",
+      "name": "UncacheableReason",
       "fields": [
         {
-          "name": "same_device",
-          "type": "bool"
-        },
-        {
-          "name": "hardlink",
-          "type": "bool"
-        },
-        {
-          "name": "reflink",
-          "type": "bool"
+          "name": "reason",
+          "type": "String"
         }
       ]
     },
     {
-      "name": "ReachabilitySet",
+      "name": "VerifyVerdict",
       "fields": [
         {
-          "name": "keys",
-          "type": "Vec<BuildKey>"
-        }
-      ]
-    },
-    {
-      "name": "EvictionPlan",
-      "fields": [
-        {
-          "name": "evict",
-          "type": "Vec<BuildKey>"
-        },
-        {
-          "name": "freed_bytes",
-          "type": "u64"
-        },
-        {
-          "name": "dry_run",
+          "name": "identical",
           "type": "bool"
-        }
-      ]
-    },
-    {
-      "name": "EntryUsage",
-      "fields": [
-        {
-          "name": "build_key",
-          "type": "BuildKey"
         },
         {
-          "name": "size",
-          "type": "u64"
-        },
-        {
-          "name": "last_used",
-          "type": "i64"
-        }
-      ]
-    },
-    {
-      "name": "GcReport",
-      "fields": [
-        {
-          "name": "scanned",
-          "type": "usize"
-        },
-        {
-          "name": "evicted",
-          "type": "usize"
-        },
-        {
-          "name": "freed_bytes",
-          "type": "u64"
-        },
-        {
-          "name": "dry_run",
-          "type": "bool"
-        }
-      ]
-    },
-    {
-      "name": "DoctorReport",
-      "fields": [
-        {
-          "name": "cache_dir",
-          "type": "PathBuf"
-        },
-        {
-          "name": "capabilities",
-          "type": "FsCapabilities"
-        },
-        {
-          "name": "strategy",
-          "type": "Strategy"
-        },
-        {
-          "name": "entry_count",
-          "type": "usize"
-        },
-        {
-          "name": "total_bytes",
-          "type": "u64"
-        },
-        {
-          "name": "warnings",
-          "type": "Vec<String>"
+          "name": "first_divergence",
+          "type": "Option<String>"
         }
       ]
     }
@@ -732,209 +758,336 @@
   "definition": {
     "features": [
       {
-        "name": "observe",
-        "label": "Artifact observation",
-        "about": "Measure how much compiled-artifact content is duplicated, without changing any build.",
+        "name": "cache",
+        "label": "Cache storage and verification",
+        "about": "Decide what to store, plan restores, and prove a hit is byte-identical to a real compile.",
         "use_cases": [
           {
-            "name": "collect_artifacts",
-            "label": "Collect artifacts from a Cargo build",
+            "name": "plan_store",
+            "label": "Plan how to store outputs",
             "in": [
               {
-                "name": "messages",
-                "type": "Vec<CargoMessage>"
-              }
-            ],
-            "out": "Vec<ArtifactRef>",
-            "needs": [
-              {
-                "name": "ArtifactLister",
-                "functions": [
-                  {
-                    "name": "exists",
-                    "in": [
-                      {
-                        "type": "PathBuf"
-                      }
-                    ],
-                    "out": "bool"
-                  }
-                ]
-              }
-            ],
-            "todos": [
-              {
-                "id": "parse-stream",
-                "todo": "keep only compiler-artifact messages and turn each filename into an ArtifactRef; ignore every other message kind so a future Cargo release cannot break the observer"
+                "name": "key",
+                "type": "BuildKey"
               },
               {
-                "id": "skip-missing",
-                "todo": "an artifact path that does not exist on disk is skipped and counted, never an error"
-              }
-            ]
-          },
-          {
-            "name": "hash_artifacts",
-            "label": "Content-hash each artifact",
-            "in": [
-              {
-                "name": "refs",
-                "type": "Vec<ArtifactRef>"
-              }
-            ],
-            "out": "Vec<HashedArtifact>",
-            "needs": [
-              {
-                "name": "ContentHasher",
-                "functions": [
-                  {
-                    "name": "hash_file",
-                    "in": [
-                      {
-                        "type": "PathBuf"
-                      }
-                    ],
-                    "out": "Option<HashedFile>"
-                  }
-                ]
-              }
-            ],
-            "todos": [
-              {
-                "id": "hash-each",
-                "todo": "BLAKE3 each artifact by streaming it, so a multi-hundred-megabyte rlib never has to be held in memory at once"
+                "name": "parsed",
+                "type": "ParsedInvocation"
               },
               {
-                "id": "record-size",
-                "todo": "record byte size and (device, inode) identity next to the hash, because the duplication report is measured in bytes and must be able to recognise hard links"
-              }
-            ]
-          },
-          {
-            "name": "analyze_duplication",
-            "label": "Analyze duplication",
-            "in": [
-              {
-                "name": "artifacts",
-                "type": "Vec<HashedArtifact>"
-              },
-              {
-                "name": "skipped_missing",
-                "type": "usize"
+                "name": "produced",
+                "type": "Vec<OutputFile>"
               }
             ],
-            "out": "DuplicationReport",
+            "out": "StorePlan",
             "needs": [],
             "todos": [
               {
-                "id": "count-once-per-inode",
-                "todo": "collapse artifacts sharing a (device, inode) to a single physical file BEFORE any counting, so hard links the filesystem already shares are never counted as separate copies and cannot inflate the savings figure"
+                "id": "capture-emit-set",
+                "todo": "include every file the emit set implies the compiler produced, because a restore missing one of them will not satisfy Cargo and the hit becomes worthless"
               },
               {
-                "id": "group-by-hash",
-                "todo": "group the remaining physical files by content hash to find identical content stored more than once"
+                "id": "relative-names",
+                "todo": "record each output under its file name only, never an absolute path, so the same entry can be restored into any project's out directory"
               },
               {
-                "id": "compute-unique",
-                "todo": "total bytes versus unique bytes, and the duplication ratio as (total - unique) / total, guarding against division by zero on empty input"
-              },
-              {
-                "id": "split-by-kind",
-                "todo": "break the same totals down per artifact kind (rlib, rmeta, so, o, bin, other) because metadata and code deduplicate at very different rates"
-              },
-              {
-                "id": "rank-waste",
-                "todo": "rank packages by wasted bytes descending so the report names the worst offenders first"
-              },
-              {
-                "id": "emit-fingerprints",
-                "todo": "carry the distinct (content hash, size) pairs into the report, because the machine-wide summary can only deduplicate across projects if it can see each project's content identities"
+                "id": "exclude-dep-info",
+                "todo": "never cache a .d dependency-info file: it records absolute paths into the producing project's target directory, so restoring it into another project would hand Cargo dependency data naming a directory that project does not own. Cargo regenerates it cheaply."
               }
             ]
           },
           {
-            "name": "record_observation",
-            "label": "Record an observation",
+            "name": "plan_restore",
+            "label": "Plan how to restore a hit",
             "in": [
               {
-                "name": "project",
+                "name": "manifest",
+                "type": "Manifest"
+              },
+              {
+                "name": "out_dir",
+                "type": "PathBuf"
+              }
+            ],
+            "out": "RestorePlan",
+            "needs": [],
+            "todos": [
+              {
+                "id": "reconstruct-paths",
+                "todo": "rebuild each output's destination by joining the current out directory with the stored relative name, so cached artifacts land exactly where this invocation expects them"
+              },
+              {
+                "id": "preserve-mode",
+                "todo": "carry the stored file mode into the placement, because an executable that loses its executable bit breaks the build that depends on it"
+              }
+            ]
+          },
+          {
+            "name": "decide_cacheability",
+            "label": "Decide whether to store a result",
+            "in": [
+              {
+                "name": "decision",
+                "type": "KeyDecision"
+              },
+              {
+                "name": "elapsed_ms",
+                "type": "u64"
+              },
+              {
+                "name": "policy",
+                "type": "CachePolicy"
+              }
+            ],
+            "out": "bool",
+            "needs": [],
+            "todos": [
+              {
+                "id": "honour-decision",
+                "todo": "never store a result the classifier already ruled uncacheable"
+              },
+              {
+                "id": "threshold-skip",
+                "todo": "skip storing an invocation that compiled faster than the configured minimum, because hashing and writing it costs more than simply recompiling it"
+              },
+              {
+                "id": "respect-read-only",
+                "todo": "in read-only mode consume the cache but never write to it, so a CI job can share a warmed cache without mutating it"
+              }
+            ]
+          },
+          {
+            "name": "verify_hit",
+            "label": "Verify a hit against a real compile",
+            "in": [
+              {
+                "name": "restored",
+                "type": "Vec<OutputFile>"
+              },
+              {
+                "name": "restored_bytes",
+                "type": "Vec<Vec<u8>>"
+              },
+              {
+                "name": "recompiled",
+                "type": "Vec<OutputFile>"
+              },
+              {
+                "name": "recompiled_bytes",
+                "type": "Vec<Vec<u8>>"
+              }
+            ],
+            "out": "VerifyVerdict",
+            "needs": [],
+            "todos": [
+              {
+                "id": "compare-file-set",
+                "todo": "the restored and recompiled output sets must name the same files; a difference in the set is itself a divergence"
+              },
+              {
+                "id": "compare-bytes",
+                "todo": "compare every output byte for byte and report the first file that differs, because this is the only empirical check that the key captured every input"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "closure",
+        "label": "Source closure",
+        "about": "Establish which files a compilation actually reads, so the key follows every module rather than only the crate root. A closure that cannot be established forces a miss; it is never approximated.",
+        "use_cases": [
+          {
+            "name": "plan_closure_lookup",
+            "label": "Decide what the closure requires",
+            "in": [
+              {
+                "name": "recorded",
+                "type": "Option<Vec<PathBuf>>"
+              }
+            ],
+            "out": "ClosureDecision",
+            "needs": [
+              {
+                "name": "SourceDigester",
+                "functions": []
+              }
+            ],
+            "todos": [
+              {
+                "id": "require-a-record",
+                "todo": "with no remembered closure there is nothing to digest beyond the crate root, and the crate root alone is exactly the v0.3.1 defect: it omits every file reached through a `mod` declaration. Compile, let rustc report what it read, and record that"
+              },
+              {
+                "id": "reject-empty-record",
+                "todo": "a record naming no files cannot complete a key; treat it as absent rather than as nothing-to-add"
+              },
+              {
+                "id": "verify-every-member-is-digestible",
+                "todo": "a remembered file that has since been deleted or become unreadable makes the record stale. Digesting the survivors would key on a SUBSET of what the compiler reads, which is how a cache serves code it never compiled, so the whole record is discarded and the compiler re-runs"
+              }
+            ]
+          },
+          {
+            "name": "fold_full_key",
+            "label": "Fold the source closure into the key",
+            "in": [
+              {
+                "name": "fast_key",
                 "type": "String"
               },
               {
-                "name": "report",
-                "type": "DuplicationReport"
+                "name": "closure",
+                "type": "Vec<PathBuf>"
               }
             ],
-            "out": "ObservationId",
+            "out": "BuildKey",
             "needs": [
               {
-                "name": "ObservationStore",
-                "functions": [
-                  {
-                    "name": "insert",
-                    "in": [
-                      {
-                        "type": "Observation"
-                      }
-                    ],
-                    "out": "ObservationId"
-                  },
-                  {
-                    "name": "all",
-                    "out": "Vec<Observation>"
-                  }
-                ]
-              },
-              {
-                "name": "Clock",
-                "functions": [
-                  {
-                    "name": "now_unix",
-                    "out": "i64"
-                  }
-                ]
+                "name": "SourceDigester",
+                "functions": []
               }
             ],
             "todos": [
               {
-                "id": "persist-report",
-                "todo": "stamp the report with the current time and the project identity, then hand it to the store and return the new id"
+                "id": "bind-to-the-fast-key",
+                "todo": "start from the key computed over the compiler, arguments, externs and environment, so the closure EXTENDS that identity rather than replacing it; two compilations differing only in flags must still differ here"
+              },
+              {
+                "id": "digest-each-member-in-recorded-order",
+                "todo": "hash every file the compiler read, in the order rustc reported them. The ORDER is folded in deliberately: a re-recorded closure that lists the same files differently produces a different key, so it misses and re-records rather than colliding with an entry keyed under the old shape"
+              },
+              {
+                "id": "poison-on-undigestible-member",
+                "todo": "a member we cannot read must not silently drop out of the key, or the remaining files would key as if the compilation were smaller than it is. Fold a marker naming the path instead, so the key is distinct from both the complete closure and any other incomplete one"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "doctor",
+        "label": "Cache diagnostics",
+        "about": "Report the facts that decide whether the cache can work at all.",
+        "use_cases": [
+          {
+            "name": "diagnose_cache",
+            "label": "Diagnose the cache",
+            "in": [
+              {
+                "name": "capabilities",
+                "type": "FsCapabilities"
+              },
+              {
+                "name": "strategy",
+                "type": "Strategy"
+              },
+              {
+                "name": "entries",
+                "type": "Vec<EntryUsage>"
+              }
+            ],
+            "out": "DoctorReport",
+            "needs": [],
+            "todos": [
+              {
+                "id": "report-capabilities",
+                "todo": "report the probed filesystem capabilities and the strategy actually selected, because a user seeing no disk saving needs to know whether links were even possible"
+              },
+              {
+                "id": "warn-hardlink-readonly",
+                "todo": "when hard links are in use, warn that artifacts in the target directory share an inode with an immutable cache object, so a tool that rewrites an artifact in place will get a permission error rather than silently corrupting the shared copy"
+              },
+              {
+                "id": "summarise-usage",
+                "todo": "summarise entry count and total size so the user can see whether garbage collection is keeping the cache within its cap"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "gc",
+        "label": "Cache garbage collection",
+        "about": "Bound the cache by size and age using reachability and least-recent-use, never refcounts.",
+        "use_cases": [
+          {
+            "name": "mark_reachable",
+            "label": "Mark reachable entries",
+            "in": [
+              {
+                "name": "entries",
+                "type": "Vec<EntryUsage>"
+              },
+              {
+                "name": "pinned",
+                "type": "Vec<BuildKey>"
+              }
+            ],
+            "out": "ReachabilitySet",
+            "needs": [],
+            "todos": [
+              {
+                "id": "trace-not-refcount",
+                "todo": "derive reachability by tracing the entries that exist right now, never by maintaining a reference count; a build killed midway would leave a refcount permanently wrong and unrepairable without a full scan"
+              },
+              {
+                "id": "pin-in-use",
+                "todo": "treat any key a live build has pinned as reachable, so collection can never delete an entry a running compile is restoring from"
               }
             ]
           },
           {
-            "name": "summarize_machine",
-            "label": "Summarize machine-wide duplication",
-            "in": [],
-            "out": "MachineSummary",
-            "needs": [
+            "name": "plan_eviction",
+            "label": "Plan which entries to evict",
+            "in": [
               {
-                "name": "ObservationStore",
-                "functions": [
-                  {
-                    "name": "insert",
-                    "in": [
-                      {
-                        "type": "Observation"
-                      }
-                    ],
-                    "out": "ObservationId"
-                  },
-                  {
-                    "name": "all",
-                    "out": "Vec<Observation>"
-                  }
-                ]
-              }
-            ],
-            "todos": [
-              {
-                "id": "aggregate-machine",
-                "todo": "keep only the newest observation per project so repeated runs never double-count, then sum each project's total bytes"
+                "name": "entries",
+                "type": "Vec<EntryUsage>"
               },
               {
-                "id": "dedupe-across-projects",
-                "todo": "union the content fingerprints of every project and sum each distinct hash once, so a crate compiled identically in five projects counts once \u2014 this cross-project figure IS experiment E4's headline number and the gate on milestones 3 and 4"
+                "name": "reachable",
+                "type": "ReachabilitySet"
+              },
+              {
+                "name": "max_bytes",
+                "type": "u64"
+              },
+              {
+                "name": "max_age_seconds",
+                "type": "i64"
+              },
+              {
+                "name": "now",
+                "type": "i64"
+              },
+              {
+                "name": "dry_run",
+                "type": "bool"
+              }
+            ],
+            "out": "EvictionPlan",
+            "needs": [],
+            "todos": [
+              {
+                "id": "evict-unreachable-first",
+                "todo": "evict everything unreachable before touching anything reachable, because unreachable entries cost space and can never produce a hit"
+              },
+              {
+                "id": "evict-by-age",
+                "todo": "then evict reachable entries older than the age limit, since an entry unused for months is unlikely to be worth its space"
+              },
+              {
+                "id": "evict-lru-until-under-cap",
+                "todo": "then evict least-recently-used entries until the total is under the size cap, so the cache stays bounded no matter how much is built"
+              },
+              {
+                "id": "never-exceed-need",
+                "todo": "stop as soon as the cap is met so no entry is discarded that did not have to be"
+              },
+              {
+                "id": "dry-run-is-inert",
+                "todo": "in dry-run mode produce the identical plan but mark it so the caller performs no deletion; a dry run a user cannot trust is worse than none"
               }
             ]
           }
@@ -1210,141 +1363,6 @@
         ]
       },
       {
-        "name": "cache",
-        "label": "Cache storage and verification",
-        "about": "Decide what to store, plan restores, and prove a hit is byte-identical to a real compile.",
-        "use_cases": [
-          {
-            "name": "plan_store",
-            "label": "Plan how to store outputs",
-            "in": [
-              {
-                "name": "key",
-                "type": "BuildKey"
-              },
-              {
-                "name": "parsed",
-                "type": "ParsedInvocation"
-              },
-              {
-                "name": "produced",
-                "type": "Vec<OutputFile>"
-              }
-            ],
-            "out": "StorePlan",
-            "needs": [],
-            "todos": [
-              {
-                "id": "capture-emit-set",
-                "todo": "include every file the emit set implies the compiler produced, because a restore missing one of them will not satisfy Cargo and the hit becomes worthless"
-              },
-              {
-                "id": "relative-names",
-                "todo": "record each output under its file name only, never an absolute path, so the same entry can be restored into any project's out directory"
-              },
-              {
-                "id": "exclude-dep-info",
-                "todo": "never cache a .d dependency-info file: it records absolute paths into the producing project's target directory, so restoring it into another project would hand Cargo dependency data naming a directory that project does not own. Cargo regenerates it cheaply."
-              }
-            ]
-          },
-          {
-            "name": "plan_restore",
-            "label": "Plan how to restore a hit",
-            "in": [
-              {
-                "name": "manifest",
-                "type": "Manifest"
-              },
-              {
-                "name": "out_dir",
-                "type": "PathBuf"
-              }
-            ],
-            "out": "RestorePlan",
-            "needs": [],
-            "todos": [
-              {
-                "id": "reconstruct-paths",
-                "todo": "rebuild each output's destination by joining the current out directory with the stored relative name, so cached artifacts land exactly where this invocation expects them"
-              },
-              {
-                "id": "preserve-mode",
-                "todo": "carry the stored file mode into the placement, because an executable that loses its executable bit breaks the build that depends on it"
-              }
-            ]
-          },
-          {
-            "name": "decide_cacheability",
-            "label": "Decide whether to store a result",
-            "in": [
-              {
-                "name": "decision",
-                "type": "KeyDecision"
-              },
-              {
-                "name": "elapsed_ms",
-                "type": "u64"
-              },
-              {
-                "name": "policy",
-                "type": "CachePolicy"
-              }
-            ],
-            "out": "bool",
-            "needs": [],
-            "todos": [
-              {
-                "id": "honour-decision",
-                "todo": "never store a result the classifier already ruled uncacheable"
-              },
-              {
-                "id": "threshold-skip",
-                "todo": "skip storing an invocation that compiled faster than the configured minimum, because hashing and writing it costs more than simply recompiling it"
-              },
-              {
-                "id": "respect-read-only",
-                "todo": "in read-only mode consume the cache but never write to it, so a CI job can share a warmed cache without mutating it"
-              }
-            ]
-          },
-          {
-            "name": "verify_hit",
-            "label": "Verify a hit against a real compile",
-            "in": [
-              {
-                "name": "restored",
-                "type": "Vec<OutputFile>"
-              },
-              {
-                "name": "restored_bytes",
-                "type": "Vec<Vec<u8>>"
-              },
-              {
-                "name": "recompiled",
-                "type": "Vec<OutputFile>"
-              },
-              {
-                "name": "recompiled_bytes",
-                "type": "Vec<Vec<u8>>"
-              }
-            ],
-            "out": "VerifyVerdict",
-            "needs": [],
-            "todos": [
-              {
-                "id": "compare-file-set",
-                "todo": "the restored and recompiled output sets must name the same files; a difference in the set is itself a divergence"
-              },
-              {
-                "id": "compare-bytes",
-                "todo": "compare every output byte for byte and report the first file that differs, because this is the only empirical check that the key captured every input"
-              }
-            ]
-          }
-        ]
-      },
-      {
         "name": "lock",
         "label": "Build key locking",
         "about": "One writer per build key, degrading to an uncached build rather than blocking.",
@@ -1532,128 +1550,209 @@
         ]
       },
       {
-        "name": "gc",
-        "label": "Cache garbage collection",
-        "about": "Bound the cache by size and age using reachability and least-recent-use, never refcounts.",
+        "name": "observe",
+        "label": "Artifact observation",
+        "about": "Measure how much compiled-artifact content is duplicated, without changing any build.",
         "use_cases": [
           {
-            "name": "mark_reachable",
-            "label": "Mark reachable entries",
+            "name": "collect_artifacts",
+            "label": "Collect artifacts from a Cargo build",
             "in": [
               {
-                "name": "entries",
-                "type": "Vec<EntryUsage>"
-              },
-              {
-                "name": "pinned",
-                "type": "Vec<BuildKey>"
+                "name": "messages",
+                "type": "Vec<CargoMessage>"
               }
             ],
-            "out": "ReachabilitySet",
-            "needs": [],
+            "out": "Vec<ArtifactRef>",
+            "needs": [
+              {
+                "name": "ArtifactLister",
+                "functions": [
+                  {
+                    "name": "exists",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "bool"
+                  }
+                ]
+              }
+            ],
             "todos": [
               {
-                "id": "trace-not-refcount",
-                "todo": "derive reachability by tracing the entries that exist right now, never by maintaining a reference count; a build killed midway would leave a refcount permanently wrong and unrepairable without a full scan"
+                "id": "parse-stream",
+                "todo": "keep only compiler-artifact messages and turn each filename into an ArtifactRef; ignore every other message kind so a future Cargo release cannot break the observer"
               },
               {
-                "id": "pin-in-use",
-                "todo": "treat any key a live build has pinned as reachable, so collection can never delete an entry a running compile is restoring from"
+                "id": "skip-missing",
+                "todo": "an artifact path that does not exist on disk is skipped and counted, never an error"
               }
             ]
           },
           {
-            "name": "plan_eviction",
-            "label": "Plan which entries to evict",
+            "name": "hash_artifacts",
+            "label": "Content-hash each artifact",
             "in": [
               {
-                "name": "entries",
-                "type": "Vec<EntryUsage>"
-              },
-              {
-                "name": "reachable",
-                "type": "ReachabilitySet"
-              },
-              {
-                "name": "max_bytes",
-                "type": "u64"
-              },
-              {
-                "name": "max_age_seconds",
-                "type": "i64"
-              },
-              {
-                "name": "now",
-                "type": "i64"
-              },
-              {
-                "name": "dry_run",
-                "type": "bool"
+                "name": "refs",
+                "type": "Vec<ArtifactRef>"
               }
             ],
-            "out": "EvictionPlan",
-            "needs": [],
+            "out": "Vec<HashedArtifact>",
+            "needs": [
+              {
+                "name": "ContentHasher",
+                "functions": [
+                  {
+                    "name": "hash_file",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "Option<HashedFile>"
+                  }
+                ]
+              }
+            ],
             "todos": [
               {
-                "id": "evict-unreachable-first",
-                "todo": "evict everything unreachable before touching anything reachable, because unreachable entries cost space and can never produce a hit"
+                "id": "hash-each",
+                "todo": "BLAKE3 each artifact by streaming it, so a multi-hundred-megabyte rlib never has to be held in memory at once"
               },
               {
-                "id": "evict-by-age",
-                "todo": "then evict reachable entries older than the age limit, since an entry unused for months is unlikely to be worth its space"
-              },
-              {
-                "id": "evict-lru-until-under-cap",
-                "todo": "then evict least-recently-used entries until the total is under the size cap, so the cache stays bounded no matter how much is built"
-              },
-              {
-                "id": "never-exceed-need",
-                "todo": "stop as soon as the cap is met so no entry is discarded that did not have to be"
-              },
-              {
-                "id": "dry-run-is-inert",
-                "todo": "in dry-run mode produce the identical plan but mark it so the caller performs no deletion; a dry run a user cannot trust is worse than none"
+                "id": "record-size",
+                "todo": "record byte size and (device, inode) identity next to the hash, because the duplication report is measured in bytes and must be able to recognise hard links"
               }
             ]
-          }
-        ]
-      },
-      {
-        "name": "doctor",
-        "label": "Cache diagnostics",
-        "about": "Report the facts that decide whether the cache can work at all.",
-        "use_cases": [
+          },
           {
-            "name": "diagnose_cache",
-            "label": "Diagnose the cache",
+            "name": "analyze_duplication",
+            "label": "Analyze duplication",
             "in": [
               {
-                "name": "capabilities",
-                "type": "FsCapabilities"
+                "name": "artifacts",
+                "type": "Vec<HashedArtifact>"
               },
               {
-                "name": "strategy",
-                "type": "Strategy"
-              },
-              {
-                "name": "entries",
-                "type": "Vec<EntryUsage>"
+                "name": "skipped_missing",
+                "type": "usize"
               }
             ],
-            "out": "DoctorReport",
+            "out": "DuplicationReport",
             "needs": [],
             "todos": [
               {
-                "id": "report-capabilities",
-                "todo": "report the probed filesystem capabilities and the strategy actually selected, because a user seeing no disk saving needs to know whether links were even possible"
+                "id": "count-once-per-inode",
+                "todo": "collapse artifacts sharing a (device, inode) to a single physical file BEFORE any counting, so hard links the filesystem already shares are never counted as separate copies and cannot inflate the savings figure"
               },
               {
-                "id": "warn-hardlink-readonly",
-                "todo": "when hard links are in use, warn that artifacts in the target directory share an inode with an immutable cache object, so a tool that rewrites an artifact in place will get a permission error rather than silently corrupting the shared copy"
+                "id": "group-by-hash",
+                "todo": "group the remaining physical files by content hash to find identical content stored more than once"
               },
               {
-                "id": "summarise-usage",
-                "todo": "summarise entry count and total size so the user can see whether garbage collection is keeping the cache within its cap"
+                "id": "compute-unique",
+                "todo": "total bytes versus unique bytes, and the duplication ratio as (total - unique) / total, guarding against division by zero on empty input"
+              },
+              {
+                "id": "split-by-kind",
+                "todo": "break the same totals down per artifact kind (rlib, rmeta, so, o, bin, other) because metadata and code deduplicate at very different rates"
+              },
+              {
+                "id": "rank-waste",
+                "todo": "rank packages by wasted bytes descending so the report names the worst offenders first"
+              },
+              {
+                "id": "emit-fingerprints",
+                "todo": "carry the distinct (content hash, size) pairs into the report, because the machine-wide summary can only deduplicate across projects if it can see each project's content identities"
+              }
+            ]
+          },
+          {
+            "name": "record_observation",
+            "label": "Record an observation",
+            "in": [
+              {
+                "name": "project",
+                "type": "String"
+              },
+              {
+                "name": "report",
+                "type": "DuplicationReport"
+              }
+            ],
+            "out": "ObservationId",
+            "needs": [
+              {
+                "name": "ObservationStore",
+                "functions": [
+                  {
+                    "name": "insert",
+                    "in": [
+                      {
+                        "type": "Observation"
+                      }
+                    ],
+                    "out": "ObservationId"
+                  },
+                  {
+                    "name": "all",
+                    "out": "Vec<Observation>"
+                  }
+                ]
+              },
+              {
+                "name": "Clock",
+                "functions": [
+                  {
+                    "name": "now_unix",
+                    "out": "i64"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "persist-report",
+                "todo": "stamp the report with the current time and the project identity, then hand it to the store and return the new id"
+              }
+            ]
+          },
+          {
+            "name": "summarize_machine",
+            "label": "Summarize machine-wide duplication",
+            "in": [],
+            "out": "MachineSummary",
+            "needs": [
+              {
+                "name": "ObservationStore",
+                "functions": [
+                  {
+                    "name": "insert",
+                    "in": [
+                      {
+                        "type": "Observation"
+                      }
+                    ],
+                    "out": "ObservationId"
+                  },
+                  {
+                    "name": "all",
+                    "out": "Vec<Observation>"
+                  }
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "aggregate-machine",
+                "todo": "keep only the newest observation per project so repeated runs never double-count, then sum each project's total bytes"
+              },
+              {
+                "id": "dedupe-across-projects",
+                "todo": "union the content fingerprints of every project and sum each distinct hash once, so a crate compiled identically in five projects counts once \u2014 this cross-project figure IS experiment E4's headline number and the gate on milestones 3 and 4"
               }
             ]
           }
@@ -1782,6 +1881,22 @@
       {
         "name": "FsEntryStore",
         "about": "Reads cache entries from disk for GC planning and doctor."
+      },
+      {
+        "name": "closure_store_fs",
+        "about": "Remembers which files each compilation read, keyed by fast key."
+      },
+      {
+        "name": "dep_info_reader",
+        "about": "Reads the source closure out of a rustc .d dependency-info file."
+      },
+      {
+        "name": "FsClosureStore",
+        "about": "Persists and loads source-closure records under the cache root."
+      },
+      {
+        "name": "FsDepInfoReader",
+        "about": "Parses rustc dependency-info into the list of files a compile read."
       }
     ]
   },
@@ -1990,6 +2105,74 @@
           "layer": "respond",
           "ref": "VerifyVerdict",
           "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "closure.fold_full_key",
+      "surfaces": [],
+      "triggers": [],
+      "input": [
+        {
+          "name": "fast_key",
+          "type": "String"
+        },
+        {
+          "name": "closure",
+          "type": "Vec<PathBuf>"
+        }
+      ],
+      "through": [
+        "SourceDigester"
+      ],
+      "output": "BuildKey",
+      "handling": [
+        {
+          "layer": "seed",
+          "ref": "hasher.update",
+          "role": "the fast key anchors everything the closure does not cover"
+        },
+        {
+          "layer": "members",
+          "ref": "digester.digest",
+          "role": "the crate root and every file reached through a `mod` declaration"
+        },
+        {
+          "layer": "finalize",
+          "ref": "hasher.finalize",
+          "role": "the full key, covering everything the compilation actually reads"
+        }
+      ]
+    },
+    {
+      "action": "closure.plan_closure_lookup",
+      "surfaces": [],
+      "triggers": [],
+      "input": [
+        {
+          "name": "recorded",
+          "type": "Option<Vec<PathBuf>>"
+        }
+      ],
+      "through": [
+        "SourceDigester"
+      ],
+      "output": "ClosureDecision",
+      "handling": [
+        {
+          "layer": "absent",
+          "ref": "match",
+          "role": "no record => CompileAndRecord, never an approximation"
+        },
+        {
+          "layer": "verify",
+          "ref": "digester.digest",
+          "role": "probe each remembered path; one failure invalidates the record"
+        },
+        {
+          "layer": "accept",
+          "ref": "return",
+          "role": "every member digested, so these files complete the key"
         }
       ]
     },

@@ -16,7 +16,12 @@ impl BuildKey {
     /// `--sysroot` contents entered the key. A v1 entry was keyed by rules that
     /// could collide two different compilations, so v1 entries must never be
     /// served under v2 rules.
-    pub const SCHEMA_VERSION: u32 = 2;
+    ///
+    /// v3 (N2): the key covers the whole source closure rather than the crate
+    /// root alone. A v2 entry could be served for a compilation whose non-root
+    /// modules had changed since it was stored, so v2 entries must never be
+    /// served under v3 rules either.
+    pub const SCHEMA_VERSION: u32 = 3;
 
     pub fn new(hex: impl Into<String>) -> Self {
         BuildKey { hex: hex.into() }
@@ -42,6 +47,10 @@ pub enum UncacheableReason {
     /// A `-L` search directory whose contents could not be enumerated, so the
     /// native inputs reachable from it cannot enter the key.
     LibPathUnenumerable,
+    /// The set of source files the compilation reads could not be established,
+    /// so the key would cover only the crate root — which omits every file
+    /// reached through a `mod` declaration.
+    ClosureUnavailable,
     /// `-C incremental` — mutable, project-local compiler state.
     Incremental,
     /// A workspace-local crate, excluded by default policy.
@@ -61,6 +70,7 @@ impl UncacheableReason {
             UncacheableReason::UnknownFlag => "unknown-flag",
             UncacheableReason::UnclassifiedFlagOrdering => "unclassified-flag-ordering",
             UncacheableReason::LibPathUnenumerable => "lib-path-unenumerable",
+            UncacheableReason::ClosureUnavailable => "closure-unavailable",
             UncacheableReason::Incremental => "incremental",
             UncacheableReason::WorkspaceLocal => "workspace-local",
             UncacheableReason::DependenciesDisabled => "dependencies-disabled",
