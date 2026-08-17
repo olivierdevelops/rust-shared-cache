@@ -72,7 +72,7 @@ recompiling it and comparing bytes.
 |---|---|
 | Version | 0.2.0 |
 | Git tag | `v0.2.0` |
-| Commit | recorded at tag time (see `git rev-list -n1 v0.2.0`) |
+| Commit | `50b7ed22a14b97b08111f623bf3cd75205456f5e` |
 | Toolchain | rustc 1.96.0 (pinned) |
 
 ## User Requirement Traceability
