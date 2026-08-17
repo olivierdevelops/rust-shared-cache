@@ -56,6 +56,7 @@ next_review_date: 2026-09-17
 |---|---|
 | Version | 0.3.3 |
 | Git tag | `v0.3.3` |
+| Commit | `5c43e334175fda478f4d76d396b8e53a0685c857` |
 | Toolchain | rustc 1.96.0 (pinned) |
 | Key schema | **3 — unchanged** |
 
