@@ -16,6 +16,12 @@ pub trait ClosureStore {
     fn save(&self, closure: &SourceClosure) -> bool;
 }
 
+// vhco:port PathProbe { presence(PathBuf) -> PathPresence }
+// vhco:about One metadata lookup: is anything at this path? It never reads content and never follows a final symlink.
+pub trait PathProbe {
+    fn presence(&self, path: &std::path::Path) -> crate::domain::PathPresence;
+}
+
 // vhco:port DepInfoWriter { write(PathBuf, String) -> Result<(), String> }
 // vhco:about Publishes rendered dep-info text at its destination as one atomic replacement, so Cargo never reads a partial file. The error is internal context for the caller, never shown with the file's contents.
 pub trait DepInfoWriter {

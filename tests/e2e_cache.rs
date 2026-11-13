@@ -1002,3 +1002,171 @@ fn path_dep_named_registry_is_not_cached() {
         result.stderr
     );
 }
+
+/// A registry-shaped crate under a private Cargo home whose `lib.rs` declares
+/// `mod foo;`. Returns (cargo_home, src dir).
+fn module_fixture(root: &Path, name: &str) -> (PathBuf, PathBuf) {
+    let cargo_home = root.join("cargo-home");
+    let src = cargo_home.join(format!("registry/src/index.example-0000/{name}-0.1.0/src"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("lib.rs"),
+        "mod foo;\npub fn answer() -> u32 { foo::value() }\n",
+    )
+    .unwrap();
+    (cargo_home, src)
+}
+
+// vhco:test closure.guard_module_layout -- T-11 (F-03): once foo.rs AND foo/mod.rs both exist rustc refuses the crate (E0761), so the wrapper must not serve the hit it stored when only one existed — in either direction. Removing the alternative lets the crate build and reuse again. v0.3.7 served the old hit with exit 0
+#[test]
+fn module_layout_transition() {
+    for (initial, added) in [("foo.rs", "foo/mod.rs"), ("foo/mod.rs", "foo.rs")] {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let (cargo_home, src) = module_fixture(dir.path(), "demo");
+        let lib = src.join("lib.rs");
+        let write = |relative: &str, value: u32| {
+            let path = src.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, format!("pub fn value() -> u32 {{ {value} }}\n")).unwrap();
+        };
+        write(initial, 1);
+
+        let (code, stderr) =
+            wrapper_compile(&lib, &dir.path().join("t1"), &cargo_home, &cache, true);
+        assert_eq!(code, Some(0), "{initial}: {stderr}");
+        assert!(count(&stderr, ": miss demo") > 0, "{initial}: {stderr}");
+
+        write(added, 2);
+        let (code, stderr) =
+            wrapper_compile(&lib, &dir.path().join("t2"), &cargo_home, &cache, true);
+        let (oracle, oracle_stderr) =
+            wrapper_compile(&lib, &dir.path().join("t3"), &cargo_home, &cache, false);
+        assert_ne!(
+            oracle,
+            Some(0),
+            "rustc must reject the ambiguity: {oracle_stderr}"
+        );
+        assert!(oracle_stderr.contains("E0761"), "{oracle_stderr}");
+        assert_eq!(code, oracle, "{initial} + {added}: {stderr}");
+        assert_eq!(
+            count(&stderr, ": hit demo"),
+            0,
+            "{initial} + {added}: {stderr}"
+        );
+
+        std::fs::remove_file(src.join(added)).unwrap();
+        let (code, stderr) =
+            wrapper_compile(&lib, &dir.path().join("t4"), &cargo_home, &cache, true);
+        assert_eq!(code, Some(0), "after removing {added}: {stderr}");
+    }
+}
+
+// vhco:test closure.guard_module_layout -- T-11: the guard is conservative — an explicit #[path] module whose alternative spelling also exists is a VALID layout, so the build succeeds, but the wrapper cannot prove which file a plain `mod` would pick and neither serves nor stores it
+#[test]
+fn explicit_path_with_an_alternative_is_compiled_not_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (cargo_home, src) = module_fixture(dir.path(), "demo");
+    std::fs::write(
+        src.join("lib.rs"),
+        "#[path = \"impl_a.rs\"]\nmod foo;\npub fn answer() -> u32 { foo::value() }\n",
+    )
+    .unwrap();
+    std::fs::write(src.join("impl_a.rs"), "pub fn value() -> u32 { 1 }\n").unwrap();
+    std::fs::create_dir_all(src.join("impl_a")).unwrap();
+    std::fs::write(src.join("impl_a/mod.rs"), "pub fn unused() {}\n").unwrap();
+    let lib = src.join("lib.rs");
+
+    for target in ["t1", "t2"] {
+        let (code, stderr) =
+            wrapper_compile(&lib, &dir.path().join(target), &cargo_home, &cache, true);
+        assert_eq!(code, Some(0), "{stderr}");
+        assert_eq!(count(&stderr, ": hit demo"), 0, "{stderr}");
+        assert!(
+            count(&stderr, "uncacheable (module-layout-unverified)") > 0,
+            "{stderr}"
+        );
+    }
+}
+
+// vhco:test closure.guard_module_layout -- T-08: the two new refusal labels are printed exactly, only when RUST_CACHE_VERBOSE is present (an empty value counts), and no wrapper line ever carries an environment value the crate read
+#[test]
+fn refusal_diagnostics() {
+    let secret = "s3cr3t-token-value";
+    for verbose in [None, Some(""), Some("1")] {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let (cargo_home, src) = module_fixture(dir.path(), "demo");
+        std::fs::write(
+            src.join("lib.rs"),
+            "#[path = \"impl_a.rs\"]\nmod foo;\npub const T: &str = env!(\"DIAG_SECRET\");\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("impl_a.rs"), "").unwrap();
+        std::fs::create_dir_all(src.join("impl_a")).unwrap();
+        std::fs::write(src.join("impl_a/mod.rs"), "").unwrap();
+        let lib = src.join("lib.rs");
+        let run = |target: &str, env: &[(&str, &str)]| {
+            let mut command = Command::new(wrapper());
+            command
+                .arg("rustc")
+                .args([
+                    "--crate-name",
+                    "demo",
+                    "--edition=2021",
+                    "--crate-type",
+                    "lib",
+                ])
+                .arg(&lib)
+                .args(["--emit=dep-info,metadata,link", "-C", "extra-filename=-abc"])
+                .arg("--out-dir")
+                .arg(dir.path().join(target).join("debug/deps"))
+                .env("CARGO_HOME", &cargo_home)
+                .env("XDG_CACHE_HOME", &cache)
+                .env("DIAG_SECRET", secret)
+                .env_remove("RUST_CACHE_VERBOSE");
+            std::fs::create_dir_all(dir.path().join(target).join("debug/deps")).unwrap();
+            std::fs::write(
+                dir.path().join(target).join("CACHEDIR.TAG"),
+                "Signature: 8a477f597d28d172789f06886806bc55\n",
+            )
+            .unwrap();
+            if let Some(value) = verbose {
+                command.env("RUST_CACHE_VERBOSE", value);
+            }
+            for (key, value) in env {
+                command.env(key, value);
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success());
+            String::from_utf8_lossy(&output.stderr).to_string()
+        };
+
+        // module-layout-unverified: the #[path] file has an alternative.
+        let first = run("t1", &[]);
+        // dep-info-unavailable: a clean layout, a stored entry, then a ':' path.
+        std::fs::remove_dir_all(src.join("impl_a")).unwrap();
+        run("t2", &[]);
+        let unavailable = run("t3:x", &[]);
+
+        let label =
+            |text: &str, l: &str| count(text, &format!("rust-cache-rustc: uncacheable ({l})"));
+        let expected = usize::from(verbose.is_some());
+        assert_eq!(
+            label(&first, "module-layout-unverified"),
+            expected,
+            "{verbose:?}: {first}"
+        );
+        assert_eq!(
+            label(&unavailable, "dep-info-unavailable"),
+            expected,
+            "{verbose:?}: {unavailable}"
+        );
+        for text in [&first, &unavailable] {
+            for line in text.lines().filter(|l| l.starts_with("rust-cache-rustc")) {
+                assert!(!line.contains(secret), "{line}");
+            }
+        }
+    }
+}

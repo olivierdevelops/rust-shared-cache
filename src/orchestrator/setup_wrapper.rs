@@ -5,14 +5,14 @@ use crate::features::roots::RootRegistry;
 use crate::features::{cache, closure, invocation, lock, roots};
 use crate::infra::{
     Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsCapabilityProbe,
-    FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsDepInfoWriter, FsOutputScanner,
+    FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsDepInfoWriter, FsOutputScanner, FsPathProbe,
     FsRootRegistry, FsTargetDirLocator, RealRustc, RustcFlagRegistry,
 };
 use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// vhco:surface wrapper kind cli calls cache.check_integrity, cache.decide_cacheability, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.render_dep_info, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
+// vhco:surface wrapper kind cli calls cache.check_integrity, cache.decide_cacheability, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.guard_module_layout, closure.render_dep_info, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
 // vhco:about The RUSTC_WRAPPER composition root. Adapters are built here and handed to the pure use cases as ports.
 
 // vhco:trigger wrapper cache/check_integrity = RUSTC_WRAPPER=rust-cache-rustc cargo build
@@ -20,6 +20,7 @@ use std::time::Instant;
 // vhco:trigger wrapper cache/plan_restore = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/plan_store = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/resolve_policy = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper closure/guard_module_layout = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/render_dep_info = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper invocation/classify_invocation = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper invocation/compute_key = RUSTC_WRAPPER=rust-cache-rustc cargo build
@@ -150,6 +151,18 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
         ClosureDecision::CompileAndRecord => BuildKey::new(format!("{}-unclosed", fast_key.hex)),
     };
     let closure_known = matches!(plan, ClosureDecision::DigestThese(..));
+
+    // A remembered closure lists what the compilation READ, not what it would
+    // REJECT: adding foo/mod.rs beside foo.rs changes no digested input, but
+    // rustc now refuses the crate (E0761). Before serving anything from this
+    // closure, prove every alternative module spelling is still absent; if not,
+    // compile for real and store nothing (PROP-2026-0005 C-03).
+    if let ClosureDecision::DigestThese(paths, _) = &plan {
+        if !closure::guard_module_layout(paths, &FsPathProbe).reusable {
+            record_skip(Some(UncacheableReason::ModuleLayoutUnverified));
+            return passthrough(&rustc, &call.args);
+        }
+    }
     // The recorded sources, for reconstructing this project's `.d` on a hit.
     let restored_closure: &[PathBuf] = match &plan {
         ClosureDecision::DigestThese(paths, _) => paths,
@@ -248,6 +261,13 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
         record_skip(Some(UncacheableReason::ClosureUnavailable));
         return code;
     };
+    // The same guard before storing: an entry recorded while an alternative
+    // module file exists could later be served for a layout rustc rejects.
+    // The closure record is kept as a prediction; it is guarded again on use.
+    if !closure::guard_module_layout(&recorded.paths, &FsPathProbe).reusable {
+        record_skip(Some(UncacheableReason::ModuleLayoutUnverified));
+        return code;
+    }
     let mut folded_env = recorded.env.clone().unwrap_or_default();
     folded_env.extend(extra_env_entries());
     let key = closure::fold_full_key(&fast_key.hex, &recorded.paths, &folded_env, &digester);

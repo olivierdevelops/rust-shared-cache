@@ -10,6 +10,7 @@ pub mod invocation;
 pub mod lock;
 pub mod manifest;
 pub mod materialization;
+pub mod module_layout;
 pub mod observation;
 pub mod policy;
 pub mod remap;
@@ -33,6 +34,7 @@ pub use invocation::{
 pub use lock::{CompilerMemo, GcRoot, LockDecision, LockRecord};
 pub use manifest::{Manifest, OutputFile, Placement, RestorePlan, StorePlan};
 pub use materialization::{FsCapabilities, Strategy};
+pub use module_layout::{ModuleLayoutReason, ModuleLayoutVerdict, PathPresence};
 pub use observation::{Observation, ObservationId};
 pub use policy::{
     CachePolicy, IntegrityVerdict, LockToken, PolicyOverrides, PolicyResolution, PolicySource,

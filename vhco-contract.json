@@ -1021,6 +1021,41 @@
           "type": "String"
         }
       ]
+    },
+    {
+      "name": "PathPresence",
+      "fields": [
+        {
+          "name": "presence",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "ModuleLayoutReason",
+      "fields": [
+        {
+          "name": "reason",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "ModuleLayoutVerdict",
+      "fields": [
+        {
+          "name": "reusable",
+          "type": "bool"
+        },
+        {
+          "name": "candidate",
+          "type": "Option<PathBuf>"
+        },
+        {
+          "name": "reason",
+          "type": "Option<ModuleLayoutReason>"
+        }
+      ]
     }
   ],
   "definition": {
@@ -1366,6 +1401,47 @@
               {
                 "id": "reject-invalid-environment",
                 "todo": "an empty name, a name containing '=' or NUL, a value containing NUL, or one name with two different values is InvalidEnvironment; identical duplicates collapse"
+              }
+            ]
+          },
+          {
+            "name": "guard_module_layout",
+            "label": "Prove no alternative module file exists",
+            "in": [
+              {
+                "name": "paths",
+                "type": "Vec<PathBuf>"
+              }
+            ],
+            "out": "ModuleLayoutVerdict",
+            "needs": [
+              {
+                "name": "PathProbe",
+                "functions": [
+                  "presence"
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "require-paths",
+                "todo": "an empty closure proves nothing, so it is refused as InvalidPath rather than treated as nothing to check"
+              },
+              {
+                "id": "derive-alternative-spellings",
+                "todo": "for every recorded .rs path derive the other spelling rustc would also accept for a module: foo.rs -> foo/mod.rs, and foo/mod.rs -> foo.rs (append .rs to the directory name, never replace a dotted extension). Crate roots and #[path] files included: the guard cannot tell which files came from a plain `mod`, so it may refuse a valid layout, never accept an ambiguous one"
+              },
+              {
+                "id": "refuse-unusable-paths",
+                "todo": "an empty or non-UTF-8 path, or a mod.rs with no usable directory name, is InvalidPath; non-.rs paths add no candidate"
+              },
+              {
+                "id": "bound-the-candidates",
+                "todo": "deduplicate and sort candidates; more than 4096 is TooManyCandidates, decided before any probe, so a huge closure costs no filesystem calls"
+              },
+              {
+                "id": "every-alternative-must-be-missing",
+                "todo": "probe candidates in sorted order; anything present (file, directory, symlink, even dangling) or uninspectable refuses with that candidate. Only when every alternative is provably missing is the closure reusable \u2014 this is the transition rustc rejects with E0761 that a remembered closure cannot see (F-03)"
               }
             ]
           }
@@ -2388,6 +2464,7 @@
           "cache.plan_restore",
           "cache.plan_store",
           "cache.resolve_policy",
+          "closure.guard_module_layout",
           "closure.render_dep_info",
           "invocation.classify_invocation",
           "invocation.compute_key",
@@ -2544,6 +2621,14 @@
       {
         "name": "FsDepInfoWriter",
         "about": "Writes dep-info text through a create-new scratch file and renames it over the destination, so Cargo never reads a partial file."
+      },
+      {
+        "name": "path_probe",
+        "about": "Answers whether a path exists without following a final symlink or reading content."
+      },
+      {
+        "name": "FsPathProbe",
+        "about": "symlink_metadata: NotFound is Missing, any entry is Present, any other error is Unknown."
       }
     ]
   },
@@ -3935,6 +4020,50 @@
           "layer": "respond",
           "ref": "Result<String, DepInfoError>",
           "role": "The text, or a typed refusal that turns the hit into a real compile."
+        }
+      ]
+    },
+    {
+      "action": "closure.guard_module_layout",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "paths",
+          "type": "Vec<PathBuf>"
+        }
+      ],
+      "through": [
+        "PathProbe"
+      ],
+      "output": "ModuleLayoutVerdict",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "closure.guard_module_layout",
+          "role": "Derives the alternative module spellings of every recorded source and requires each to be missing."
+        },
+        {
+          "layer": "port",
+          "ref": "PathProbe.presence",
+          "role": "One metadata lookup per candidate; no directory scan, no file read."
+        },
+        {
+          "layer": "respond",
+          "ref": "ModuleLayoutVerdict",
+          "role": "Reusable, or the first candidate that blocks reuse; a refusal compiles for real and stores nothing."
         }
       ]
     }

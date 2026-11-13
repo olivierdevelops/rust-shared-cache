@@ -239,7 +239,8 @@ fix proposed for v0.3.8 in PROP-2026-0005, not yet approved):
   within one project and no longer shared across projects; cross-project sharing comes from the
   wrapper's automatic remap.
 - **F-03 — `foo.rs` alongside `foo/mod.rs` (rustc E0761) is hidden by an earlier hit.** Keep only one
-  of the two files.
+  of the two files. **Fixed on `master` for v0.3.8 (unreleased):** a guard checks both module
+  spellings before reuse; it is conservative and may decline to cache a valid `#[path]` layout.
 
 **A proc macro that reads `std::env::var` while expanding is not keyed.** That read happens in the
 macro's own process, so rustc never reports it and the wrapper cannot see it. Declare such variables

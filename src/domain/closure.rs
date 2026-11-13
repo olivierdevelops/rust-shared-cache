@@ -18,9 +18,13 @@ pub struct EnvEntry {
 // vhco:about Everything a compilation actually read — source files and environment — as rustc reported it through dep-info. The crate root names only itself; a crate's `mod` declarations and its `env!` reads both pull in inputs that appear nowhere on the command line.
 //
 // This is a PREDICTION of what to hash, never an authority on correctness. If
-// it under-reports, the artifact it points at was compiled from the fuller set
-// and carries a different full key, so the manifest lookup misses. A stale
-// closure can only cause a false MISS.
+// it under-reports a file the compilation READ, the artifact it points at was
+// compiled from the fuller set and carries a different full key, so the lookup
+// misses. It cannot report a file the compilation would REJECT: adding
+// foo/mod.rs beside foo.rs changes no digested input, yet rustc now fails
+// (E0761). The module-layout guard (closure.guard_module_layout) covers that
+// transition for the two module spellings only; it is not complete negative
+// lookup tracking, and unreported proc-macro reads remain outside the key.
 //
 // `env` is optional because records written by v0.3.2 and v0.3.3 predate it.
 // Such a record cannot complete a v4 key, so it is treated as stale rather than

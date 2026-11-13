@@ -83,6 +83,10 @@ pub enum UncacheableReason {
     /// could not be told what the compilation read; the hit is declined and
     /// the compiler runs instead.
     DepInfoUnavailable,
+    /// An alternative spelling of a recorded module file exists or could not
+    /// be inspected, so the remembered closure cannot prove rustc would read
+    /// the same files; the compiler runs and nothing is stored.
+    ModuleLayoutUnverified,
 }
 
 impl UncacheableReason {
@@ -100,6 +104,7 @@ impl UncacheableReason {
             UncacheableReason::BelowThreshold => "below-threshold",
             UncacheableReason::NoOutputDir => "no-output-dir",
             UncacheableReason::DepInfoUnavailable => "dep-info-unavailable",
+            UncacheableReason::ModuleLayoutUnverified => "module-layout-unverified",
         }
     }
 }
