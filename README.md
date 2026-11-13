@@ -235,6 +235,9 @@ fix proposed for v0.3.8 in PROP-2026-0005, not yet approved):
   will need one `cargo clean` per project.
 - **F-02 — compilations that differ only in a caller-written `--remap-path-prefix` source can share
   an entry.** Leave remapping to the wrapper, or set `RUST_CACHE_DISABLE=1` for such builds.
+  **Fixed on `master` for v0.3.8 (unreleased):** a caller's remap is keyed exactly, so it is reused
+  within one project and no longer shared across projects; cross-project sharing comes from the
+  wrapper's automatic remap.
 - **F-03 — `foo.rs` alongside `foo/mod.rs` (rustc E0761) is hidden by an earlier hit.** Keep only one
   of the two files.
 

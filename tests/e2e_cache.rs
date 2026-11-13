@@ -194,44 +194,6 @@ fn failing_build_is_not_cached() {
     assert!(!result.success, "a broken build must not report success");
 }
 
-/// The identity of every artifact the cache holds, one entry per manifest.
-///
-/// Identity is the OUTPUT FILE NAME, not the crate name. Cargo names every
-/// build script's crate `build_script_build`, so `clap`'s and `proc-macro2`'s
-/// build scripts share a crate name while being entirely different
-/// compilations. The `-<hash>` suffix rustc puts on the output file is what
-/// distinguishes them, so a repeated output name — and only that — means one
-/// artifact was stored under two build keys.
-fn manifest_artifact_names(root: &Path) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.file_name().is_some_and(|n| n == "manifest.json") {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    let mut outputs: Vec<String> = text
-                        .split("\"relative_name\":")
-                        .skip(1)
-                        .filter_map(|rest| rest.split('"').nth(1))
-                        .map(|name| name.to_string())
-                        .collect();
-                    outputs.sort();
-                    if let Some(first) = outputs.first() {
-                        names.push(first.clone());
-                    }
-                }
-            }
-        }
-    }
-    names
-}
-
 fn walk_manifests(root: &Path) -> usize {
     let mut count = 0;
     let mut stack = vec![root.to_path_buf()];
@@ -322,53 +284,40 @@ fn doctor_reports_the_environment() {
     assert!(stdout.contains("materialization"), "got: {stdout}");
 }
 
-// vhco:test invocation.compute_key -- two projects sharing a dependency reuse ONE cache entry when paths are remapped; a per-project RUSTFLAGS must not split the key
+// vhco:test invocation.compute_key -- since v0.3.8 (PROP-2026-0005 C-02) a caller-written RUSTFLAGS remap is keyed exactly as written: a project rebuilding with its own remap reuses its own entries, but a second project with a different remap source shares nothing. Cross-project sharing is the wrapper's automatic remap (projects_share_dependencies_without_any_configuration). Up to v0.3.7 this test asserted cross-project hits here, which is the F-02 collision
 #[test]
-fn remapped_projects_share_one_cache_entry() {
+fn caller_remapped_projects_reuse_within_one_project_only() {
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("cache");
     let first = dir.path().join("first");
     let second = dir.path().join("second");
-    let dependency = "clap = { version = \"4\", features = [\"derive\"] }";
+    let dependency = "regex = \"=1.13.0\"";
     project(&first, "first", dependency);
     project(&second, "second", dependency);
 
     let remap_first = format!("--remap-path-prefix={}=/build", first.display());
     let remap_second = format!("--remap-path-prefix={}=/build", second.display());
 
-    assert!(build(&first, &cache, &[("RUSTFLAGS", &remap_first)]).success);
-    let entries_after_first = walk_manifests(&cache);
-    assert!(entries_after_first > 0);
+    let cold = build(&first, &cache, &[("RUSTFLAGS", &remap_first)]);
+    assert!(cold.success, "{}", cold.stderr);
+    assert!(count(&cold.stderr, ": miss regex") > 0, "{}", cold.stderr);
 
-    let second_build = build(&second, &cache, &[("RUSTFLAGS", &remap_second)]);
-    assert!(second_build.success);
-
+    std::fs::remove_dir_all(first.join("target")).unwrap();
+    let rebuild = build(&first, &cache, &[("RUSTFLAGS", &remap_first)]);
+    assert!(rebuild.success, "{}", rebuild.stderr);
     assert!(
-        count(&second_build.stderr, ": hit") > 0,
-        "the second project must reuse the first's entries:\n{}",
-        second_build.stderr
+        count(&rebuild.stderr, ": hit regex") > 0,
+        "the same project with the same remap must reuse its entries:\n{}",
+        rebuild.stderr
     );
 
-    // The invariant is that no ARTIFACT is stored twice under two keys — that
-    // is what "a per-project RUSTFLAGS must not split the key" means.
-    //
-    // Counting manifests instead was too strict, and flaky for a reason that
-    // says nothing about keying: whether a given dependency gets stored at all
-    // depends on where Cargo's scheduler had reached when the first build
-    // finished, so the second project legitimately caches crates the first one
-    // raced past. Measured across repeated runs, the manifest count varies
-    // while the artifact set stays duplicate-free.
-    let mut artifacts = manifest_artifact_names(&cache);
-    artifacts.sort();
-    let mut unique = artifacts.clone();
-    unique.dedup();
+    let other = build(&second, &cache, &[("RUSTFLAGS", &remap_second)]);
+    assert!(other.success, "{}", other.stderr);
     assert_eq!(
-        artifacts, unique,
-        "a per-project RUSTFLAGS must not store one artifact under two keys"
-    );
-    assert!(
-        walk_manifests(&cache) >= entries_after_first,
-        "the second build must not lose entries the first stored"
+        count(&other.stderr, ": hit"),
+        0,
+        "a different caller remap is a different compilation and must not reuse entries:\n{}",
+        other.stderr
     );
 }
 
@@ -795,6 +744,19 @@ fn wrapper_compile(
     cache: &Path,
     through_wrapper: bool,
 ) -> (Option<i32>, String) {
+    wrapper_compile_with(lib, target, cargo_home, cache, through_wrapper, &[], &[])
+}
+
+/// [`wrapper_compile`] with extra compiler arguments and environment.
+fn wrapper_compile_with(
+    lib: &Path,
+    target: &Path,
+    cargo_home: &Path,
+    cache: &Path,
+    through_wrapper: bool,
+    extra_args: &[String],
+    extra_env: &[(&str, &str)],
+) -> (Option<i32>, String) {
     let out = target.join("debug/deps");
     std::fs::create_dir_all(&out).unwrap();
     std::fs::write(
@@ -823,7 +785,11 @@ fn wrapper_compile(
         .arg(&out)
         .env("CARGO_HOME", cargo_home)
         .env("XDG_CACHE_HOME", cache)
-        .env("RUST_CACHE_VERBOSE", "1");
+        .env("RUST_CACHE_VERBOSE", "1")
+        .args(extra_args);
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
     let output = command.output().unwrap();
     (
         output.status.code(),
@@ -944,4 +910,58 @@ fn legacy_dep_info_migration() {
         "gamma None",
         "freshness must work after the migration"
     );
+}
+
+// vhco:test invocation.normalize_arguments -- T-07 (F-02): two compilations differing only in the SOURCE side of a caller-written --remap-path-prefix must not share an entry. v0.3.7 keyed only the destination, so the second was served the first's artifact and RUST_CACHE_VERIFY reported a divergence (exit 101). Now each is keyed exactly: the second misses, both spellings behave alike, repeating a remap hits, and an invalid mapping still fails as rustc fails
+#[test]
+fn caller_remap_is_keyed_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let cargo_home = dir.path().join("cargo-home");
+    let src = cargo_home.join("registry/src/index.example-0000/remap-0.1.0/src");
+    std::fs::create_dir_all(&src).unwrap();
+    let lib = src.join("lib.rs");
+    std::fs::write(&lib, "pub const FILE: &str = file!();\n").unwrap();
+    let target = dir.path().join("t");
+    let verify = [("RUST_CACHE_VERIFY", "1")];
+    let matching = vec![format!("--remap-path-prefix={}=/mapped", src.display())];
+    let nonmatching = vec!["--remap-path-prefix=/nothing/here=/mapped".to_string()];
+    let separate = vec![
+        "--remap-path-prefix".to_string(),
+        "/nothing/else=/mapped".to_string(),
+    ];
+
+    let (code, stderr) =
+        wrapper_compile_with(&lib, &target, &cargo_home, &cache, true, &matching, &verify);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(count(&stderr, ": miss demo") > 0, "{stderr}");
+
+    for (label, args) in [("inline", &nonmatching), ("separate", &separate)] {
+        let (code, stderr) =
+            wrapper_compile_with(&lib, &target, &cargo_home, &cache, true, args, &verify);
+        assert_eq!(code, Some(0), "{label}: {stderr}");
+        assert_eq!(count(&stderr, "CACHE DIVERGENCE"), 0, "{label}: {stderr}");
+        assert_eq!(
+            count(&stderr, ": hit demo"),
+            0,
+            "{label}: a different remap source must not reuse the entry:\n{stderr}"
+        );
+    }
+
+    // The same remap again, outputs removed: same-project reuse is kept.
+    std::fs::remove_dir_all(&target).unwrap();
+    let (code, stderr) =
+        wrapper_compile_with(&lib, &target, &cargo_home, &cache, true, &matching, &verify);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(count(&stderr, ": hit demo") > 0, "{stderr}");
+    assert_eq!(count(&stderr, "CACHE DIVERGENCE"), 0, "{stderr}");
+
+    // An invalid mapping is rustc's to reject, through the wrapper as without it.
+    let invalid = vec!["--remap-path-prefix=no-equals-sign".to_string()];
+    let (code, stderr) =
+        wrapper_compile_with(&lib, &target, &cargo_home, &cache, true, &invalid, &[]);
+    let (oracle, _) =
+        wrapper_compile_with(&lib, &target, &cargo_home, &cache, false, &invalid, &[]);
+    assert_ne!(code, Some(0), "{stderr}");
+    assert_eq!(code, oracle);
 }

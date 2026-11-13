@@ -53,7 +53,7 @@ fn record(paths: Vec<PathBuf>) -> rust_shared_cache::domain::SourceClosure {
 
 fn fast_key(digester: &RecordedDigester) -> String {
     let args = argv(&["--crate-name", "modtest"]);
-    let normalized = normalize_arguments(&parsed(), &args, digester, &TestRegistry);
+    let normalized = normalize_arguments(&parsed(), &args, digester, &TestRegistry, None);
     compute_key(&normalized, &compiler(), &[]).hex
 }
 

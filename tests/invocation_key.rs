@@ -1,6 +1,8 @@
 mod support;
 
-use rust_shared_cache::domain::{CompilerIdentity, InputDigest, ParsedInvocation};
+use rust_shared_cache::domain::{
+    CompilerIdentity, InputDigest, ParsedInvocation, RemapPlan, RemapRule,
+};
 use rust_shared_cache::features::invocation::{compute_key, normalize_arguments};
 use std::path::PathBuf;
 use support::{ConstantDigester, PathDigester, TestRegistry};
@@ -28,7 +30,7 @@ fn parsed_for(out_dir: &str) -> ParsedInvocation {
 
 fn key_for(args: &[&str], parsed: &ParsedInvocation) -> String {
     let argv = argv(args);
-    let normalized = normalize_arguments(parsed, &argv, &ConstantDigester, &TestRegistry);
+    let normalized = normalize_arguments(parsed, &argv, &ConstantDigester, &TestRegistry, None);
     compute_key(&normalized, &compiler(), &[]).hex
 }
 
@@ -68,7 +70,7 @@ fn key_changes_per_compilation_flag() {
 fn key_changes_on_compiler() {
     let args = argv(&["--crate-name", "serde"]);
     let parsed = parsed_for("/p/deps");
-    let normalized = normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry);
+    let normalized = normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry, None);
     let a = compute_key(&normalized, &compiler(), &[]);
     let b = compute_key(
         &normalized,
@@ -87,12 +89,12 @@ fn key_follows_source_contents() {
     let args = argv(&["--crate-name", "serde"]);
     let parsed = parsed_for("/p/deps");
     let with_constant = compute_key(
-        &normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry),
+        &normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry, None),
         &compiler(),
         &[],
     );
     let with_path = compute_key(
-        &normalize_arguments(&parsed, &args, &PathDigester, &TestRegistry),
+        &normalize_arguments(&parsed, &args, &PathDigester, &TestRegistry, None),
         &compiler(),
         &[],
     );
@@ -104,7 +106,7 @@ fn key_follows_source_contents() {
 fn key_changes_on_environment() {
     let args = argv(&["--crate-name", "serde"]);
     let parsed = parsed_for("/p/deps");
-    let normalized = normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry);
+    let normalized = normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry, None);
     let bare = compute_key(&normalized, &compiler(), &[]);
     let with_env = compute_key(
         &normalized,
@@ -167,9 +169,171 @@ fn out_dir_is_keyed_when_paths_are_not_remapped() {
     );
 }
 
-// vhco:test invocation.normalize_arguments -- WITH --remap-path-prefix the output directory leaves the key, enabling the cross-project sharing the flag makes byte-safe
+fn key_owned(args: &[String], parsed: &ParsedInvocation, owned: Option<&RemapRule>) -> String {
+    let normalized = normalize_arguments(parsed, args, &ConstantDigester, &TestRegistry, owned);
+    compute_key(&normalized, &compiler(), &[]).hex
+}
+
+fn injected(project: &str) -> (Vec<String>, ParsedInvocation, RemapRule) {
+    let rule = RemapRule {
+        from: format!("{project}/target"),
+        to: RemapPlan::TARGET_DESTINATION.into(),
+    };
+    let out_dir = format!("{project}/target/debug/deps");
+    let args = vec![
+        "--crate-name".into(),
+        "serde".into(),
+        "--out-dir".into(),
+        out_dir.clone(),
+        format!("--remap-path-prefix={}={}", rule.from, rule.to),
+    ];
+    (args, parsed_for(&out_dir), rule)
+}
+
+// vhco:test invocation.normalize_arguments -- T-06: the wrapper's OWN injected remap, proven owned, takes the output directory out of the key, so two projects share one key
 #[test]
-fn out_dir_is_ignored_when_paths_are_remapped() {
+fn owned_remap_shares_across_projects() {
+    let (a_args, a_parsed, a_rule) = injected("/a");
+    let (b_args, b_parsed, b_rule) = injected("/b");
+    assert_eq!(
+        key_owned(&a_args, &a_parsed, Some(&a_rule)),
+        key_owned(&b_args, &b_parsed, Some(&b_rule))
+    );
+}
+
+// vhco:test invocation.normalize_arguments -- T-06: without an ownership proof the very same argv keeps full path identity — None, a rule that differs from the token, a destination other than the wrapper's, a relative source, an output directory outside the rule, or a second remap beside it
+#[test]
+fn unproven_remaps_keep_path_identity() {
+    let (a_args, a_parsed, a_rule) = injected("/a");
+    let (b_args, b_parsed, b_rule) = injected("/b");
+    let differ = |a: Option<&RemapRule>,
+                  b: Option<&RemapRule>,
+                  a_args: &[String],
+                  b_args: &[String],
+                  why: &str| {
+        assert_ne!(
+            key_owned(a_args, &a_parsed, a),
+            key_owned(b_args, &b_parsed, b),
+            "{why}"
+        );
+    };
+    differ(None, None, &a_args, &b_args, "no ownership claimed");
+
+    let wrong_from = |rule: &RemapRule| RemapRule {
+        from: format!("{}-other", rule.from),
+        to: rule.to.clone(),
+    };
+    differ(
+        Some(&wrong_from(&a_rule)),
+        Some(&wrong_from(&b_rule)),
+        &a_args,
+        &b_args,
+        "rule differs from the argv token",
+    );
+
+    let mut extra_a = a_args.clone();
+    extra_a.push("--remap-path-prefix=/src=/x".into());
+    let mut extra_b = b_args.clone();
+    extra_b.push("--remap-path-prefix=/src=/x".into());
+    differ(
+        Some(&a_rule),
+        Some(&b_rule),
+        &extra_a,
+        &extra_b,
+        "a caller remap beside the owned one",
+    );
+
+    let other_destination = |project: &str| {
+        let rule = RemapRule {
+            from: format!("{project}/target"),
+            to: "/elsewhere".into(),
+        };
+        let mut args = injected(project).0;
+        args[4] = format!("--remap-path-prefix={}={}", rule.from, rule.to);
+        (args, rule)
+    };
+    let (oa, ra) = other_destination("/a");
+    let (ob, rb) = other_destination("/b");
+    differ(
+        Some(&ra),
+        Some(&rb),
+        &oa,
+        &ob,
+        "destination is not the wrapper's",
+    );
+
+    let outside = |project: &str| {
+        let rule = RemapRule {
+            from: format!("{project}/elsewhere"),
+            to: RemapPlan::TARGET_DESTINATION.into(),
+        };
+        let mut args = injected(project).0;
+        args[4] = format!("--remap-path-prefix={}={}", rule.from, rule.to);
+        (args, rule)
+    };
+    let (oa, ra) = outside("/a");
+    let (ob, rb) = outside("/b");
+    differ(
+        Some(&ra),
+        Some(&rb),
+        &oa,
+        &ob,
+        "output directory outside the rule",
+    );
+
+    let relative = |project: &str| {
+        let rule = RemapRule {
+            from: format!("rel{project}/target"),
+            to: RemapPlan::TARGET_DESTINATION.into(),
+        };
+        let mut args = injected(project).0;
+        args[4] = format!("--remap-path-prefix={}={}", rule.from, rule.to);
+        (args, rule)
+    };
+    let (oa, ra) = relative("/a");
+    let (ob, rb) = relative("/b");
+    differ(Some(&ra), Some(&rb), &oa, &ob, "relative source");
+    let _ = (a_rule, b_rule);
+}
+
+// vhco:test invocation.normalize_arguments -- T-05 (F-02): caller remaps that differ only in their SOURCE side are different compilations and get different keys, in either spelling; identical arguments still share a key
+#[test]
+fn caller_remap_source_side_is_keyed() {
+    let parsed = parsed_for("/p/deps");
+    let inline = |from: &str| {
+        key_for(
+            &[
+                "--crate-name",
+                "serde",
+                "--out-dir",
+                "/p/deps",
+                &format!("--remap-path-prefix={from}=/mapped"),
+            ],
+            &parsed,
+        )
+    };
+    let separate = |from: &str| {
+        key_for(
+            &[
+                "--crate-name",
+                "serde",
+                "--out-dir",
+                "/p/deps",
+                "--remap-path-prefix",
+                &format!("{from}=/mapped"),
+            ],
+            &parsed,
+        )
+    };
+    assert_ne!(inline("/p/src"), inline("/nothing"));
+    assert_ne!(separate("/p/src"), separate("/nothing"));
+    assert_eq!(inline("/p/src"), inline("/p/src"));
+    assert_eq!(separate("/p/src"), separate("/p/src"));
+}
+
+// vhco:test invocation.normalize_arguments -- T-05: a caller remap no longer takes --out-dir out of the key, so caller-remapped builds reuse within one project and never across projects
+#[test]
+fn caller_remap_keeps_out_dir_in_the_key() {
     let a = key_for(
         &[
             "--crate-name",
@@ -186,13 +350,13 @@ fn out_dir_is_ignored_when_paths_are_remapped() {
             "serde",
             "--out-dir",
             "/b/deps",
-            "--remap-path-prefix=/b=/build",
+            "--remap-path-prefix=/a=/build",
         ],
         &parsed_for("/b/deps"),
     );
-    assert_eq!(
+    assert_ne!(
         a, b,
-        "remapped builds in different projects must share one key"
+        "a caller remap must not make two output directories interchangeable"
     );
 }
 

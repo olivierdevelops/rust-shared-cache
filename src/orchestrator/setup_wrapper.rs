@@ -73,7 +73,14 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     }
 
     let digester = Blake3SourceDigester;
-    let normalized = invocation::normalize_arguments(&parsed, &call.args, &digester, &registry);
+    // Only a rule the wrapper injected itself may take the output directory out
+    // of the key; normalize_arguments re-checks that it really is ours.
+    let owned_remap = match remap.status {
+        crate::domain::RemapStatus::Injected => remap.rules.first(),
+        _ => None,
+    };
+    let normalized =
+        invocation::normalize_arguments(&parsed, &call.args, &digester, &registry, owned_remap);
     // Identifying the compiler costs ~16.8 ms — measured, and 96% of it is the
     // `rustc -vV` process spawn rather than hashing the 646 KB binary. The
     // wrapper is a fresh process per crate, so that was paid once per crate on
@@ -583,32 +590,14 @@ fn env_digests() -> Vec<crate::domain::InputDigest> {
         .collect()
 }
 
-/// Apply the same remap normalization to environment values as to the argument
-/// stream.
-///
-/// `RUSTFLAGS` typically carries `--remap-path-prefix=<this project>=/build`,
-/// whose left-hand side is necessarily project-specific. Hashing it verbatim
-/// gives every project a different key for an identical compilation — defeating
-/// the sharing the flag exists to enable. Only the destination is kept, exactly
-/// as `normalize_arguments` does for the same flag on the command line.
+/// The form in which a keyed environment value is digested: exactly as set.
 fn normalize_env_value(value: &str) -> String {
-    // CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f rather than spaces.
-    let separator = if value.contains('\u{1f}') {
-        '\u{1f}'
-    } else {
-        ' '
-    };
-    value
-        .split(separator)
-        .map(|token| match token.strip_prefix("--remap-path-prefix=") {
-            Some(mapping) => match mapping.rsplit_once('=') {
-                Some((_from, to)) => format!("--remap-path-prefix-to={to}"),
-                None => token.to_string(),
-            },
-            None => token.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join(&separator.to_string())
+    // Identity since v0.3.8 (PROP-2026-0005 C-02). Up to v0.3.7 this rewrote
+    // every `--remap-path-prefix=FROM=TO` to its destination, so two RUSTFLAGS
+    // differing only in a remap's source side digested alike — the environment
+    // half of F-02. A caller's remap is keyed exactly as written; the wrapper's
+    // own injected remap never appears in the environment.
+    value.to_string()
 }
 
 /// Report a hit or miss when the caller asked for verbose output.
@@ -666,6 +655,22 @@ mod tests {
             name: "MODE".into(),
             value: Some("alpha".into()),
         }]
+    }
+
+    // vhco:test invocation.normalize_arguments -- T-05: RUSTFLAGS-carried remaps are digested exactly as written, so two RUSTFLAGS differing only in a remap's source side no longer digest alike
+    #[test]
+    fn env_remaps_are_kept_verbatim() {
+        use super::normalize_env_value;
+        for value in [
+            "--remap-path-prefix=/a=/build -C debuginfo=2",
+            "--remap-path-prefix=/a=/build\u{1f}-Cdebuginfo=2",
+        ] {
+            assert_eq!(normalize_env_value(value), value);
+        }
+        assert_ne!(
+            normalize_env_value("--remap-path-prefix=/a=/build"),
+            normalize_env_value("--remap-path-prefix=/b=/build")
+        );
     }
 
     // vhco:test closure.render_dep_info -- T-12: a successful render is written exactly once, environment records included

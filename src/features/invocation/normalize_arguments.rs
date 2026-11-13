@@ -1,35 +1,53 @@
 use super::classify_flag_ordering::classify_flag_ordering;
 use super::parse_invocation::DIAGNOSTIC_FLAGS;
 use super::ports::{FlagRegistry, SourceDigester};
-use crate::domain::{FlagOrdering, InputDigest, NormalizedInvocation, ParsedInvocation};
+use crate::domain::{
+    FlagOrdering, InputDigest, NormalizedInvocation, ParsedInvocation, RemapPlan, RemapRule,
+};
+use std::path::Path;
 
 /// Flags whose values are absolute, project-specific paths. Their presence is
 /// irrelevant to the compilation; their contents are captured as digests instead.
 const PATH_FLAGS: &[&str] = &["--out-dir", "-L", "--extern", "--sysroot"];
 
-/// `--remap-path-prefix=<project path>=<common>` necessarily differs per project
-/// on its left-hand side, but its whole purpose is to make the OUTPUT identical.
-/// Keying on the flag verbatim would therefore defeat the very sharing it
-/// enables, so only the destination it maps onto is kept.
-fn remap_destination(arg: &str) -> Option<String> {
-    let value = arg.strip_prefix("--remap-path-prefix=")?;
-    let (_from, to) = value.rsplit_once('=')?;
-    Some(format!("--remap-path-prefix-to={to}"))
+/// The remap token the wrapper injected, if — and only if — it can be proven
+/// to be the wrapper's own: an absolute source, the fixed destination, an
+/// output directory below the source, and no other remap anywhere in argv,
+/// written exactly as injected.
+///
+/// Measured, not assumed: with debug information enabled, rustc embeds the
+/// output directory into the artifact. The owned remap maps that directory
+/// onto `/__rust_cache_target__`, which is what lets the output directory
+/// leave the key and projects share entries. A CALLER's remap proves nothing
+/// of the kind — its source side may not cover the output directory at all —
+/// and up to v0.3.7 treating any remap as proof keyed two different
+/// compilations alike (F-02).
+fn owned_token(
+    parsed: &ParsedInvocation,
+    argv: &[String],
+    owned: Option<&RemapRule>,
+) -> Option<String> {
+    // vhco:todo validate-owned-remap -- treat the injected rule as owned only if it is absolute, maps onto /__rust_cache_target__, contains the output directory, and is the ONLY remap in argv, written exactly as injected; only then is its source side replaced by the destination identity. Any other shape keeps full path identity
+    let rule = owned?;
+    let from = Path::new(&rule.from);
+    if !from.is_absolute()
+        || rule.to != RemapPlan::TARGET_DESTINATION
+        || !parsed.out_dir.starts_with(from)
+    {
+        return None;
+    }
+    let token = format!("--remap-path-prefix={}={}", rule.from, rule.to);
+    let mut remaps = argv.iter().filter(|arg| is_remap(arg));
+    match (remaps.next(), remaps.next()) {
+        (Some(only), None) if *only == token => Some(token),
+        _ => None,
+    }
 }
 
-/// Measured, not assumed: with debug information enabled, rustc embeds the
-/// output directory into the artifact, so two projects compiling identical
-/// source produce different bytes. Stripping the path from the key would then
-/// let one project's artifact be served to another — a false hit.
-///
-/// `--remap-path-prefix` removes that dependence (verified: identical hashes
-/// across projects once remapped), so when the caller has remapped paths we can
-/// safely key without the output directory and share across projects. Otherwise
-/// the output directory stays in the key, which confines reuse to one project
-/// but keeps every hit correct.
-fn paths_are_remapped(argv: &[String]) -> bool {
-    argv.iter()
-        .any(|arg| arg.starts_with("--remap-path-prefix"))
+/// Either spelling of the remap flag: `--remap-path-prefix=A=B`, or
+/// `--remap-path-prefix` followed by `A=B` as the next token.
+fn is_remap(arg: &str) -> bool {
+    arg == "--remap-path-prefix" || arg.starts_with("--remap-path-prefix=")
 }
 
 /// One token plus the ordering class of the flag that produced it. `Sequence`
@@ -41,7 +59,7 @@ struct ClassifiedToken {
     position: usize,
 }
 
-// vhco:usecase invocation.normalize_arguments(parsed: ParsedInvocation, argv: Vec<String>) -> NormalizedInvocation needs SourceDigester, FlagRegistry
+// vhco:usecase invocation.normalize_arguments(parsed: ParsedInvocation, argv: Vec<String>, owned_remap: Option<RemapRule>) -> NormalizedInvocation needs SourceDigester, FlagRegistry
 // vhco:label Normalize an invocation for keying
 // vhco:about Produces a canonical, path-free view of the command line plus digests of everything it reads. Two projects compiling identical code must reach the same result — but two DIFFERENT compilations must not, which is why ordering is preserved per flag rather than sorted away.
 pub fn normalize_arguments(
@@ -49,8 +67,9 @@ pub fn normalize_arguments(
     argv: &[String],
     digester: &dyn SourceDigester,
     registry: &dyn FlagRegistry,
+    owned_remap: Option<&RemapRule>,
 ) -> NormalizedInvocation {
-    let remapped = paths_are_remapped(argv);
+    let owned = owned_token(parsed, argv, owned_remap);
     let mut classified: Vec<ClassifiedToken> = Vec::with_capacity(argv.len());
     let mut index = 0usize;
 
@@ -74,8 +93,8 @@ pub fn normalize_arguments(
 
         // vhco:todo strip-absolute-paths -- --out-dir, -L, --extern and --sysroot carry absolute project-specific paths; keeping them would give two projects compiling identical code different keys, so they are dropped here and their CONTENTS digested instead
         if PATH_FLAGS.contains(&name.as_str()) {
-            // vhco:todo keep-out-dir-unless-remapped -- with debug info rustc embeds the output directory into the artifact, so unless the caller passed --remap-path-prefix the output directory is a genuine compilation input and must stay in the key; dropping it would let one project's bytes be served to another
-            if name == "--out-dir" && !remapped {
+            // vhco:todo keep-out-dir-unless-owned -- with debug info rustc embeds the output directory into the artifact, so it stays in the key unless the ONE remap the wrapper itself injected maps it away; a caller's remap proves nothing about the output directory, and dropping it for one let a different compilation be served (F-02)
+            if name == "--out-dir" && owned.is_none() {
                 let value = if has_inline {
                     arg.clone()
                 } else {
@@ -97,16 +116,21 @@ pub fn normalize_arguments(
             continue;
         }
 
-        if let Some(destination) = remap_destination(arg) {
-            // vhco:todo normalize-remap-prefix -- keep only the destination a path is remapped ONTO, never the project-specific path it is remapped FROM; the flag exists to make outputs identical across projects, so keying on its left-hand side would defeat the sharing it enables. The destinations stay in argv order because rustc applies overlapping remap rules by last match
+        if owned.as_deref() == Some(arg.as_str()) {
+            // The owned rule's source side is this project's target directory;
+            // only the destination it maps onto is compilation identity.
             classified.push(ClassifiedToken {
-                text: destination,
+                text: format!("--remap-path-prefix-to={}", RemapPlan::TARGET_DESTINATION),
                 ordering,
                 position: index,
             });
             index += 1;
             continue;
         }
+        // vhco:todo key-caller-remaps-verbatim -- a caller-written --remap-path-prefix is keyed exactly as written, source side included, in argv order, in either spelling; its source side decides which paths are rewritten, so two remaps sharing a destination are different compilations. Caller-remapped builds reuse within one project and do not share across projects
+        // (No branch needed: the flag is Sequence-ordered, the inline spelling
+        // falls through verbatim and the separate spelling is paired with its
+        // value just below.)
 
         // vhco:todo pair-flag-with-value -- when a flag's value is a SEPARATE argv token (`-C opt-level=3`, `--cfg feature="x"`), it must be folded into the same token; keeping only the flag name would make -C opt-level=0 and -C opt-level=3 share a key, which is a false hit
         if !has_inline {

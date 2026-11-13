@@ -1646,6 +1646,10 @@
               {
                 "name": "argv",
                 "type": "Vec<String>"
+              },
+              {
+                "name": "owned_remap",
+                "type": "Option<RemapRule>"
               }
             ],
             "out": "NormalizedInvocation",
@@ -1706,12 +1710,16 @@
                 "todo": "digest each dependency artifact's contents and tag the digest with the extern's NAME, so a dependency rebuilt differently changes this key even though its path did not, and so two invocations that swap which file each extern name refers to do not collide"
               },
               {
-                "id": "keep-out-dir-unless-remapped",
-                "todo": "with debug information enabled rustc embeds the output directory into the artifact, so unless the caller passed --remap-path-prefix the output directory is a real compilation input and must remain in the key; dropping it would let one project's bytes be served to another as a false hit"
+                "id": "keep-out-dir-unless-owned",
+                "todo": "with debug info rustc embeds the output directory into the artifact, so it stays in the key unless the ONE remap the wrapper itself injected maps it away; a caller's remap proves nothing about the output directory, and dropping it for one let a different compilation be served (F-02)"
               },
               {
-                "id": "normalize-remap-prefix",
-                "todo": "for --remap-path-prefix keep only the destination the path is remapped onto, never the project-specific path it is remapped from; the flag exists precisely to make outputs identical across projects, so keying on its left-hand side would defeat the sharing it enables"
+                "id": "key-caller-remaps-verbatim",
+                "todo": "a caller-written --remap-path-prefix is keyed exactly as written, source side included, in argv order, in either spelling; its source side decides which paths are rewritten, so two remaps sharing a destination are different compilations. Caller-remapped builds reuse within one project and do not share across projects"
+              },
+              {
+                "id": "validate-owned-remap",
+                "todo": "treat the injected rule as owned only if it is absolute, maps onto /__rust_cache_target__, contains the output directory, and is the ONLY remap in argv, written exactly as injected; only then is its source side replaced by the destination identity. Any other shape keeps full path identity"
               },
               {
                 "id": "pair-flag-with-value",
@@ -3174,6 +3182,10 @@
         {
           "name": "argv",
           "type": "Vec<String>"
+        },
+        {
+          "name": "owned_remap",
+          "type": "Option<RemapRule>"
         }
       ],
       "through": [
