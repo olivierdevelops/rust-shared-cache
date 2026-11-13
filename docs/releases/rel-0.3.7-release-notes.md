@@ -22,7 +22,7 @@ affected_versions:
   to: "0.3.7"
 version: "0.3.7"
 git_tag: v0.3.7
-commit_sha: "recorded in Release Identity after tagging"
+commit_sha: fe02cc0b0214a1564c54e1cfe1a5291de1958e38
 release_date: 2026-11-13
 source_branch: master
 previous_version: "0.3.6 (no tag; see REL-0.3.6)"
@@ -87,7 +87,7 @@ next_review_date: 2026-12-13
 |---|---|
 | Version | 0.3.7 (`Cargo.toml`, `Cargo.lock` updated) |
 | Git tag | `v0.3.7` |
-| Commit | recorded after tagging |
+| Commit | `fe02cc0b0214a1564c54e1cfe1a5291de1958e38` |
 | Owner approval of PROP-2026-0004 | **approved at r5, 2026-11-13** |
 
 ## Plan
