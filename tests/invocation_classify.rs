@@ -124,3 +124,67 @@ fn dependencies_can_be_disabled() {
         Some(UncacheableReason::DependenciesDisabled)
     );
 }
+
+fn with_sources(sources: &[&str]) -> ParsedInvocation {
+    ParsedInvocation {
+        sources: sources.iter().map(PathBuf::from).collect(),
+        ..dependency()
+    }
+}
+
+fn refused_as_local(parsed: &ParsedInvocation, home: &Path) -> bool {
+    classify_invocation(parsed, &CachePolicy::default(), home).reason
+        == Some(UncacheableReason::WorkspaceLocal)
+}
+
+// vhco:test invocation.classify_invocation -- T-20 (C-06): a crate whose source merely LOOKS like a registry path but sits outside the reported Cargo home is workspace-local; up to v0.3.7 a path-name fallback cached editable path dependencies in any `registry/src` or `git/checkouts` directory
+#[test]
+fn registry_shaped_path_outside_cargo_home_is_local() {
+    for source in [
+        "/work/vendor/registry/src/index/dep-0.1.0/src/lib.rs",
+        "/work/vendor/git/checkouts/dep-1/abc/src/lib.rs",
+    ] {
+        assert!(
+            refused_as_local(&with_sources(&[source]), cargo_home()),
+            "{source}"
+        );
+    }
+}
+
+// vhco:test invocation.classify_invocation -- T-20: with no reported Cargo home nothing is a dependency; there is no HOME or path-name fallback
+#[test]
+fn empty_cargo_home_classifies_nothing_as_a_dependency() {
+    assert!(refused_as_local(&dependency(), Path::new("")));
+}
+
+// vhco:test invocation.classify_invocation -- T-20: the prefix is matched by path COMPONENTS, so a sibling directory whose name merely starts with the Cargo home's is not inside it
+#[test]
+fn cargo_home_prefix_is_matched_by_component() {
+    let parsed = with_sources(&["/home/u/.cargo-old/registry/src/i/serde-1.0.0/src/lib.rs"]);
+    assert!(refused_as_local(&parsed, cargo_home()));
+}
+
+// vhco:test invocation.classify_invocation -- T-20: only registry/src and git/checkouts under the Cargo home count; other directories under it (bin, registry/cache) do not
+#[test]
+fn only_source_trees_under_cargo_home_count() {
+    for source in [
+        "/home/u/.cargo/bin/lib.rs",
+        "/home/u/.cargo/registry/cache/x/lib.rs",
+        "/home/u/.cargo/lib.rs",
+    ] {
+        assert!(
+            refused_as_local(&with_sources(&[source]), cargo_home()),
+            "{source}"
+        );
+    }
+}
+
+// vhco:test invocation.classify_invocation -- T-20: every crate root must be under the Cargo home; one root outside makes the whole invocation workspace-local
+#[test]
+fn mixed_roots_are_local() {
+    let parsed = with_sources(&[
+        "/home/u/.cargo/registry/src/i/serde-1.0.0/src/lib.rs",
+        "/work/app/src/lib.rs",
+    ]);
+    assert!(refused_as_local(&parsed, cargo_home()));
+}

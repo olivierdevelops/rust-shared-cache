@@ -965,3 +965,40 @@ fn caller_remap_is_keyed_exactly() {
     assert_ne!(code, Some(0), "{stderr}");
     assert_eq!(code, oracle);
 }
+
+// vhco:test invocation.classify_invocation -- T-20 (C-06): an editable path dependency whose directory happens to be named like a registry (`vendor/registry/src/...`) is the user's own code and is NOT cached; up to v0.3.7 the path-name fallback cached it as if it came from crates.io
+#[test]
+fn path_dep_named_registry_is_not_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let dep = dir
+        .path()
+        .join("vendor/registry/src/index.example-0000/local-dep-0.1.0");
+    std::fs::create_dir_all(dep.join("src")).unwrap();
+    std::fs::write(
+        dep.join("Cargo.toml"),
+        "[package]\nname = \"local-dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(dep.join("src/lib.rs"), "pub fn n() -> u32 { 7 }\n").unwrap();
+    let app = dir.path().join("app");
+    project(
+        &app,
+        "app",
+        &format!("local-dep = {{ path = \"{}\" }}", dep.display()),
+    );
+
+    let result = build(&app, &cache, &[("CARGO_INCREMENTAL", "0")]);
+    assert!(result.success, "{}", result.stderr);
+    assert_eq!(
+        count(&result.stderr, "local_dep"),
+        0,
+        "a path dependency outside CARGO_HOME must not be stored or looked up:\n{}",
+        result.stderr
+    );
+    assert!(
+        count(&result.stderr, "uncacheable (workspace-local)") >= 2,
+        "both the path dependency and the app are workspace-local:\n{}",
+        result.stderr
+    );
+}

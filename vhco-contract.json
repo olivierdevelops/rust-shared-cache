@@ -1623,7 +1623,7 @@
               },
               {
                 "id": "classify-origin",
-                "todo": "decide dependency versus workspace-local by whether the crate source lives under the Cargo home registry or git checkout directories"
+                "todo": "a crate is a dependency only when it has crate roots and EVERY root lies, by path components, under <CARGO_HOME>/registry/src or <CARGO_HOME>/git/checkouts of the Cargo home Cargo reports; an empty Cargo home makes nothing a dependency. There is no path-name fallback: a directory merely named registry/src is the user's own code (C-06)"
               },
               {
                 "id": "apply-policy",

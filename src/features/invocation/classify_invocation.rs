@@ -35,11 +35,12 @@ pub fn classify_invocation(
         return KeyDecision::refuse(UncacheableReason::NoOutputDir);
     }
 
-    // vhco:todo classify-origin -- a crate is a dependency when its source lives under the Cargo home registry or git checkouts; anything else is workspace-local
-    let is_dependency = parsed
-        .sources
-        .iter()
-        .any(|source| is_under_cargo_home(source, cargo_home));
+    // vhco:todo classify-origin -- a crate is a dependency only when it has crate roots and EVERY root lies, by path components, under <CARGO_HOME>/registry/src or <CARGO_HOME>/git/checkouts of the Cargo home Cargo reports; an empty Cargo home makes nothing a dependency. There is no path-name fallback: a directory merely named registry/src is the user's own code (C-06)
+    let is_dependency = !parsed.sources.is_empty()
+        && parsed
+            .sources
+            .iter()
+            .all(|source| is_under_cargo_home(source, cargo_home));
 
     // vhco:todo apply-policy -- dependencies are cached by default and workspace-local crates are not, because local code changes constantly and carries the highest false-hit risk for the least benefit
     if is_dependency {
@@ -53,13 +54,20 @@ pub fn classify_invocation(
     KeyDecision::cacheable()
 }
 
-/// Registry and git sources live under the Cargo home; workspace code does not.
+/// Registry and git sources live under the Cargo home Cargo reports;
+/// workspace and path-dependency code does not.
+///
+/// Only the two source trees count, matched by path components
+/// (`Path::starts_with`), so `/home/u/.cargo-old` is not inside
+/// `/home/u/.cargo`. Up to v0.3.7 a fallback also accepted any path CONTAINING
+/// `/registry/src/` or `/git/checkouts/`, which cached editable path
+/// dependencies that merely lived in such a directory. Cargo exports
+/// `CARGO_HOME` to rustc even when the caller never set it, so the fallback
+/// bought nothing for real builds.
 fn is_under_cargo_home(source: &Path, cargo_home: &Path) -> bool {
-    if !cargo_home.as_os_str().is_empty() && source.starts_with(cargo_home) {
-        return true;
+    if cargo_home.as_os_str().is_empty() {
+        return false;
     }
-    // Fall back to the canonical directory names, so the check still works when
-    // CARGO_HOME is unset or the path is spelled differently.
-    let text = source.to_string_lossy();
-    text.contains("/registry/src/") || text.contains("/git/checkouts/")
+    source.starts_with(cargo_home.join("registry").join("src"))
+        || source.starts_with(cargo_home.join("git").join("checkouts"))
 }

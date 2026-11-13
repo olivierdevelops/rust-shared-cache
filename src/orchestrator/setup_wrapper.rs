@@ -50,6 +50,9 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
         }
     }
     let policy = resolution.policy;
+    // The Cargo home Cargo reports (it exports CARGO_HOME to rustc even when the
+    // caller never set it). Absent means empty: nothing is then a dependency.
+    // No HOME-based guess: a wrong guess would cache the user's own code.
     let cargo_home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
