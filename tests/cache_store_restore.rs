@@ -362,6 +362,28 @@ fn schema_four_manifest_is_ignored() {
         .is_none());
 }
 
+// vhco:test cache.plan_store -- T-13: a complete, digest-carrying schema-5 manifest (v0.3.5..v0.3.7) is never served under schema 6, because those entries were restored with dep-info that omitted environment records
+#[test]
+fn schema_five_manifest_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = BundleStoreFs::new(dir.path().join("cache"));
+    let entry = dir.path().join("cache/invocations/ab/abcdef0123456789");
+    std::fs::create_dir_all(entry.join("files")).unwrap();
+    std::fs::write(entry.join("files/libx.rlib"), b"x").unwrap();
+    let digest = blake3::hash(b"x").to_hex().to_string();
+    std::fs::write(
+        entry.join("manifest.json"),
+        format!(
+            r#"{{"schema_version":5,"build_key":{{"hex":"abcdef0123456789"}},"crate_name":"x","outputs":[{{"role":"Rlib","relative_name":"libx.rlib","size":1,"mode":420,"digest":"{digest}"}}]}}"#
+        ),
+    )
+    .unwrap();
+    assert_eq!(BuildKey::SCHEMA_VERSION, 6);
+    assert!(store
+        .load_manifest(&BuildKey::new("abcdef0123456789"))
+        .is_none());
+}
+
 fn expected(name: &str, digest: &str) -> OutputFile {
     OutputFile {
         role: OutputRole::Rlib,

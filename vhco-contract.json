@@ -1012,6 +1012,15 @@
           "type": "Vec<RemapRule>"
         }
       ]
+    },
+    {
+      "name": "DepInfoError",
+      "fields": [
+        {
+          "name": "error",
+          "type": "String"
+        }
+      ]
     }
   ],
   "definition": {
@@ -1299,6 +1308,64 @@
               {
                 "id": "distinguish-unset-from-empty",
                 "todo": "a variable READ AND FOUND UNSET folds a distinct marker rather than an empty value, because option_env! yields None in that case and Some(\"\") when the variable is set but empty, and those two compile differently"
+              }
+            ]
+          },
+          {
+            "name": "render_dep_info",
+            "label": "Render this project's dep-info for a restored hit",
+            "in": [
+              {
+                "name": "outputs",
+                "type": "Vec<PathBuf>"
+              },
+              {
+                "name": "sources",
+                "type": "Vec<PathBuf>"
+              },
+              {
+                "name": "env",
+                "type": "Vec<EnvEntry>"
+              }
+            ],
+            "out": "Result<String, DepInfoError>",
+            "needs": [],
+            "todos": [
+              {
+                "id": "require-outputs-and-sources",
+                "todo": "a dep-info file with no target or no prerequisite tells Cargo nothing it can check, so an empty list is InvalidPath rather than an empty file"
+              },
+              {
+                "id": "refuse-unrepresentable-paths",
+                "todo": "accept only nonempty paths without NUL, LF, CR, tab, '#', '$', ':' or backslash; Cargo and rustc share no escaping for those, so inventing one would write a file Cargo misreads. Refusing costs one real compile"
+              },
+              {
+                "id": "escape-spaces",
+                "todo": "write a space in a path as '\\ ', the one path escape rustc and Cargo share"
+              },
+              {
+                "id": "one-rule-per-output",
+                "todo": "emit '<output>: <sources>' for every output, the dep-info file included, deduplicated in first-occurrence order, exactly as rustc names its targets"
+              },
+              {
+                "id": "bare-rule-per-source",
+                "todo": "repeat each source, deduplicated in first-occurrence order, as a bare 'path:' rule so a deleted source does not make the file unusable"
+              },
+              {
+                "id": "render-environment-records",
+                "todo": "emit one '# env-dep:NAME=VALUE' line per variable the compilation read, sorted by name, so Cargo rebuilds when a value changes \u2014 the record v0.3.7 omitted (F-01)"
+              },
+              {
+                "id": "distinguish-unset-from-empty",
+                "todo": "a variable read and found unset is written as the bare name, an empty one as 'NAME=': option_env! yields None and Some(\"\") for them, and Cargo compares them differently"
+              },
+              {
+                "id": "escape-environment-text",
+                "todo": "escape backslash, LF and CR in names and values as rustc does ('\\\\', '\\n', '\\r') and keep every other character, trailing spaces included"
+              },
+              {
+                "id": "reject-invalid-environment",
+                "todo": "an empty name, a name containing '=' or NUL, a value containing NUL, or one name with two different values is InvalidEnvironment; identical duplicates collapse"
               }
             ]
           }
@@ -2313,6 +2380,7 @@
           "cache.plan_restore",
           "cache.plan_store",
           "cache.resolve_policy",
+          "closure.render_dep_info",
           "invocation.classify_invocation",
           "invocation.compute_key",
           "invocation.normalize_arguments",
@@ -2460,6 +2528,14 @@
       },
       {
         "name": "FsTargetDirLocator"
+      },
+      {
+        "name": "dep_info_writer",
+        "about": "Publishes a rendered dep-info file atomically: a fresh scratch file in the same directory, then a rename."
+      },
+      {
+        "name": "FsDepInfoWriter",
+        "about": "Writes dep-info text through a create-new scratch file and renames it over the destination, so Cargo never reads a partial file."
       }
     ]
   },
@@ -3793,6 +3869,60 @@
           "layer": "respond",
           "ref": "RemapPlan",
           "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "closure.render_dep_info",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "outputs",
+          "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "sources",
+          "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "env",
+          "type": "Vec<EnvEntry>"
+        }
+      ],
+      "output": "Result<String, DepInfoError>",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "closure.render_dep_info",
+          "role": "Renders the outputs, sources and environment records of a restored hit into the dep-info text Cargo reads, or refuses."
+        },
+        {
+          "layer": "port",
+          "ref": "DepInfoWriter.write",
+          "role": "Publishes the text atomically before any artifact is restored; on failure the wrapper compiles for real."
+        },
+        {
+          "layer": "respond",
+          "ref": "Result<String, DepInfoError>",
+          "role": "The text, or a typed refusal that turns the hit into a real compile."
         }
       ]
     }

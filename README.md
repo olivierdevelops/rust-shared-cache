@@ -231,7 +231,8 @@ fix proposed for v0.3.8 in PROP-2026-0005, not yet approved):
 
 - **F-01 — after a cache hit, Cargo misses environment changes.** The restored dep-info omits rustc's
   `# env-dep:` lines. Run `cargo clean -p <crate>` after changing a variable a crate reads with `env!`.
-  This gap also exists in v0.3.4 and earlier.
+  This gap also exists in v0.3.4 and earlier. **Fixed on `master` for v0.3.8 (unreleased)**; upgrading
+  will need one `cargo clean` per project.
 - **F-02 — compilations that differ only in a caller-written `--remap-path-prefix` source can share
   an entry.** Leave remapping to the wrapper, or set `RUST_CACHE_DISABLE=1` for such builds.
 - **F-03 — `foo.rs` alongside `foo/mod.rs` (rustc E0761) is hidden by an earlier hit.** Keep only one

@@ -671,3 +671,277 @@ fn verified_hits_show_no_divergence_under_automatic_remap() {
         verified.stderr
     );
 }
+
+/// A registry-shaped path dependency under a private Cargo home, plus an app
+/// that prints what the dependency read at compile time. The Cargo home is the
+/// one Cargo reports to the wrapper, so the dependency is classified exactly as
+/// a registry crate would be (PROP-2026-0005 C-06), with no network.
+fn env_reading_fixture(root: &Path) -> (PathBuf, PathBuf) {
+    let cargo_home = root.join("cargo-home");
+    let dep = cargo_home.join("registry/src/index.example-0000/research-dep-0.1.0");
+    std::fs::create_dir_all(dep.join("src")).unwrap();
+    std::fs::write(
+        dep.join("Cargo.toml"),
+        "[package]\nname = \"research-dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dep.join("src/lib.rs"),
+        "pub fn setting() -> &'static str { env!(\"RESEARCH_SETTING\") }\n\
+         pub fn maybe() -> Option<&'static str> { option_env!(\"RESEARCH_MAYBE\") }\n",
+    )
+    .unwrap();
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"research-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nresearch-dep = {{ path = \"{}\" }}\n",
+            dep.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.rs"),
+        "fn main() { println!(\"{} {:?}\", research_dep::setting(), research_dep::maybe()); }\n",
+    )
+    .unwrap();
+    (cargo_home, app)
+}
+
+/// `cargo <verb>` in `app` through the wrapper, with exactly the given
+/// RESEARCH_* variables (None removes one). Returns (success, stdout, stderr).
+fn cargo_with_env(
+    verb: &str,
+    app: &Path,
+    cargo_home: &Path,
+    cache: &Path,
+    setting: &str,
+    maybe: Option<&str>,
+) -> (bool, String, String) {
+    let mut command = Command::new("cargo");
+    command
+        .args([verb, "-q"])
+        .current_dir(app)
+        .env("CARGO_HOME", cargo_home)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CARGO_INCREMENTAL", "0")
+        .env("RUSTC_WRAPPER", wrapper())
+        .env("XDG_CACHE_HOME", cache)
+        .env("RUST_CACHE_VERBOSE", "1")
+        .env("RESEARCH_SETTING", setting);
+    match maybe {
+        Some(value) => command.env("RESEARCH_MAYBE", value),
+        None => command.env_remove("RESEARCH_MAYBE"),
+    };
+    let output = command.output().expect("cargo");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+// vhco:test closure.render_dep_info -- T-01 (F-01): after a RESTORED hit, Cargo must still rebuild when a variable the dependency read with env!/option_env! changes — unset to empty to a value included. v0.3.7 wrote the restored .d without env-dep records, so Cargo kept the stale artifact and the binary printed the old value
+#[test]
+fn restored_env_changes_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (cargo_home, app) = env_reading_fixture(dir.path());
+
+    // Populate the cache at the starting state.
+    let (ok, _, stderr) = cargo_with_env("build", &app, &cargo_home, &cache, "alpha", None);
+    assert!(ok, "{stderr}");
+    assert!(count(&stderr, ": miss research_dep") > 0, "{stderr}");
+
+    let transitions: [(&str, Option<&str>, &str, Option<&str>); 3] = [
+        ("alpha", None, "beta", None),
+        ("beta", None, "beta", Some("")),
+        ("beta", Some(""), "beta", Some("x")),
+    ];
+    for (from_setting, from_maybe, to_setting, to_maybe) in transitions {
+        // Get a restored hit at the old state...
+        let target = app.join("target");
+        if target.exists() {
+            std::fs::remove_dir_all(&target).unwrap();
+        }
+        let (ok, _, stderr) =
+            cargo_with_env("build", &app, &cargo_home, &cache, from_setting, from_maybe);
+        assert!(ok, "{stderr}");
+        assert!(
+            count(&stderr, ": hit research_dep") > 0,
+            "expected a restored hit at {from_setting}/{from_maybe:?}:\n{stderr}"
+        );
+        // ...then change the environment and run.
+        let (ok, stdout, stderr) =
+            cargo_with_env("run", &app, &cargo_home, &cache, to_setting, to_maybe);
+        assert!(ok, "{stderr}");
+        assert_eq!(
+            stdout.trim(),
+            format!("{to_setting} {to_maybe:?}"),
+            "Cargo kept a stale restored artifact after {from_setting}/{from_maybe:?} -> \
+             {to_setting}/{to_maybe:?}:\n{stderr}"
+        );
+    }
+}
+
+/// Invoke the wrapper directly, as Cargo would, for a registry-shaped library
+/// compiled into `<target>/debug/deps`. Returns (exit code, stderr).
+fn wrapper_compile(
+    lib: &Path,
+    target: &Path,
+    cargo_home: &Path,
+    cache: &Path,
+    through_wrapper: bool,
+) -> (Option<i32>, String) {
+    let out = target.join("debug/deps");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(
+        target.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+    let mut command = if through_wrapper {
+        let mut command = Command::new(wrapper());
+        command.arg("rustc");
+        command
+    } else {
+        Command::new("rustc")
+    };
+    command
+        .args([
+            "--crate-name",
+            "demo",
+            "--edition=2021",
+            "--crate-type",
+            "lib",
+        ])
+        .arg(lib)
+        .args(["--emit=dep-info,metadata,link", "-C", "extra-filename=-abc"])
+        .arg("--out-dir")
+        .arg(&out)
+        .env("CARGO_HOME", cargo_home)
+        .env("XDG_CACHE_HOME", cache)
+        .env("RUST_CACHE_VERBOSE", "1");
+    let output = command.output().unwrap();
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+fn produced(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names
+}
+
+// vhco:test closure.render_dep_info -- T-12: a hit whose dep-info cannot be written (the output path holds ':', which dep-info cannot express) is declined with `dep-info-unavailable` and compiled for real: no hit is reported, and the status and output files match a direct rustc compile
+#[test]
+fn dep_info_failure_runs_rustc() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let cargo_home = dir.path().join("cargo-home");
+    let src = cargo_home.join("registry/src/index.example-0000/demo-0.1.0/src");
+    std::fs::create_dir_all(&src).unwrap();
+    let lib = src.join("lib.rs");
+    std::fs::write(&lib, "pub fn answer() -> u32 { 42 }\n").unwrap();
+
+    // Populate, then confirm an ordinary second location hits.
+    let (code, stderr) = wrapper_compile(&lib, &dir.path().join("t1"), &cargo_home, &cache, true);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(count(&stderr, ": miss demo") > 0, "{stderr}");
+    let (code, stderr) = wrapper_compile(&lib, &dir.path().join("t2"), &cargo_home, &cache, true);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        count(&stderr, ": hit demo") > 0,
+        "the entry must be reusable:\n{stderr}"
+    );
+
+    // The same entry, but this project's dep-info cannot be rendered.
+    let unsupported = dir.path().join("t3:unsupported");
+    let (code, stderr) = wrapper_compile(&lib, &unsupported, &cargo_home, &cache, true);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(count(&stderr, ": hit demo"), 0, "{stderr}");
+    assert!(
+        count(&stderr, "uncacheable (dep-info-unavailable)") > 0,
+        "{stderr}"
+    );
+
+    // Oracle: real rustc into an equally unsupported directory.
+    let oracle = dir.path().join("t4:oracle");
+    let (oracle_code, oracle_stderr) = wrapper_compile(&lib, &oracle, &cargo_home, &cache, false);
+    assert_eq!(code, oracle_code, "{oracle_stderr}");
+    assert_eq!(
+        produced(&unsupported.join("debug/deps")),
+        produced(&oracle.join("debug/deps"))
+    );
+}
+
+// vhco:test closure.render_dep_info -- T-13: a target directory Cargo recorded under v0.3.7 (dep-info WITHOUT env records) stays stale even with the new wrapper, because Cargo never asks the wrapper; the documented one-time `cargo clean` is what restores correct freshness
+#[test]
+fn legacy_dep_info_migration() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (cargo_home, app) = env_reading_fixture(dir.path());
+
+    // A stand-in for v0.3.7's restored dep-info: compile for real, then strip
+    // the env-dep records before Cargo reads the file.
+    let legacy = dir.path().join("legacy-wrapper.sh");
+    std::fs::write(
+        &legacy,
+        format!(
+            "#!/bin/sh\n\"$@\" || exit $?\nfor f in '{}'/target/debug/deps/*.d; do\n  [ -f \"$f\" ] && sed -i '/^# env-dep:/d' \"$f\"\ndone\nexit 0\n",
+            app.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let status = Command::new("cargo")
+        .args(["build", "-q"])
+        .current_dir(&app)
+        .env("CARGO_HOME", &cargo_home)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CARGO_INCREMENTAL", "0")
+        .env("RUSTC_WRAPPER", &legacy)
+        .env("RESEARCH_SETTING", "alpha")
+        .env_remove("RESEARCH_MAYBE")
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    // Upgrading the wrapper alone does not help: Cargo considers the old
+    // target fresh and never invokes it.
+    let (ok, stdout, stderr) = cargo_with_env("run", &app, &cargo_home, &cache, "beta", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout.trim(),
+        "alpha None",
+        "the legacy fixture must reproduce the stale state, or this test proves nothing"
+    );
+
+    // The documented migration: one `cargo clean`, then build as usual.
+    let status = Command::new("cargo")
+        .args(["clean", "-q"])
+        .current_dir(&app)
+        .env("CARGO_HOME", &cargo_home)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let (ok, stdout, stderr) = cargo_with_env("run", &app, &cargo_home, &cache, "beta", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout.trim(), "beta None");
+    let (ok, stdout, stderr) = cargo_with_env("run", &app, &cargo_home, &cache, "gamma", None);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout.trim(),
+        "gamma None",
+        "freshness must work after the migration"
+    );
+}

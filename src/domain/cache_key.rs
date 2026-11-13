@@ -29,7 +29,13 @@ impl BuildKey {
     /// v5 (N4a): every manifest output carries a BLAKE3 digest that is checked
     /// before an entry is restored. A v4 manifest has no digest, so it cannot be
     /// verified and must never be served under v5 rules.
-    pub const SCHEMA_VERSION: u32 = 5;
+    ///
+    /// v6 (PROP-2026-0005): a restored hit writes the dep-info environment
+    /// records Cargo needs to notice an `env!` value change. The stored bytes
+    /// are unchanged, but v5 entries were restored under a broken freshness
+    /// contract, so the namespace starts clean; projects need one `cargo clean`
+    /// to drop target directories created from the old dep-info.
+    pub const SCHEMA_VERSION: u32 = 6;
 
     pub fn new(hex: impl Into<String>) -> Self {
         BuildKey { hex: hex.into() }
@@ -73,6 +79,10 @@ pub enum UncacheableReason {
     BelowThreshold,
     /// No output directory could be determined.
     NoOutputDir,
+    /// A restored hit's dep-info could not be rendered or written, so Cargo
+    /// could not be told what the compilation read; the hit is declined and
+    /// the compiler runs instead.
+    DepInfoUnavailable,
 }
 
 impl UncacheableReason {
@@ -89,6 +99,7 @@ impl UncacheableReason {
             UncacheableReason::DependenciesDisabled => "dependencies-disabled",
             UncacheableReason::BelowThreshold => "below-threshold",
             UncacheableReason::NoOutputDir => "no-output-dir",
+            UncacheableReason::DepInfoUnavailable => "dep-info-unavailable",
         }
     }
 }

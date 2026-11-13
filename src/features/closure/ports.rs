@@ -16,6 +16,12 @@ pub trait ClosureStore {
     fn save(&self, closure: &SourceClosure) -> bool;
 }
 
+// vhco:port DepInfoWriter { write(PathBuf, String) -> Result<(), String> }
+// vhco:about Publishes rendered dep-info text at its destination as one atomic replacement, so Cargo never reads a partial file. The error is internal context for the caller, never shown with the file's contents.
+pub trait DepInfoWriter {
+    fn write(&self, destination: &std::path::Path, text: &str) -> Result<(), String>;
+}
+
 // vhco:port DepInfoReader { read(PathBuf) -> Option<DepInfo> }
 // vhco:about Reads the source paths and environment reads out of a rustc `.d` dependency-info file. rustc enumerates both for us, so the wrapper never reimplements module resolution or guesses which variables a crate consulted.
 pub trait DepInfoReader {

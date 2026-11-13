@@ -1,28 +1,33 @@
 use crate::domain::{BuildKey, ClosureDecision, Strategy, UncacheableReason};
-use crate::features::closure::{ClosureStore, DepInfoReader};
+use crate::features::closure::{ClosureStore, DepInfoReader, DepInfoWriter};
 use crate::features::materialize::{choose_strategy, FsProbe};
 use crate::features::roots::RootRegistry;
 use crate::features::{cache, closure, invocation, lock, roots};
 use crate::infra::{
     Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsCapabilityProbe,
-    FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsOutputScanner, FsRootRegistry,
-    FsTargetDirLocator, RealRustc, RustcFlagRegistry,
+    FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsDepInfoWriter, FsOutputScanner,
+    FsRootRegistry, FsTargetDirLocator, RealRustc, RustcFlagRegistry,
 };
 use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// vhco:surface wrapper kind cli calls invocation.parse_invocation, invocation.classify_invocation, invocation.normalize_arguments, invocation.compute_key, cache.plan_store, cache.plan_restore, cache.decide_cacheability, lock.acquire_key_lock
+// vhco:surface wrapper kind cli calls cache.check_integrity, cache.decide_cacheability, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.render_dep_info, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
 // vhco:about The RUSTC_WRAPPER composition root. Adapters are built here and handed to the pure use cases as ports.
 
-// vhco:trigger wrapper invocation/parse_invocation = RUSTC_WRAPPER=rust-cache-rustc cargo build
-// vhco:trigger wrapper invocation/classify_invocation = RUSTC_WRAPPER=rust-cache-rustc cargo build
-// vhco:trigger wrapper invocation/normalize_arguments = RUSTC_WRAPPER=rust-cache-rustc cargo build
-// vhco:trigger wrapper invocation/compute_key = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper cache/check_integrity = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper cache/decide_cacheability = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/plan_restore = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/plan_store = RUSTC_WRAPPER=rust-cache-rustc cargo build
-// vhco:trigger wrapper cache/decide_cacheability = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper cache/resolve_policy = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper closure/render_dep_info = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper invocation/classify_invocation = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper invocation/compute_key = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper invocation/normalize_arguments = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper invocation/parse_invocation = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper invocation/plan_remap = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper lock/acquire_key_lock = RUSTC_WRAPPER=rust-cache-rustc cargo build
+
 pub fn run_wrapper(argv: &[String]) -> i32 {
     let Some(mut call) = WrapperInvocation::from_argv(argv) else {
         eprintln!("rust-cache-rustc: expected a rustc path");
@@ -105,8 +110,15 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     let recorded = ClosureStore::load(&closure_store, &fast_key.hex);
     let plan = closure::plan_closure_lookup(recorded, &digester);
 
+    // The current values of the variables rustc reported, read ONCE: the same
+    // values key the lookup and go into a restored hit's dep-info, so Cargo is
+    // told exactly the environment the restored artifact was compiled under.
+    let current_env = match &plan {
+        ClosureDecision::DigestThese(_, env) => current_values_of(env),
+        ClosureDecision::CompileAndRecord => Vec::new(),
+    };
     let key = match &plan {
-        ClosureDecision::DigestThese(paths, env) => {
+        ClosureDecision::DigestThese(paths, _) => {
             // The record says WHICH variables this compilation reads; the values
             // must be re-read from the CURRENT environment, exactly as the source
             // paths are re-digested rather than trusted from the record.
@@ -116,7 +128,7 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
             // the old value and hit — which is the defect being closed, merely
             // relocated. Caught end-to-end: the value was recorded correctly and
             // `beta` still hit.
-            let mut folded = current_values_of(env);
+            let mut folded = current_env.clone();
             // Declared extras cover values that reach a compilation by a route
             // rustc cannot see — a proc macro calling std::env::var at expansion.
             folded.extend(extra_env_entries());
@@ -152,33 +164,49 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
         if let Some(manifest) = cache::ports::BundleStore::load_manifest(&store, &key)
             .filter(|manifest| integrity_holds(&store, &key, manifest, &parsed.crate_name))
         {
-            let plan = cache::plan_restore(&manifest, &parsed.out_dir);
+            // A .d file is never cached (it names the producing project's
+            // paths), so this project's own copy is rendered from the manifest,
+            // the recorded closure and the current environment — and published
+            // BEFORE any artifact is restored. If it cannot be written, Cargo
+            // could not be told what the compilation read, so the hit is
+            // declined and the compiler runs (PROP-2026-0005 C-01).
+            let dep_info_ready = !emits_dep_info(&parsed) || {
+                let (outputs, destination) = dep_info_targets(&parsed, &manifest);
+                prepare_hit_dep_info(
+                    &outputs,
+                    restored_closure,
+                    &current_env,
+                    &destination,
+                    &FsDepInfoWriter,
+                )
+            };
+            if !dep_info_ready {
+                record_skip(Some(UncacheableReason::DepInfoUnavailable));
+            } else {
+                let plan = cache::plan_restore(&manifest, &parsed.out_dir);
 
-            // Declare that we are reading this entry BEFORE reading it.
-            // Collection reads these declarations and spares what a live build
-            // is using; up to v0.3.2 it pinned nothing, so `gc` could remove an
-            // entry between the manifest load above and the restore below. A
-            // root is not a lock — the collector never blocks us, it declines
-            // to sweep.
-            let roots = FsRootRegistry::new(&BundleStoreFs::default_root());
-            let root = roots::plan_root_registration(std::process::id(), &key.hex, now_unix_ns());
-            RootRegistry::register(&roots, &root);
-            let restored = cache::ports::BundleStore::restore(&store, &plan).is_ok();
-            RootRegistry::unregister(&roots, &root);
+                // Declare that we are reading this entry BEFORE reading it.
+                // Collection reads these declarations and spares what a live
+                // build is using; up to v0.3.2 it pinned nothing, so `gc` could
+                // remove an entry between the manifest load above and the
+                // restore below. A root is not a lock — the collector never
+                // blocks us, it declines to sweep.
+                let roots = FsRootRegistry::new(&BundleStoreFs::default_root());
+                let root =
+                    roots::plan_root_registration(std::process::id(), &key.hex, now_unix_ns());
+                RootRegistry::register(&roots, &root);
+                let restored = cache::ports::BundleStore::restore(&store, &plan).is_ok();
+                RootRegistry::unregister(&roots, &root);
 
-            // An incomplete entry falls through to a real compile: a damaged cache
-            // entry is a miss, never a failure.
-            if restored {
-                // A .d file is never cached (it names the producing project's
-                // absolute paths), so write this project's own copy from the
-                // manifest and the invocation's sources. Cargo needs it present
-                // for the emit set to be satisfied.
-                write_dep_info(&parsed, &manifest, restored_closure);
-                report("hit", &parsed.crate_name);
-                if std::env::var_os("RUST_CACHE_VERIFY").is_some() {
-                    return verify_against_real_compile(&rustc, &call, &parsed, &key, &remap);
+                // An incomplete entry falls through to a real compile: a damaged
+                // cache entry is a miss, never a failure.
+                if restored {
+                    report("hit", &parsed.crate_name);
+                    if std::env::var_os("RUST_CACHE_VERIFY").is_some() {
+                        return verify_against_real_compile(&rustc, &call, &parsed, &key, &remap);
+                    }
+                    return 0;
                 }
-                return 0;
             }
         }
     }
@@ -396,58 +424,48 @@ fn extra_env_entries() -> Vec<crate::domain::EnvEntry> {
         .collect()
 }
 
-/// Recreate the `--emit=dep-info` file for a restored unit.
-///
-/// The format is `make`-style: each output path, then a colon, then the source
-/// files it depends on. Both halves are known here — outputs from the manifest,
-/// sources from the recorded closure — so the file can be written correctly for
-/// THIS project rather than restored from the one that produced the cache entry.
-///
-/// The sources come from the CLOSURE, not from `parsed.sources`. The latter is
-/// the crate root alone, so a reconstructed `.d` named one file where rustc had
-/// named the whole module tree. Measured, closures do not currently erode from
-/// this — a hit does not re-record — but writing a `.d` that disagrees with
-/// what the compilation actually read is a trap waiting for the first path that
-/// does re-record from it.
-fn write_dep_info(
+/// Whether this invocation asked rustc for a dep-info file.
+fn emits_dep_info(parsed: &crate::domain::ParsedInvocation) -> bool {
+    parsed.emit.iter().any(|emit| emit == "dep-info")
+}
+
+/// The targets of a restored hit's dep-info: every manifest output in this
+/// project's output directory, then the `.d` file itself (rustc names it as a
+/// target too), and the `.d` path as the destination.
+fn dep_info_targets(
     parsed: &crate::domain::ParsedInvocation,
     manifest: &crate::domain::Manifest,
-    closure: &[PathBuf],
-) {
-    if !parsed.emit.iter().any(|emit| emit == "dep-info") {
-        return;
-    }
-    let sources: Vec<String> = if closure.is_empty() {
-        parsed
-            .sources
-            .iter()
-            .map(|path| path.to_string_lossy().to_string())
-            .collect()
-    } else {
-        closure
-            .iter()
-            .map(|path| path.to_string_lossy().to_string())
-            .collect()
+) -> (Vec<PathBuf>, PathBuf) {
+    let destination = parsed.out_dir.join(format!(
+        "{}{}.d",
+        manifest.crate_name, parsed.extra_filename
+    ));
+    let mut outputs: Vec<PathBuf> = manifest
+        .outputs
+        .iter()
+        .map(|output| parsed.out_dir.join(&output.relative_name))
+        .collect();
+    outputs.push(destination.clone());
+    (outputs, destination)
+}
+
+/// Render a restored hit's dep-info and publish it. True only when both
+/// succeed; the writer is never called with text that failed to render.
+///
+/// The sources come from the recorded CLOSURE, not `parsed.sources` (the crate
+/// root alone), and the environment is the current value of every variable
+/// rustc reported — the values this hit's key was computed from.
+fn prepare_hit_dep_info(
+    outputs: &[PathBuf],
+    sources: &[PathBuf],
+    env: &[crate::domain::EnvEntry],
+    destination: &Path,
+    writer: &dyn DepInfoWriter,
+) -> bool {
+    let Ok(text) = closure::render_dep_info(outputs, sources, env) else {
+        return false;
     };
-    if sources.is_empty() {
-        return;
-    }
-
-    let mut text = String::new();
-    for output in &manifest.outputs {
-        let path = parsed.out_dir.join(&output.relative_name);
-        text.push_str(&format!("{}: {}\n", path.display(), sources.join(" ")));
-    }
-    // rustc also names the dep-info file itself as a target.
-    let dep_name = format!("{}{}.d", manifest.crate_name, parsed.extra_filename);
-    let dep_path = parsed.out_dir.join(&dep_name);
-    text.push_str(&format!("{}: {}\n", dep_path.display(), sources.join(" ")));
-    text.push('\n');
-    for source in &sources {
-        text.push_str(&format!("{source}:\n"));
-    }
-
-    let _ = std::fs::write(&dep_path, text);
+    writer.write(destination, &text).is_ok()
 }
 
 /// Run the real compiler, forwarding everything unchanged.
@@ -611,5 +629,87 @@ fn record_skip(reason: Option<UncacheableReason>) {
 impl FileLockManager {
     fn release_token(&self, key: &str) {
         crate::features::lock::LockManager::release(self, key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! T-12 (PROP-2026-0005): a dep-info that cannot be prepared can never be
+    //! reported as a hit, and text that failed to render never reaches disk.
+    use super::prepare_hit_dep_info;
+    use crate::domain::EnvEntry;
+    use crate::features::closure::DepInfoWriter;
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    struct RecordingWriter {
+        result: Result<(), String>,
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl DepInfoWriter for RecordingWriter {
+        fn write(&self, _destination: &Path, text: &str) -> Result<(), String> {
+            self.calls.borrow_mut().push(text.to_string());
+            self.result.clone()
+        }
+    }
+
+    fn writer(result: Result<(), String>) -> RecordingWriter {
+        RecordingWriter {
+            result,
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn env() -> Vec<EnvEntry> {
+        vec![EnvEntry {
+            name: "MODE".into(),
+            value: Some("alpha".into()),
+        }]
+    }
+
+    // vhco:test closure.render_dep_info -- T-12: a successful render is written exactly once, environment records included
+    #[test]
+    fn success_writes_once() {
+        let writer = writer(Ok(()));
+        let ready = prepare_hit_dep_info(
+            &[PathBuf::from("o/x.d")],
+            &[PathBuf::from("s.rs")],
+            &env(),
+            Path::new("o/x.d"),
+            &writer,
+        );
+        assert!(ready);
+        let calls = writer.calls.borrow();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].contains("# env-dep:MODE=alpha"));
+    }
+
+    // vhco:test closure.render_dep_info -- T-12: a writer error makes the helper report false, so the wrapper compiles instead of claiming a hit
+    #[test]
+    fn writer_error_is_not_ready() {
+        let writer = writer(Err("denied".into()));
+        assert!(!prepare_hit_dep_info(
+            &[PathBuf::from("o/x.d")],
+            &[PathBuf::from("s.rs")],
+            &env(),
+            Path::new("o/x.d"),
+            &writer,
+        ));
+        assert_eq!(writer.calls.borrow().len(), 1);
+    }
+
+    // vhco:test closure.render_dep_info -- T-12: input the renderer refuses never reaches the writer
+    #[test]
+    fn invalid_render_never_calls_the_writer() {
+        let writer = writer(Ok(()));
+        assert!(!prepare_hit_dep_info(
+            &[PathBuf::from("o:unsupported/x.d")],
+            &[PathBuf::from("s.rs")],
+            &env(),
+            Path::new("o:unsupported/x.d"),
+            &writer,
+        ));
+        assert!(writer.calls.borrow().is_empty());
     }
 }
