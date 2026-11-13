@@ -4,8 +4,8 @@ title: Release Notes — rust-shared-cache v0.3.4
 document_type: release-notes
 status: released
 created_date: 2026-08-17
-last_updated: 2026-08-17
-document_revision: 1
+last_updated: 2026-08-18
+document_revision: 2
 authors:
   - Oliver Luo
 owner: Oliver Luo
@@ -32,6 +32,7 @@ related_documents:
   - PLAN-2026-0007
   - REL-0.3.3
   - RPT-2026-0006
+  - RPT-2026-0007
 supersedes: null
 superseded_by: null
 tags:
@@ -191,6 +192,21 @@ a no-op and hit counts track v0.3.0 (3–5 vs 3–7 across runs, overlapping ran
 forecast: PROPOSAL-2026-0003 predicted 90–92% hit rate and flagged **any increase** as a red flag,
 since adding inputs to a key cannot create hits.
 
+**Warm-build A/B against v0.3.3 — n=30 interleaved per version:**
+
+| Measure | v0.3.3 | v0.3.4 |
+|---|---:|---:|
+| Cross-project warm build, median | 1832 ms | **1804 ms** |
+| Range | 1573–2154 | 1582–2230 |
+
+**−1.6%, and not statistically significant** (rank-sum z=0.67). The honest reading is *no detectable
+change*, not a speed-up — nothing in this release makes anything faster, and the ranges overlap
+almost entirely. Level with v0.3.3's own 1802 ms cross-project figure to within 2 ms.
+
+This closes the one PLAN-2026-0007 claim that shipped unverified: the plan cited RPT-2026-0006 for a
+warm-build number, but that report is a correctness document and carries no timing data. Full method,
+the hit-count red flag it surfaced, and the limits: RPT-2026-0007.
+
 ## Upgrade notes
 
 - **One cold build.** Key schema 3 → 4. A v3 entry could be served for a compilation that read a
@@ -218,4 +234,5 @@ Unchanged from v0.3.3, and now the whole remaining list:
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-08-18 | Oliver Luo | Record the warm-build A/B against v0.3.3 (RPT-2026-0007) — the last unverified PLAN-2026-0007 claim; −1.6%, not significant |
 | 1 | 2026-08-17 | Oliver Luo | Initial release notes for v0.3.4 (PLAN-2026-0007 N2b and N2c) |
