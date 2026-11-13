@@ -1,5 +1,5 @@
 use crate::domain::{ContentHash, FlagSpec};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // vhco:port FlagRegistry { lookup(String) -> Option<FlagSpec> }
 // vhco:about The set of rustc flags we understand. A flag absent from it makes an invocation uncacheable.
@@ -18,4 +18,10 @@ pub trait SourceDigester {
     /// the adapter's bound — the caller turns that into a cache refusal rather
     /// than keying on a subset of the inputs.
     fn digest_directory(&self, path: &Path) -> Option<ContentHash>;
+}
+
+// vhco:port TargetDirLocator { locate(PathBuf) -> Option<PathBuf> }
+// vhco:about Finds the Cargo target directory that contains a compilation's output directory, or nothing when it cannot be established.
+pub trait TargetDirLocator {
+    fn locate(&self, out_dir: &Path) -> Option<PathBuf>;
 }

@@ -1,7 +1,9 @@
-use crate::domain::{DoctorReport, EntryUsage, FsCapabilities, Strategy};
+use crate::domain::{
+    DoctorReport, EntryUsage, FsCapabilities, PolicyResolution, RemapPlan, Strategy,
+};
 use std::path::Path;
 
-// vhco:usecase doctor.diagnose_cache(capabilities: FsCapabilities, strategy: Strategy, entries: Vec<EntryUsage>) -> DoctorReport
+// vhco:usecase doctor.diagnose_cache(capabilities: FsCapabilities, strategy: Strategy, entries: Vec<EntryUsage>, policy: PolicyResolution, remap: RemapPlan) -> DoctorReport
 // vhco:label Diagnose the cache
 // vhco:about Reports the facts that decide whether the cache can work, including the one failure mode users will otherwise hit blind.
 pub fn diagnose_cache(
@@ -9,8 +11,15 @@ pub fn diagnose_cache(
     capabilities: &FsCapabilities,
     strategy: Strategy,
     entries: &[EntryUsage],
+    policy: &PolicyResolution,
+    remap: &RemapPlan,
 ) -> DoctorReport {
     let mut warnings = Vec::new();
+
+    // vhco:todo report-rejected-overrides -- a tuning variable that was refused is the reason the cache behaves differently from what its owner asked for, so each is reported with its raw value and why it was refused
+    for rejected in &policy.rejected {
+        warnings.push(rejected.message());
+    }
 
     // vhco:todo report-capabilities -- a user seeing no disk saving needs to know whether links were even possible, so the probed capabilities and the selected strategy are always reported
     if !capabilities.same_device {
@@ -27,12 +36,13 @@ pub fn diagnose_cache(
         );
     }
 
-    // vhco:todo warn-hardlink-readonly -- a hard-linked artifact shares an inode with an immutable cache object, so a tool that rewrites it in place gets a permission error; that is the safe failure, but the user must be told it is coming and how to opt out
+    // vhco:todo warn-hardlink-shared-inode -- a hard-linked artifact shares an inode with the cache object, and cache objects are NOT read-only, so a tool that rewrites an artifact in place changes the cached copy too. The user must be told that, told that restore re-checks every file's digest and refuses a changed entry, and told how to opt out
     if strategy == Strategy::Hardlink {
         warnings.push(
-            "hard-linked artifacts share an inode with a read-only cache object: a tool that \
-             rewrites an artifact in place will get a permission error rather than corrupting \
-             the shared copy. Use --materialize copy if your pipeline rewrites artifacts"
+            "hard-linked artifacts share an inode with the cache: a tool that rewrites one in \
+             place changes the cached copy too. Restore checks every file's digest and refuses \
+             a changed entry, so the change is detected, never served. Set \
+             RUST_CACHE_MATERIALIZE=copy if your pipeline rewrites artifacts"
                 .to_string(),
         );
     }
@@ -45,13 +55,16 @@ pub fn diagnose_cache(
             .to_string(),
     );
 
-    // vhco:todo summarise-usage -- entry count and total size let the user see whether collection is keeping the cache within its cap
+    // vhco:todo report-reclaimable -- the cache's apparent size and the bytes held only by the cache differ once entries are hard-linked from projects, and gc's cap applies to the second, so both are reported
     DoctorReport {
         cache_dir: cache_dir.to_path_buf(),
         capabilities: *capabilities,
         strategy,
         entry_count: entries.len(),
         total_bytes: entries.iter().map(|entry| entry.size).sum(),
+        reclaimable_bytes: entries.iter().map(|entry| entry.reclaimable_bytes).sum(),
+        policy: policy.clone(),
+        remap: remap.clone(),
         warnings,
     }
 }

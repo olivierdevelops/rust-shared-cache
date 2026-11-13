@@ -172,3 +172,38 @@ fn existing_destination_is_replaced() {
     materialize_file(Strategy::Hardlink, &source, &destination, &FsMaterializer).unwrap();
     assert_eq!(std::fs::read(&destination).unwrap(), b"new");
 }
+
+// vhco:test materialize.choose_strategy -- concurrent capability probes against the same cache and project must all report that hard links work. Cargo runs one wrapper process per crate in parallel, and probes that shared scratch file names made one process's probe delete another's, so a filesystem that supports links intermittently reported that it did not and the wrapper silently copied instead
+#[test]
+fn concurrent_probes_all_see_hardlinks() {
+    use rust_shared_cache::features::materialize::FsProbe;
+    use rust_shared_cache::infra::FsCapabilityProbe;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let target = dir.path().join("target/debug/deps");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::create_dir_all(&target).unwrap();
+
+    let failures = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            scope.spawn(|| {
+                for _ in 0..200 {
+                    if !FsCapabilityProbe.capabilities(&cache, &target).hardlink {
+                        failures.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(
+        failures.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "some probes wrongly reported that hard links do not work"
+    );
+    // The probe must not leave scratch files behind.
+    let leftovers = |p: &std::path::Path| std::fs::read_dir(p).unwrap().count();
+    assert_eq!(leftovers(&cache), 0);
+    assert_eq!(leftovers(&target), 0);
+}

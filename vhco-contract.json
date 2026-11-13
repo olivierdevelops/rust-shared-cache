@@ -205,6 +205,18 @@
           "type": "u64"
         },
         {
+          "name": "reclaimable_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "policy",
+          "type": "PolicyResolution"
+        },
+        {
+          "name": "remap",
+          "type": "RemapPlan"
+        },
+        {
           "name": "warnings",
           "type": "Vec<String>"
         }
@@ -263,6 +275,10 @@
           "type": "u64"
         },
         {
+          "name": "reclaimable_bytes",
+          "type": "u64"
+        },
+        {
           "name": "last_used",
           "type": "i64"
         }
@@ -290,6 +306,10 @@
         },
         {
           "name": "freed_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "reclaimed_bytes",
           "type": "u64"
         },
         {
@@ -389,6 +409,10 @@
         },
         {
           "name": "freed_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "reclaimed_bytes",
           "type": "u64"
         },
         {
@@ -650,6 +674,10 @@
         {
           "name": "mode",
           "type": "u32"
+        },
+        {
+          "name": "digest",
+          "type": "String"
         }
       ]
     },
@@ -855,6 +883,135 @@
           "type": "Option<String>"
         }
       ]
+    },
+    {
+      "name": "IntegrityVerdict",
+      "fields": [
+        {
+          "name": "intact",
+          "type": "bool"
+        },
+        {
+          "name": "first_mismatch",
+          "type": "Option<String>"
+        }
+      ]
+    },
+    {
+      "name": "PolicyOverrides",
+      "fields": [
+        {
+          "name": "read_only",
+          "type": "bool"
+        },
+        {
+          "name": "min_compile_ms",
+          "type": "Option<String>"
+        }
+      ]
+    },
+    {
+      "name": "PolicySource",
+      "fields": [
+        {
+          "name": "source",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "RejectedOverride",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "value",
+          "type": "String"
+        },
+        {
+          "name": "reason",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "PolicyResolution",
+      "fields": [
+        {
+          "name": "policy",
+          "type": "CachePolicy"
+        },
+        {
+          "name": "threshold_source",
+          "type": "PolicySource"
+        },
+        {
+          "name": "rejected",
+          "type": "Vec<RejectedOverride>"
+        }
+      ]
+    },
+    {
+      "name": "RemapInput",
+      "fields": [
+        {
+          "name": "cacheable",
+          "type": "bool"
+        },
+        {
+          "name": "caller_remapped",
+          "type": "bool"
+        },
+        {
+          "name": "disabled",
+          "type": "bool"
+        },
+        {
+          "name": "out_dir",
+          "type": "Option<String>"
+        },
+        {
+          "name": "target_dir",
+          "type": "Option<String>"
+        }
+      ]
+    },
+    {
+      "name": "RemapStatus",
+      "fields": [
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "RemapRule",
+      "fields": [
+        {
+          "name": "from",
+          "type": "String"
+        },
+        {
+          "name": "to",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "RemapPlan",
+      "fields": [
+        {
+          "name": "status",
+          "type": "RemapStatus"
+        },
+        {
+          "name": "rules",
+          "type": "Vec<RemapRule>"
+        }
+      ]
     }
   ],
   "definition": {
@@ -895,6 +1052,14 @@
               {
                 "id": "exclude-dep-info",
                 "todo": "never cache a .d dependency-info file: it records absolute paths into the producing project's target directory, so restoring it into another project would hand Cargo dependency data naming a directory that project does not own. Cargo regenerates it cheaply."
+              },
+              {
+                "id": "link-ingest",
+                "todo": "store an output by the same strategy ladder a restore uses (hardlink, reflink, copy), so on one device the cache entry is the producer's own file and the bytes exist once instead of twice"
+              },
+              {
+                "id": "record-digest",
+                "todo": "hash each staged output and keep the digest in the manifest, so a restore can tell whether the file still holds what was stored"
               }
             ]
           },
@@ -950,7 +1115,7 @@
               },
               {
                 "id": "threshold-skip",
-                "todo": "skip storing an invocation that compiled faster than the configured minimum, because hashing and writing it costs more than simply recompiling it"
+                "todo": "an invocation that compiled faster than the configured minimum is not stored; the default minimum is 0 so by default nothing is skipped, and a user can raise it with RUST_CACHE_MIN_COMPILE_MS"
               },
               {
                 "id": "respect-read-only",
@@ -989,6 +1154,62 @@
               {
                 "id": "compare-bytes",
                 "todo": "compare every output byte for byte and report the first file that differs, because this is the only empirical check that the key captured every input"
+              }
+            ]
+          },
+          {
+            "name": "check_integrity",
+            "label": "Check a cache entry against its recorded digests",
+            "in": [
+              {
+                "name": "expected",
+                "type": "Vec<OutputFile>"
+              },
+              {
+                "name": "actual",
+                "type": "Vec<(String, Option<String>)>"
+              }
+            ],
+            "out": "IntegrityVerdict",
+            "needs": [],
+            "todos": [
+              {
+                "id": "digests-must-match",
+                "todo": "a file whose current digest differs from the one recorded at store time was changed after storing, so the entry must not be restored"
+              },
+              {
+                "id": "missing-is-mismatch",
+                "todo": "an expected file that is absent or unreadable fails the check exactly as a changed one does, because a restore missing a file would hand Cargo an incomplete output set"
+              },
+              {
+                "id": "unexpected-is-mismatch",
+                "todo": "a hashed file the manifest does not name means the two lists disagree about what the entry is, which is never safe to restore"
+              },
+              {
+                "id": "report-first-failure",
+                "todo": "name the first failing file in manifest order so the message a user sees points at something concrete"
+              }
+            ]
+          },
+          {
+            "name": "resolve_policy",
+            "label": "Resolve the effective cache policy",
+            "in": [
+              {
+                "name": "overrides",
+                "type": "PolicyOverrides"
+              }
+            ],
+            "out": "PolicyResolution",
+            "needs": [],
+            "todos": [
+              {
+                "id": "parse-threshold",
+                "todo": "accept only ASCII digits within 0 to 600000, so \" 250\", \"-1\", \"2.5\", \"\" and \"1e3\" are all refused rather than guessed at"
+              },
+              {
+                "id": "reject-invalid",
+                "todo": "an unusable value keeps the default and is recorded with its raw text and a fixed reason, so the user is told what was ignored and why, and the build proceeds"
               }
             ]
           }
@@ -1103,6 +1324,14 @@
               {
                 "name": "entries",
                 "type": "Vec<EntryUsage>"
+              },
+              {
+                "name": "policy",
+                "type": "PolicyResolution"
+              },
+              {
+                "name": "remap",
+                "type": "RemapPlan"
               }
             ],
             "out": "DoctorReport",
@@ -1113,16 +1342,24 @@
                 "todo": "report the probed filesystem capabilities and the strategy actually selected, because a user seeing no disk saving needs to know whether links were even possible"
               },
               {
-                "id": "warn-hardlink-readonly",
-                "todo": "when hard links are in use, warn that artifacts in the target directory share an inode with an immutable cache object, so a tool that rewrites an artifact in place will get a permission error rather than silently corrupting the shared copy"
-              },
-              {
-                "id": "summarise-usage",
-                "todo": "summarise entry count and total size so the user can see whether garbage collection is keeping the cache within its cap"
-              },
-              {
                 "id": "state-the-residual-environment-gap",
                 "todo": "the key covers every environment variable rustc REPORTS reading, but a proc macro that calls std::env::var while expanding reads it in its own process, where rustc never sees it. That is a real and unclosed hole, so it is stated rather than left for a user to discover through a wrong artifact"
+              },
+              {
+                "id": "warn-hardlink-shared-inode",
+                "todo": "when hard links are in use, warn that artifacts share an inode with the cache object (cache objects are not read-only), that restore re-checks every file's digest and refuses a changed entry, and how to opt out"
+              },
+              {
+                "id": "report-reclaimable",
+                "todo": "report both the cache's apparent size and the bytes held only by the cache, because gc's cap applies to the second"
+              },
+              {
+                "id": "report-rejected-overrides",
+                "todo": "a tuning variable that was refused is the reason the cache behaves differently from what its owner asked for, so each is reported with its raw value and why it was refused"
+              },
+              {
+                "id": "report-remap",
+                "todo": "automatic remapping changes what a dependency's artifacts contain, so the report states whether it is active and, when it is, the exact debugger setting that maps the placeholder back to the real target directory"
               }
             ]
           }
@@ -1218,6 +1455,18 @@
               {
                 "id": "dry-run-is-inert",
                 "todo": "in dry-run mode produce the identical plan but mark it so the caller performs no deletion; a dry run a user cannot trust is worse than none"
+              },
+              {
+                "id": "cap-on-reclaimable",
+                "todo": "the size cap bounds the bytes held only by the cache, because an entry file also hard-linked from a project's target/ stays on disk when the cache unlinks it"
+              },
+              {
+                "id": "skip-zero-reclaimable",
+                "todo": "the size pass never chooses an entry that returns no bytes, because the cache would lose a hit for nothing"
+              },
+              {
+                "id": "block-accounting",
+                "todo": "account in allocated blocks (st_blocks * 512), not file length, because that is what the disk holds; bytes of files with a single hard link are reclaimable, because a file also linked from a project survives the cache unlinking it"
               }
             ]
           }
@@ -1489,6 +1738,40 @@
                 "todo": "a flag absent from the registry has no proven ordering, so report Unclassified rather than assuming it is sortable; the caller turns that into a cache refusal"
               }
             ]
+          },
+          {
+            "name": "plan_remap",
+            "label": "Decide whether to remap the target directory",
+            "in": [
+              {
+                "name": "input",
+                "type": "RemapInput"
+              }
+            ],
+            "out": "RemapPlan",
+            "needs": [],
+            "todos": [
+              {
+                "id": "respect-opt-out",
+                "todo": "RUST_CACHE_NO_AUTO_REMAP restores per-project keys exactly as before, for users who need real paths in dependency debuginfo"
+              },
+              {
+                "id": "respect-caller-remap",
+                "todo": "a remap the caller supplied is theirs: adding a second set could contradict it, and the key already normalizes to the destinations the caller chose"
+              },
+              {
+                "id": "only-cacheable",
+                "todo": "a workspace crate or a probe is never cached, so changing its debuginfo would cost the user real paths for nothing"
+              },
+              {
+                "id": "target-rule",
+                "todo": "the only project-specific path a dependency compile sees is the target directory, because the working directory is the dependency's own source directory; mapping that one prefix makes artifacts identical across projects (measured: 56 of 56 byte-identical)"
+              },
+              {
+                "id": "unavailable-means-no-injection",
+                "todo": "without a target directory that actually contains the output directory a remap could cover the wrong prefix, so none is added and the compilation keeps its per-project key"
+              }
+            ]
           }
         ]
       },
@@ -1658,6 +1941,10 @@
               {
                 "id": "always-fall-back-to-copy",
                 "todo": "fall back to a plain copy whenever neither is available, so materialization can never fail for want of a filesystem feature"
+              },
+              {
+                "id": "unique-probe-names",
+                "todo": "capability probes run in every wrapper process, in parallel, against the same cache and target, so their scratch files carry the process id and a per-call counter; with fixed names one probe deleted another's file and a filesystem that supports hard links intermittently reported that it does not, silently turning links into copies"
               }
             ]
           },
@@ -2005,9 +2292,11 @@
         "name": "cli",
         "kind": "cli",
         "calls": [
+          "cache.resolve_policy",
           "doctor.diagnose_cache",
           "gc.mark_reachable",
           "gc.plan_eviction",
+          "invocation.plan_remap",
           "observe.analyze_duplication",
           "observe.collect_artifacts",
           "observe.hash_artifacts",
@@ -2019,13 +2308,16 @@
         "name": "wrapper",
         "kind": "cli",
         "calls": [
+          "cache.check_integrity",
           "cache.decide_cacheability",
           "cache.plan_restore",
           "cache.plan_store",
+          "cache.resolve_policy",
           "invocation.classify_invocation",
           "invocation.compute_key",
           "invocation.normalize_arguments",
           "invocation.parse_invocation",
+          "invocation.plan_remap",
           "lock.acquire_key_lock"
         ]
       }
@@ -2162,6 +2454,12 @@
       {
         "name": "FsRootRegistry",
         "about": "One file per (process, entry) declaring a live reader."
+      },
+      {
+        "name": "target_dir_locator"
+      },
+      {
+        "name": "FsTargetDirLocator"
       }
     ]
   },
@@ -2488,6 +2786,14 @@
         {
           "name": "entries",
           "type": "Vec<EntryUsage>"
+        },
+        {
+          "name": "policy",
+          "type": "PolicyResolution"
+        },
+        {
+          "name": "remap",
+          "type": "RemapPlan"
         }
       ],
       "through": [],
@@ -3330,6 +3636,163 @@
           "layer": "build",
           "ref": "GcRoot",
           "role": "the declaration written before the restore begins and removed when it completes"
+        }
+      ]
+    },
+    {
+      "action": "cache.check_integrity",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "expected",
+          "type": "Vec<OutputFile>"
+        },
+        {
+          "name": "actual",
+          "type": "Vec<(String, Option<String>)>"
+        }
+      ],
+      "output": "IntegrityVerdict",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "DecideCacheability()",
+          "role": "The exact call for \u201cCheck a cache entry against its recorded digests\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "cache.check_integrity",
+          "role": "The real work for \u201cCheck a cache entry against its recorded digests\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "IntegrityVerdict",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "cache.resolve_policy",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "overrides",
+          "type": "PolicyOverrides"
+        }
+      ],
+      "output": "PolicyResolution",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "DecideCacheability()",
+          "role": "The exact call for \u201cResolve the effective cache policy\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "cache.resolve_policy",
+          "role": "The real work for \u201cResolve the effective cache policy\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "PolicyResolution",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "invocation.plan_remap",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "input",
+          "type": "RemapInput"
+        }
+      ],
+      "output": "RemapPlan",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "DecideCacheability()",
+          "role": "The exact call for \u201cDecide whether to remap the target directory\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "invocation.plan_remap",
+          "role": "The real work for \u201cDecide whether to remap the target directory\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "RemapPlan",
+          "role": "The result travels back up and is shown to you."
         }
       ]
     }

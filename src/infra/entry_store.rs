@@ -46,9 +46,11 @@ impl EntryEnumerator for FsEntryStore {
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
+                let (size, reclaimable_bytes) = directory_usage(&path);
                 entries.push(EntryUsage {
                     build_key: BuildKey::new(hex),
-                    size: directory_size(&path),
+                    size,
+                    reclaimable_bytes,
                     last_used,
                 });
             }
@@ -61,8 +63,12 @@ impl EntryEnumerator for FsEntryStore {
     }
 }
 
-fn directory_size(path: &Path) -> u64 {
+// vhco:todo block-accounting -- size is allocated bytes (st_blocks * 512), not file length, because that is what the disk actually holds; reclaimable bytes are those of files with a single hard link, because a file also linked from a project's target/ survives the cache unlinking it
+/// (allocated bytes, bytes held only by the cache) of every file under `path`.
+fn directory_usage(path: &Path) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
     let mut total = 0u64;
+    let mut only_here = 0u64;
     let mut stack = vec![path.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -75,9 +81,13 @@ fn directory_size(path: &Path) -> u64 {
             if metadata.is_dir() {
                 stack.push(entry.path());
             } else {
-                total += metadata.len();
+                let allocated = metadata.blocks().saturating_mul(512);
+                total += allocated;
+                if metadata.nlink() == 1 {
+                    only_here += allocated;
+                }
             }
         }
     }
-    total
+    (total, only_here)
 }

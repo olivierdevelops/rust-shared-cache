@@ -11,31 +11,132 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.3.4 — the environment closure
+## Status: v0.3.7 — sharing is the default
 
-**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy.**
+**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy; v0.3.5–v0.3.7 stop the cache costing disk, share more, and need no configuration.**
 v0.1's observer is still present and still measures duplication.
 
-| Measured on release | Result |
-|---|---|
-| Rebuild speedup after `cargo clean` | **5.68× / 6.31×** (two projects, n=5 median) |
-| Overhead when nothing hits | **+3.5% / +4.1%** (threshold: ≤5%) |
-| Cache hits recompiled and byte-compared | **1,466 verified, 0 divergences** (v0.3.4) |
-| Total physical disk, 3 projects sharing a dependency — **only with `--remap-path-prefix` set** | **−22.1%** vs stock Cargo |
-| Total physical disk, **default configuration** | **+0.1%** — effectively no saving |
+| Measured on release | Result | Measured at |
+|---|---|---|
+| Rebuild speedup after `cargo clean` | **6.83× / 6.75×** (two projects, n=5 median) | v0.3.4 |
+| Overhead when nothing hits | **+3.5% / +4.1%** (threshold: ≤5%) | v0.2.0 |
+| Cache hits recompiled and byte-compared | **1,466 verified, 0 divergences** | v0.3.4 |
+| Warm build vs v0.3.3 | **−1.6%, not significant** (n=30 interleaved) | v0.3.4 |
+| **Project dir size, 3rd project onward** (remapped) | **28 MB vs 89 MB — −69%** | v0.3.4 |
+| **Marginal disk per additional project** (remapped) | **24 MB vs 91 MB — −74%** | v0.3.4 |
+| Union disk, 3 projects + cache — **only with `--remap-path-prefix` set** | −2.7% (−22.1% at v0.3.0, different corpus) | v0.3.4 |
+| Union disk, **default configuration** (no remap) | **+84.2%** — nothing is shared | v0.3.4 |
+| Rebuild speedup after `cargo clean` | **7.97× / 8.51×** (n=8 median; stock builds were faster in that session, so the ratio is not a same-session improvement over 6.83× / 6.75×) | v0.3.7 |
+| Miss overhead (cold build, empty cache) | **+1.5%** (threshold ≤5%) | v0.3.6 |
+| Cache hits recompiled and byte-compared | **2,064 verified, 0 divergences** (344 hits × 6 passes — re-verification of the same entries, not 2,064 distinct ones) | v0.3.7 |
+| Union disk, 16 generated corpora (N=4,8; overlap 0–100%), **default configuration, no `RUSTFLAGS`** | **+1.2% to +1.4% at 0% overlap, −46% to −76% at 25–100% overlap** — identical to a hand-written remap in every cell (v0.3.4 default: +22% to +78%) | v0.3.7 |
+| Dependency artifacts byte-identical across two project locations | **56 of 56** (50 of 56 without the remap) | v0.3.7 |
 
 ```bash
 export RUSTC_WRAPPER=/path/to/rust-cache-rustc
 cargo build
 ```
 
-The two disk rows are the honest pair. **By default there is no disk saving.** Cross-project
-sharing — and with it the −22.1% — requires mapping every project root onto a common destination
-with `--remap-path-prefix`, because rustc embeds the output directory into artifacts under debug
-info. See INC-2026-0001
-and RPT-2026-0005. Making that
-the default is PROPOSAL-2026-0002 N5;
-it has not shipped.
+### Versus `sccache`
+
+The first head-to-head, five projects sharing a dependency set, three repetitions
+(RPT-2026-0009):
+
+| | Warm build (median) | vs stock | Union disk, N=5 |
+|---|---:|---:|---:|
+| Stock Cargo | 6573 ms | 1.00× | 444 MB |
+| `sccache` 0.17.0 | 4999 ms | 1.31× | 470 MB (**+5.8%**) |
+| **rust-shared-cache** | **4018 ms** | **1.64×** | **329 MB (−26.0%)** |
+
+**1.24× faster than sccache, and 141 MB smaller — on this workload.** The disk gap comes from
+hardlinked materialization: sccache writes a full unshared copy of every artifact it serves
+(`links=1` on every restored `.rlib`), while this project hardlinks into the cache so the bytes exist
+once. The *speed* gap is a separate mechanism — serving a hit without starting a compiler process
+(4.3× on same-project all-hit rebuilds). Note sccache achieves a **higher hit rate**; this project
+refuses anything compiling faster than 250 ms.
+
+**The disk result is highly sensitive to dependency overlap** and the table above is a favourable
+case (near-identical projects). Measured across five corpora at N=4
+(RPT-2026-0010):
+
+| Dependency overlap | Union disk vs stock |
+|---|---:|
+| ~100% (clones, worktrees, CI checkouts) | **−21.2%** |
+| ~80% (same workspace family) | +1.3% |
+| ~50% (typical same developer) | +46.1% |
+| ~5% (unrelated projects) | +75.4% |
+
+**Enable this when you have many projects that share most of their dependencies** — multiple
+worktrees or branches of one tree, or CI checkouts of one repository. For a handful of unrelated Rust
+projects it currently costs disk rather than saving it.
+
+That comparison is local-disk only — **sccache also does remote and distributed caching (S3, GCS,
+Azure, Redis, Memcached, WebDAV) and C/C++/CUDA, none of which this does.** For a CI fleet, sccache is
+the right tool. This one is for a developer with many checkouts on one disk.
+
+**The two disk views measure different things.** The *marginal* rows are the design goal — a Go-like
+model where the first project pays for a library and later projects link what exists. Measured across
+five projects, each additional one costs a flat ~24 MB instead of ~91 MB. The *union* rows measure
+what the cache costs the whole machine, including the cache itself; that view is negative below three
+projects and strongly positive above (−52% at ten, approaching −73%). Quoting a union figure without
+the project count is meaningless — see
+REF-2026-0001.
+
+**Two caveats applied to v0.3.4 and are resolved in v0.3.7.** At v0.3.4, **without
+`--remap-path-prefix` nothing was shared at all** (rustc embeds the output directory under debug
+info; see
+INC-2026-0001), and
+`minimum_compile_time_ms` was a fixed 250 so fast crates were never cached (14.4 MB across 191 files
+per project in that corpus). The wrapper now adds the remap itself (v0.3.7) and the threshold is 0 by
+default (v0.3.6). The v0.3.4 measurements are in
+RPT-2026-0008.
+
+### What v0.3.7 changed — no configuration
+
+The wrapper now appends `--remap-path-prefix=<target dir>=/__rust_cache_target__` to every compilation
+it would cache, so a dependency compiled in any project has the same bytes and the same key. You no
+longer set `RUSTFLAGS`. It touches only cacheable dependency compiles; your own crates keep real paths,
+and dependency *source* paths are unchanged (a dependency compiles from its own source directory).
+A remap you supply yourself is used as is. `RUST_CACHE_NO_AUTO_REMAP=1` turns it off, and
+`cargo shared-cache doctor` prints the active remap with the exact `gdb` / `lldb` setting that maps
+the placeholder back.
+
+Two things worth knowing about how this was designed: the original plan (remap the compiler's working
+directory) was wrong — for a registry dependency that directory is the dependency's own source
+directory — and was corrected after an experiment before any code was written; and the totality test
+(dependency artifacts byte-identical across two locations) **fails when the remap is disabled**, so it
+is a real gate. The 2,064 verified hits are repeated passes over 344 entries in same-project rebuilds;
+cross-project verification is covered by an end-to-end test, not by that volume run.
+
+### What v0.3.5 and v0.3.6 changed — the cache stops costing disk
+
+Before v0.3.5, storing a compiled crate **copied** it into the cache, so every cached artifact existed
+twice until a second project reused it. At low dependency overlap nothing is reused, so the cache was
+pure extra disk (+31% at 0% overlap). Now:
+
+- **Link ingest (v0.3.5).** On one device the cache entry is a hard link to the file the build just
+  wrote, so the bytes exist once. (`RUST_CACHE_MATERIALIZE=copy` restores the old behaviour.)
+- **Integrity checking (v0.3.5).** Each stored file's BLAKE3 digest is recorded and re-checked before
+  every restore. A file changed after storing — including by a tool rewriting a linked artifact in
+  place — is refused, the entry discarded and the crate recompiled. The build still succeeds.
+- **Honest `gc` (v0.3.5).** The size cap bounds the bytes held *only* by the cache, and the output
+  reports bytes the cache stopped holding and bytes the disk regained as separate figures.
+- **Fast crates are cached (v0.3.6).** The store threshold, a fixed 250 ms, is now 0 by default and
+  tunable with `RUST_CACHE_MIN_COMPILE_MS`. On the measured corpora the old threshold lost a quarter of
+  the hits at 50% overlap.
+- **A race fixed.** The filesystem probe used fixed scratch file names, so concurrent Cargo jobs
+  intermittently made the wrapper copy instead of link — in every version since v0.3.0
+  (INC-2026-0003).
+  v0.3.4's own savings were therefore understated.
+- **Corrected claims.** `doctor` and the manual said cache objects were read-only. They never were; the
+  text now says what is true.
+
+Measured on 16 generated corpora (RPT-2026-0011,
+RPT-2026-0012): union
+disk was within +1.4% of stock in **every** cell. Caveats: the corpora are 44 small pinned crates from
+the offline registry, one machine, ext4, and N ≤ 8; overlap percentages are nominal; the hit rate the
+threshold affects depends on how long crates take to compile, which these small crates do not exercise.
+**Upgrade:** the manifest format changed, so existing cache entries are rebuilt once.
 
 ### What v0.3.4 changed — the environment closure
 
@@ -123,7 +224,18 @@ cold build.
 The three ordering rules are held by tests that were **demonstrated failing against v0.3.0** before
 being trusted — see `tests/invocation_ordering.rs`.
 
-### Known correctness gap
+### Known correctness gaps
+
+**Three reuse gaps found after v0.3.7 was built** (RES-2026-0001;
+fix proposed for v0.3.8 in PROP-2026-0005, not yet approved):
+
+- **F-01 — after a cache hit, Cargo misses environment changes.** The restored dep-info omits rustc's
+  `# env-dep:` lines. Run `cargo clean -p <crate>` after changing a variable a crate reads with `env!`.
+  This gap also exists in v0.3.4 and earlier.
+- **F-02 — compilations that differ only in a caller-written `--remap-path-prefix` source can share
+  an entry.** Leave remapping to the wrapper, or set `RUST_CACHE_DISABLE=1` for such builds.
+- **F-03 — `foo.rs` alongside `foo/mod.rs` (rustc E0761) is hidden by an earlier hit.** Keep only one
+  of the two files.
 
 **A proc macro that reads `std::env::var` while expanding is not keyed.** That read happens in the
 macro's own process, so rustc never reports it and the wrapper cannot see it. Declare such variables
@@ -132,9 +244,11 @@ papered over.
 
 Everything rustc *does* report is keyed as of v0.3.4 — see below.
 
-The remaining three storage defects — GC over-reporting freed bytes when artifacts are hardlinked,
-cache objects not being read-only, and no content-addressed storage — are scheduled in
-PLAN-2026-0006.
+Of the three storage defects scheduled in
+PLAN-2026-0006: GC
+over-reporting freed bytes is **fixed in v0.3.5**; cache objects are deliberately **not** made
+read-only (a hard link would make the producer's own file read-only) — a digest check replaces that
+protection; a content-addressed store is not planned.
 
 ### The observer (v0.1, still available)
 
@@ -217,8 +331,10 @@ Each milestone is gated on a measured result, not on green tests:
 | v0.3.2 | Source closure via dep-info | A non-root module edit must miss — **passed** |
 | v0.3.3 | Hot-path memos, lock reclaim, GC roots | All-hit rebuild −7.9%; keys unchanged — **passed** |
 | **v0.3.4** | **Environment closure** | **`env!` value change must miss — test fails on v0.3.3, passes here** |
-| v0.3.4 | Content-addressed store, honest GC accounting | A planted corruption must be detected |
-| v0.3.5 | Automatic path remapping | No path leak; default union disk ≤ −15% |
+| **v0.3.5** | **Link ingest, integrity checking, honest GC accounting** | **Union disk ≤ stock + 5% at every measured overlap; planted corruption detected — passed** |
+| **v0.3.6** | **Store threshold 250 → 0 ms, `RUST_CACHE_MIN_COMPILE_MS`** | **Miss overhead ≤ +5% — passed (+1.5%)** |
+| **v0.3.7** | **Automatic path remapping** | **Artifacts byte-identical from two locations — passed (56 of 56)** |
+| v0.3.8 | Reuse correctness (F-01–F-03, PROP-2026-0005, proposed) | Each fix's test fails on v0.3.7, passes there |
 | v0.4.0 | Head-to-head against `sccache` | Published either way |
 
 Full design: PROPOSAL-2026-0001
@@ -226,6 +342,8 @@ and PROPOSAL-2026-0002.
 
 ## Documentation
 
+- Corrective proposal — proposed fixes, migration, typed contracts and tests; not approved
+- Documentation index · Correctness and upstream research — reproduced v0.3.7 gaps and candidate improvements
 - [Manual](docs/manuals/man-2026-0001-user-manual.md) — commands and configuration
 - Architecture — layers and the VHCO structure
 - File layout — on-disk formats

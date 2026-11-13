@@ -145,10 +145,28 @@ fn run_gc(dry_run: bool, max_size: &str, older_than_days: i64) -> Result<i32, Ob
             scanned: entries.len(),
             evicted,
             freed_bytes: plan.freed_bytes,
+            reclaimed_bytes: plan.reclaimed_bytes,
             dry_run: plan.dry_run,
         })
     );
     Ok(0)
+}
+
+/// The remap decision for the working directory's own target directory, which
+/// is what `doctor` can know without a compilation in front of it.
+fn doctor_remap_plan() -> crate::domain::RemapPlan {
+    use crate::features::invocation::TargetDirLocator;
+    let out_dir = std::env::current_dir()
+        .unwrap_or_default()
+        .join("target/debug/deps");
+    let target = crate::infra::FsTargetDirLocator.locate(&out_dir);
+    crate::features::invocation::plan_remap(&crate::domain::RemapInput {
+        cacheable: true,
+        caller_remapped: false,
+        disabled: std::env::var_os("RUST_CACHE_NO_AUTO_REMAP").is_some(),
+        out_dir: out_dir.to_str().map(String::from),
+        target_dir: target.and_then(|dir| dir.to_str().map(String::from)),
+    })
 }
 
 fn run_doctor() {
@@ -168,7 +186,14 @@ fn run_doctor() {
     let entries = FsEntryStore::new(root.clone()).entries();
     print!(
         "{}",
-        crate::io::cli::render_doctor(&diagnose_cache(&root, &capabilities, strategy, &entries))
+        crate::io::cli::render_doctor(&diagnose_cache(
+            &root,
+            &capabilities,
+            strategy,
+            &entries,
+            &crate::features::cache::resolve_policy(&super::setup_wrapper::policy_overrides()),
+            &doctor_remap_plan(),
+        ))
     );
 
     let db_path = ObservationDb::default_path();
@@ -187,5 +212,4 @@ fn run_doctor() {
         "cargo               {}",
         std::env::var("CARGO").unwrap_or_else(|_| "cargo (from PATH)".to_string())
     );
-    println!("mode                observe-only — this version never modifies a build");
 }

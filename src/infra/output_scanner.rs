@@ -30,6 +30,8 @@ impl OutputScanner for FsOutputScanner {
                 relative_name: name,
                 size: metadata.len(),
                 mode: file_mode(&metadata),
+                // Hashed by the store, which reads the file once it is in place.
+                digest: String::new(),
             });
         }
         outputs.sort_by(|a, b| a.relative_name.cmp(&b.relative_name));

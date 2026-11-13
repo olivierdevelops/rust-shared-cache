@@ -1,11 +1,11 @@
-use crate::domain::{BuildKey, Manifest, RestorePlan, StorePlan, Strategy};
+use crate::domain::{BuildKey, Manifest, OutputFile, RestorePlan, StorePlan, Strategy};
 use crate::features::cache::BundleStore;
 use crate::features::materialize::materialize_file;
 use std::path::{Path, PathBuf};
 
 // vhco:infra BundleStoreFs -- cached compilation outputs on disk
 // vhco:file write and read cache entries under the global cache directory
-// vhco:about Milestone 2 stores whole bundles. Content-addressed objects arrive in Milestone 3; the store interface is shaped so that change stays internal.
+// vhco:about Stores whole bundles per build key. A stored output is placed with the same strategy ladder as a restore (hardlink, reflink, copy), so on one device the cache entry IS the producer's file; each output's BLAKE3 digest is recorded and re-checked before restore.
 pub struct BundleStoreFs {
     root: PathBuf,
     /// How restored files are placed. Hard links make one physical copy serve
@@ -69,11 +69,31 @@ impl BundleStore for BundleStoreFs {
         let _ = std::fs::remove_dir_all(&staging);
         std::fs::create_dir_all(staging.join("files")).map_err(|e| e.to_string())?;
 
+        let linker = crate::infra::FsMaterializer;
+        let mut outputs = Vec::with_capacity(plan.files.len());
         for file in &plan.files {
             let source = plan.source_dir.join(&file.relative_name);
             let destination = staging.join("files").join(&file.relative_name);
-            std::fs::copy(&source, &destination)
-                .map_err(|e| format!("copying {}: {e}", source.display()))?;
+            // vhco:todo link-ingest -- store an output by the same strategy ladder a restore uses (hardlink, reflink, copy). Copying here wrote every artifact to disk twice: once in the producing project's target/ and once in the cache. On one device a hard link makes the cache entry the producer's own file, so the bytes exist once
+            if materialize_file(self.strategy, &source, &destination, &linker).is_none() {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(format!(
+                    "storing {}: no placement strategy succeeded",
+                    file.relative_name
+                ));
+            }
+            // vhco:todo record-digest -- hash the staged file and keep the digest in the manifest, so a restore can tell whether the file still holds what was stored. Without it a hard-linked object rewritten in place would be served silently
+            let digest = match hash_file(&destination) {
+                Some(digest) => digest,
+                None => {
+                    let _ = std::fs::remove_dir_all(&staging);
+                    return Err(format!("hashing {}: unreadable", file.relative_name));
+                }
+            };
+            outputs.push(OutputFile {
+                digest,
+                ..file.clone()
+            });
         }
 
         std::fs::create_dir_all(entry.parent().unwrap_or(&self.root)).map_err(|e| e.to_string())?;
@@ -87,7 +107,7 @@ impl BundleStore for BundleStoreFs {
             schema_version: BuildKey::SCHEMA_VERSION,
             build_key: plan.build_key.clone(),
             crate_name: plan.crate_name.clone(),
-            outputs: plan.files.clone(),
+            outputs,
         };
         let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
         let temp = entry.join("manifest.json.tmp");
@@ -96,6 +116,19 @@ impl BundleStore for BundleStoreFs {
 
         let _ = files_dir;
         Ok(())
+    }
+
+    fn digest_outputs(&self, key: &BuildKey, names: &[String]) -> Vec<(String, Option<String>)> {
+        let files_dir = self.entry_dir(key).join("files");
+        names
+            .iter()
+            .map(|name| (name.clone(), hash_file(&files_dir.join(name))))
+            .collect()
+    }
+
+    fn discard(&self, key: &BuildKey) -> bool {
+        let dir = self.entry_dir(key);
+        std::fs::remove_dir_all(&dir).is_ok() || !dir.exists()
     }
 
     fn restore(&self, plan: &RestorePlan) -> Result<(), String> {
@@ -136,6 +169,23 @@ impl BundleStore for BundleStoreFs {
         }
         Ok(())
     }
+}
+
+/// BLAKE3 of a file's bytes as lowercase hex, streamed so memory stays flat for
+/// multi-hundred-megabyte rlibs. `None` if the file cannot be read.
+fn hash_file(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Some(hasher.finalize().to_hex().to_string())
 }
 
 /// Set a file's modification time to now.

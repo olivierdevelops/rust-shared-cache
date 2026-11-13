@@ -141,10 +141,11 @@ pub fn render_gc(report: &GcReport) -> String {
         "removed"
     };
     format!(
-        "garbage collection: scanned {} entries, {verb} {} ({}){}\n",
+        "garbage collection: scanned {} entries, {verb} {} ({} apparent, {} freed on disk){}\n",
         report.scanned,
         report.evicted,
         human_bytes(report.freed_bytes),
+        human_bytes(report.reclaimed_bytes),
         if report.dry_run {
             " — dry run, nothing was deleted"
         } else {
@@ -168,10 +169,38 @@ pub fn render_doctor(report: &DoctorReport) -> String {
         report.strategy.label()
     ));
     out.push_str(&format!(
-        "entries             {} ({})\n",
+        "entries             {} ({} apparent, {} only in the cache)\n",
         report.entry_count,
-        human_bytes(report.total_bytes)
+        human_bytes(report.total_bytes),
+        human_bytes(report.reclaimable_bytes)
     ));
+    let source = match report.policy.threshold_source {
+        crate::domain::PolicySource::Default => "default",
+        crate::domain::PolicySource::Environment => "RUST_CACHE_MIN_COMPILE_MS",
+    };
+    out.push_str(&format!(
+        "store policy        min-compile-ms={} ({source})\n",
+        report.policy.policy.minimum_compile_time_ms
+    ));
+    // vhco:todo report-remap -- automatic remapping changes what a dependency's artifacts contain, so the report states whether it is active and, when it is, the exact debugger setting that maps the placeholder back to the real target directory
+    match (report.remap.status, report.remap.rules.first()) {
+        (crate::domain::RemapStatus::Injected, Some(rule)) => {
+            out.push_str(&format!(
+                "auto-remap          on — {} => {} (dependency crates only)\n",
+                rule.from, rule.to
+            ));
+            out.push_str(&format!(
+                "debugger            gdb: set substitute-path {} {}\n                    lldb: settings set target.source-map {} {}\n",
+                rule.to, rule.from, rule.to, rule.from
+            ));
+        }
+        (crate::domain::RemapStatus::Disabled, _) => {
+            out.push_str("auto-remap          off (RUST_CACHE_NO_AUTO_REMAP is set)\n");
+        }
+        _ => out.push_str(
+            "auto-remap          unavailable (no Cargo target directory found under the working directory)\n",
+        ),
+    }
     for warning in &report.warnings {
         out.push_str(&format!("\nwarning: {warning}\n"));
     }

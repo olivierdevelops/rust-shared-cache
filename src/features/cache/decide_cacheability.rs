@@ -30,7 +30,7 @@ pub fn decide_cacheability(
         };
     }
 
-    // vhco:todo threshold-skip -- an invocation that compiled faster than the minimum is not worth storing, because hashing and writing it costs more than simply recompiling it
+    // vhco:todo threshold-skip -- an invocation that compiled faster than the configured minimum is not stored. The default minimum is 0, so by default nothing is skipped; a user who finds hashing a fast crate costs more than recompiling it can raise it with RUST_CACHE_MIN_COMPILE_MS
     if elapsed_ms < policy.minimum_compile_time_ms {
         return StoreDecision {
             store: false,

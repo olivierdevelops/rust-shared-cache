@@ -1,12 +1,12 @@
-use crate::domain::{BuildKey, CachePolicy, ClosureDecision, Strategy, UncacheableReason};
+use crate::domain::{BuildKey, ClosureDecision, Strategy, UncacheableReason};
 use crate::features::closure::{ClosureStore, DepInfoReader};
 use crate::features::materialize::{choose_strategy, FsProbe};
 use crate::features::roots::RootRegistry;
 use crate::features::{cache, closure, invocation, lock, roots};
 use crate::infra::{
     Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsCapabilityProbe,
-    FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsOutputScanner, FsRootRegistry, RealRustc,
-    RustcFlagRegistry,
+    FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsOutputScanner, FsRootRegistry,
+    FsTargetDirLocator, RealRustc, RustcFlagRegistry,
 };
 use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ use std::time::Instant;
 // vhco:trigger wrapper cache/decide_cacheability = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper lock/acquire_key_lock = RUSTC_WRAPPER=rust-cache-rustc cargo build
 pub fn run_wrapper(argv: &[String]) -> i32 {
-    let Some(call) = WrapperInvocation::from_argv(argv) else {
+    let Some(mut call) = WrapperInvocation::from_argv(argv) else {
         eprintln!("rust-cache-rustc: expected a rustc path");
         return 1;
     };
@@ -36,12 +36,15 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     }
 
     let registry = RustcFlagRegistry::new();
-    let parsed = invocation::parse_invocation(&call.args, &registry);
+    let mut parsed = invocation::parse_invocation(&call.args, &registry);
 
-    let policy = CachePolicy {
-        read_only: std::env::var_os("RUST_CACHE_READ_ONLY").is_some(),
-        ..CachePolicy::default()
-    };
+    let resolution = cache::resolve_policy(&policy_overrides());
+    for rejected in &resolution.rejected {
+        if std::env::var_os("RUST_CACHE_VERBOSE").is_some() {
+            eprintln!("rust-cache-rustc: {}", rejected.message());
+        }
+    }
+    let policy = resolution.policy;
     let cargo_home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
@@ -50,6 +53,18 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     if !decision.cacheable {
         record_skip(decision.reason);
         return passthrough(&rustc, &call.args);
+    }
+
+    // Automatic path remapping. rustc embeds the Cargo target directory into some
+    // artifacts, so two projects compiling the same dependency would otherwise
+    // produce different bytes and never share a cache entry. Mapping that one
+    // prefix onto a fixed destination makes them identical. The extended argument
+    // list is what is keyed, compiled, stored and verified, so every later step
+    // sees the same compilation.
+    let remap = plan_remap_for(&call.args, &parsed);
+    if remap.status == crate::domain::RemapStatus::Injected {
+        call.args.extend(remap.arguments());
+        parsed = invocation::parse_invocation(&call.args, &registry);
     }
 
     let digester = Blake3SourceDigester;
@@ -134,7 +149,9 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     // Try a hit first. An unknown closure never has a manifest, so this is
     // skipped rather than probed.
     if closure_known {
-        if let Some(manifest) = cache::ports::BundleStore::load_manifest(&store, &key) {
+        if let Some(manifest) = cache::ports::BundleStore::load_manifest(&store, &key)
+            .filter(|manifest| integrity_holds(&store, &key, manifest, &parsed.crate_name))
+        {
             let plan = cache::plan_restore(&manifest, &parsed.out_dir);
 
             // Declare that we are reading this entry BEFORE reading it.
@@ -159,7 +176,7 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
                 write_dep_info(&parsed, &manifest, restored_closure);
                 report("hit", &parsed.crate_name);
                 if std::env::var_os("RUST_CACHE_VERIFY").is_some() {
-                    return verify_against_real_compile(&rustc, &call, &parsed, &key);
+                    return verify_against_real_compile(&rustc, &call, &parsed, &key, &remap);
                 }
                 return 0;
             }
@@ -214,6 +231,71 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     locks.release_token(&token.key);
 
     code
+}
+
+/// Decide whether to add a remap to this cacheable compilation, gathering its
+/// inputs at the edge: the output directory, the Cargo target directory that
+/// contains it, whether the caller already remapped, and the opt-out.
+fn plan_remap_for(
+    args: &[String],
+    parsed: &crate::domain::ParsedInvocation,
+) -> crate::domain::RemapPlan {
+    use crate::features::invocation::TargetDirLocator;
+    let out_dir = parsed
+        .out_dir
+        .to_str()
+        .filter(|_| parsed.out_dir.is_absolute())
+        .map(String::from);
+    let target_dir = out_dir
+        .as_ref()
+        .and_then(|_| FsTargetDirLocator.locate(&parsed.out_dir))
+        .and_then(|dir| dir.to_str().map(String::from));
+    invocation::plan_remap(&crate::domain::RemapInput {
+        cacheable: true,
+        caller_remapped: args
+            .iter()
+            .any(|arg| arg.starts_with("--remap-path-prefix")),
+        disabled: std::env::var_os("RUST_CACHE_NO_AUTO_REMAP").is_some(),
+        out_dir,
+        target_dir,
+    })
+}
+
+/// The policy inputs the environment supplies, read once at the edge.
+pub fn policy_overrides() -> crate::domain::PolicyOverrides {
+    crate::domain::PolicyOverrides {
+        read_only: std::env::var_os("RUST_CACHE_READ_ONLY").is_some(),
+        min_compile_ms: std::env::var("RUST_CACHE_MIN_COMPILE_MS").ok(),
+    }
+}
+
+/// Re-hash every file of an entry and compare with the digests recorded when it
+/// was stored. On a mismatch the entry is discarded and the caller proceeds as
+/// for a miss: a changed file is never restored, and never fails the build.
+fn integrity_holds(
+    store: &BundleStoreFs,
+    key: &BuildKey,
+    manifest: &crate::domain::Manifest,
+    crate_name: &str,
+) -> bool {
+    let names: Vec<String> = manifest
+        .outputs
+        .iter()
+        .map(|output| output.relative_name.clone())
+        .collect();
+    let actual = cache::ports::BundleStore::digest_outputs(store, key, &names);
+    let verdict = cache::check_integrity(&manifest.outputs, &actual);
+    if verdict.intact {
+        return true;
+    }
+    // Always printed, not only under RUST_CACHE_VERBOSE: this is a damaged
+    // cache entry, which a user needs to hear about once.
+    eprintln!(
+        "rust-cache-rustc: rejected {crate_name} (integrity-mismatch: {})",
+        verdict.first_mismatch.unwrap_or_default()
+    );
+    cache::ports::BundleStore::discard(store, key);
+    false
 }
 
 /// Wall-clock nanoseconds, for stamping locks and GC roots.
@@ -386,6 +468,7 @@ fn verify_against_real_compile(
     call: &WrapperInvocation,
     parsed: &crate::domain::ParsedInvocation,
     key: &BuildKey,
+    remap: &crate::domain::RemapPlan,
 ) -> i32 {
     let scratch = std::env::temp_dir().join(format!("rust-cache-verify-{}", key.short()));
     let _ = std::fs::remove_dir_all(&scratch);
@@ -395,6 +478,19 @@ fn verify_against_real_compile(
 
     let mut args = call.args.clone();
     redirect_out_dir(&mut args, &scratch);
+    // The restored artifacts embed the REMAPPED output directory. The scratch
+    // compile writes elsewhere, so it must embed that same remapped path or every
+    // verified hit would report a false divergence.
+    if let Some(rule) = remap.rules.first() {
+        if let Ok(rest) = parsed.out_dir.strip_prefix(&rule.from) {
+            let mapped = std::path::Path::new(&rule.to).join(rest);
+            args.push(format!(
+                "--remap-path-prefix={}={}",
+                scratch.display(),
+                mapped.display()
+            ));
+        }
+    }
     if passthrough(rustc, &args) != 0 {
         let _ = std::fs::remove_dir_all(&scratch);
         return 0;

@@ -3,14 +3,16 @@ use super::invocation::OutputRole;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-// vhco:domain OutputFile { role: OutputRole; relative_name: String; size: u64; mode: u32 }
-// vhco:about One file a compilation produced, named relatively so it can be restored into any project.
+// vhco:domain OutputFile { role: OutputRole; relative_name: String; size: u64; mode: u32; digest: String }
+// vhco:about One file a compilation produced, named relatively so it can be restored into any project. The digest is the BLAKE3 of its bytes when stored; it is empty on a freshly scanned file and filled in by the store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutputFile {
     pub role: OutputRole,
     pub relative_name: String,
     pub size: u64,
     pub mode: u32,
+    /// Lowercase hex BLAKE3 of the file's bytes at store time; `""` until stored.
+    pub digest: String,
 }
 
 // vhco:domain Manifest { schema_version: u32; build_key: BuildKey; crate_name: String; outputs: Vec<OutputFile> }

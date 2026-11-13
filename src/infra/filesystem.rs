@@ -85,13 +85,16 @@ impl FsProbe for FsCapabilityProbe {
 
         // Probe by doing: write a scratch file in the cache and try each
         // operation into the target.
-        let probe_source = cache.join(".probe-source");
+        //
+        // vhco:todo unique-probe-names -- Cargo runs one wrapper process per crate, in parallel, all probing the same cache and target. The scratch files used to have fixed names, so one process deleted or replaced another's mid-probe and a filesystem that supports hard links intermittently reported that it does not; the wrapper then silently copied. Names carry the process id and a per-call counter so no two probes can touch the same file
+        let unique = probe_suffix();
+        let probe_source = cache.join(format!(".probe-source-{unique}"));
         if std::fs::write(&probe_source, b"probe").is_err() {
             return FsCapabilities::none();
         }
         let linker = FsMaterializer;
-        let hardlink_target = target.join(".probe-hardlink");
-        let reflink_target = target.join(".probe-reflink");
+        let hardlink_target = target.join(format!(".probe-hardlink-{unique}"));
+        let reflink_target = target.join(format!(".probe-reflink-{unique}"));
 
         let hardlink = linker.hardlink(&probe_source, &hardlink_target);
         let reflink = linker.reflink(&probe_source, &reflink_target);
@@ -106,6 +109,17 @@ impl FsProbe for FsCapabilityProbe {
             reflink,
         }
     }
+}
+
+/// `<pid>-<n>`: unique across concurrent processes and across calls in one process.
+fn probe_suffix() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "{}-{}",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 #[cfg(unix)]

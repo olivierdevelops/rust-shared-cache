@@ -1,6 +1,6 @@
-# Manual — rust-shared-cache v0.3.0
+# Manual — rust-shared-cache v0.3.7
 
-**Version:** 0.3.0 (observer + invocation cache + link materialization and garbage collection)
+**Version:** 0.3.7 (observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -19,13 +19,17 @@ cargo build                       # dependencies are cached and restored
 | `RUST_CACHE_VERIFY=1` | Recompile every hit and byte-compare it; fail loudly on divergence |
 | `RUST_CACHE_READ_ONLY=1` | Consume the cache but never write to it (for CI) |
 | `RUST_CACHE_DISABLE=1` | Bypass the cache entirely; behave as bare rustc |
-| `RUST_CACHE_MATERIALIZE=` | Force `hardlink`, `reflink` or `copy` instead of automatic selection |
+| `RUST_CACHE_NO_AUTO_REMAP=1` | Do not add the automatic `--remap-path-prefix` (see *Cross-project sharing*). Any value, including empty, disables it. Projects then stop sharing dependency entries unless you remap yourself |
+| `RUST_CACHE_MIN_COMPILE_MS=<n>` | Do not store a compilation that took fewer than `n` milliseconds. Whole number 0–600000; **default 0** (store everything cacheable). `250` restores the pre-v0.3.6 behaviour. An invalid value is ignored, reported under `RUST_CACHE_VERBOSE=1` and as a `doctor` warning, and never fails a build |
+| `RUST_CACHE_MATERIALIZE=` | Force `hardlink`, `reflink` or `copy` instead of automatic selection. Since v0.3.5 this governs **storing** as well as restoring: `copy` makes the cache keep its own separate file for every artifact |
 
-### Disk sharing (v0.3)
+### Disk sharing (v0.3, extended in v0.3.5)
 
-Restored artifacts are placed into `target/` by **hard link** where possible, so the bytes exist once
-on disk no matter how many projects use them. Measured across three projects sharing a dependency:
-**22.1% less total physical disk** than stock Cargo, counting the global cache.
+Artifacts are placed by **hard link** where possible, so the bytes exist once on disk no matter how
+many projects use them. Since v0.3.5 this applies to **storing** too: when a crate is compiled and
+stored, the cache entry is a hard link to the file the build just wrote into `target/`, not a second
+copy. Before v0.3.5 every stored artifact existed twice until a second project reused it, which is why
+the cache could cost disk at low dependency overlap.
 
 Selection is automatic and probed, never assumed:
 
@@ -35,11 +39,25 @@ Selection is automatic and probed, never assumed:
 | 2 | reflink | filesystem supports copy-on-write (btrfs, XFS) |
 | 3 | copy | always available |
 
-**One consequence to know about:** a hard-linked artifact shares an inode with a read-only cache
-object, so a tool that rewrites an artifact *in place* gets a permission error rather than silently
-corrupting the copy every other project sees. That is the safe failure. If your pipeline rewrites
-artifacts, use `RUST_CACHE_MATERIALIZE=copy`. `cargo shared-cache doctor` warns about this whenever
-hard links are active.
+**Integrity checking (v0.3.5).** Each stored file's BLAKE3 digest is recorded in the entry's manifest,
+and every hit re-hashes the files before restoring them. If a file no longer matches — a tool rewrote
+a hard-linked artifact in place, or the entry was damaged — the wrapper prints
+
+```
+rust-cache-rustc: rejected serde (integrity-mismatch: libserde-1a2b3c4d5e6f7a8b.rlib)
+```
+
+discards the entry, compiles the crate normally and stores a fresh entry. The build still succeeds.
+
+**A consequence to know about.** A hard-linked artifact shares an inode with the cache file, and cache
+files are **not** read-only. A tool that rewrites an artifact *in place* therefore changes the cached
+copy too. The digest check turns that into a refused entry rather than a wrong artifact being served
+to another project, but the entry is lost. If your pipeline rewrites artifacts in place, use
+`RUST_CACHE_MATERIALIZE=copy`. `cargo shared-cache doctor` explains this whenever hard links are
+active. (Versions before 0.3.5 documented the objects as read-only; that was never true.)
+
+**Upgrade note.** v0.3.5 changes the manifest format (schema 5). Entries written by earlier versions
+are ignored and rebuilt on first use — expect one cold build.
 
 ### Bounding the cache
 
@@ -53,6 +71,24 @@ Collection removes unreachable entries first, then entries older than the age li
 least-recently-used until the size cap is met — and stops as soon as it is, so nothing is discarded
 that did not have to be. `--dry-run` produces the identical plan without deleting anything.
 
+**What `--max-size` bounds (v0.3.5).** The cap applies to the bytes held **only by the cache**: files
+with a single hard link. A cache file that is also linked from a project's `target/` stays on disk
+when the cache removes it, so counting it would let `gc` report space as freed that the disk never
+regained. Consequences:
+
+- the size pass never evicts an entry whose files are all still linked from projects — it would free
+  nothing and lose a hit;
+- the directory can be larger than the cap while projects still link its files; run `cargo clean` in
+  those projects to release the bytes;
+- the output reports both figures:
+
+```
+garbage collection: scanned 812 entries, removed 140 (1.9 GiB apparent, 1.2 GiB freed on disk)
+```
+
+*Apparent* is what the cache stopped holding (allocated blocks); *freed on disk* is what the disk
+actually regained.
+
 ### Diagnosing
 
 ```bash
@@ -63,8 +99,18 @@ cargo shared-cache doctor
 cache directory     /home/you/.cache/rust-cache
 filesystem          same-device=true hardlink=true reflink=false
 materialization     hardlink
-entries             3 (39.6 MiB)
+entries             3 (39.6 MiB apparent, 12.1 MiB only in the cache)
+store policy        min-compile-ms=0 (default)
+auto-remap          on — /home/you/p/app/target => /__rust_cache_target__ (dependency crates only)
+debugger            gdb: set substitute-path /__rust_cache_target__ /home/you/p/app/target
+                    lldb: settings set target.source-map /__rust_cache_target__ /home/you/p/app/target
 ```
+
+`store policy` shows the effective store threshold and whether it is the default or came from
+`RUST_CACHE_MIN_COMPILE_MS`. A rejected override appears as a `warning:` line.
+
+`apparent` is the space the cache's files occupy; `only in the cache` is the part no project also
+links, which is what `gc` can return.
 
 ### What is cached, and what is not
 
@@ -75,30 +121,61 @@ entries             3 (39.6 MiB)
 | Units built with `-C incremental` | No | Mutable per-project compiler state |
 | Capability probes (`-vV`, `--print`) | No | Not compilations |
 | Invocations with an unrecognised flag | No | A flag we cannot interpret may change the output, so we refuse to guess |
-| Compilations faster than 250 ms | No | Hashing costs more than recompiling |
+| Compilations faster than `RUST_CACHE_MIN_COMPILE_MS` | No (default threshold 0, so none are refused) | Before v0.3.6 the threshold was a fixed 250 ms; it was the reason fast crates were never shared. Storing is now a hard link plus a hash, so the default stores everything |
 | `.d` dependency-info files | No | They record absolute paths; regenerated per project on restore |
 
 Every refusal is reported with a typed reason under `RUST_CACHE_VERBOSE=1`.
 
-### Cross-project sharing requires path remapping
+### Cross-project sharing and path remapping (automatic since v0.3.7)
 
-With debug information enabled, rustc embeds the output directory into compiled artifacts, so two
-projects compiling identical source produce **different bytes** (see INC-2026-0001). The cache keys
-on the output directory unless you remap paths:
+With debug information enabled, rustc embeds the Cargo **target directory** into some compiled
+artifacts, so two projects compiling identical source produce **different bytes** (see
+INC-2026-0001) and could never share a cache entry. Before v0.3.7 you had to avoid that yourself with
+`RUSTFLAGS="--remap-path-prefix=$PWD=/build"`, and without it nothing was shared across projects.
 
-```bash
-export RUSTFLAGS="--remap-path-prefix=$PWD=/build"
+**Now the wrapper does it.** For every compilation it would cache (a dependency from the registry or
+git), it finds the Cargo target directory (the nearest directory above `--out-dir` that holds Cargo's
+`CACHEDIR.TAG`) and appends
+
+```
+--remap-path-prefix=<target dir>=/__rust_cache_target__
 ```
 
-Each project must remap **its own root** onto the **same** destination string. Without it, caching
-still works and still helps — it is confined to one project, which covers `cargo clean` and
-branch-switch rebuilds (measured 5.7×–6.3× faster).
+so the same dependency compiled in any project yields the same bytes and the same cache key. Measured:
+all 56 dependency artifacts of a five-crate project were byte-identical between two different project
+locations.
+
+What it does **not** touch:
+
+- your own crates and any other workspace crate (they are never cached, so their debug information
+  keeps your real paths);
+- dependency **source** paths — a dependency is compiled from its own source directory, which is the
+  same for every project, so debuggers still find dependency sources;
+- a remap you supplied yourself (through `RUSTFLAGS` or otherwise): it is used as is and nothing is added.
+
+**What changes for you.** A dependency artifact path that points *into the target directory* (for
+example a build script's `OUT_DIR`) reads `/__rust_cache_target__/...` in debug information. To make a
+debugger map it back, `cargo shared-cache doctor` prints the exact setting:
+
+```
+auto-remap          on — /home/you/p/app/target => /__rust_cache_target__ (dependency crates only)
+debugger            gdb: set substitute-path /__rust_cache_target__ /home/you/p/app/target
+                    lldb: settings set target.source-map /__rust_cache_target__ /home/you/p/app/target
+```
+
+**Opting out.** `RUST_CACHE_NO_AUTO_REMAP=1` restores per-project keys exactly. `doctor` then shows
+`auto-remap          off (RUST_CACHE_NO_AUTO_REMAP is set)`. If no target directory can be found the
+wrapper adds nothing, the build is unaffected, and the dependency simply keeps its per-project key.
+`doctor` looks in `<working directory>/target`; run it from a project that has been built.
 
 ### Verifying correctness
 
 ```bash
 RUST_CACHE_VERIFY=1 cargo build
 ```
+
+(Verification applies the same remap to its scratch recompile, so it reports no false divergence under
+automatic remapping.)
 
 Every hit is recompiled into a scratch directory and compared byte for byte. A divergence means the
 build key missed an input; the wrapper prints `CACHE DIVERGENCE` and exits non-zero. Measured on the

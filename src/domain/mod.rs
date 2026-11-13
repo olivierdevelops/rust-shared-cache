@@ -11,6 +11,7 @@ pub mod manifest;
 pub mod materialization;
 pub mod observation;
 pub mod policy;
+pub mod remap;
 
 pub use artifact::{
     ArtifactKind, ArtifactRef, ContentHash, FileIdentity, HashedArtifact, HashedFile,
@@ -31,4 +32,8 @@ pub use lock::{CompilerMemo, GcRoot, LockDecision, LockRecord};
 pub use manifest::{Manifest, OutputFile, Placement, RestorePlan, StorePlan};
 pub use materialization::{FsCapabilities, Strategy};
 pub use observation::{Observation, ObservationId};
-pub use policy::{CachePolicy, LockToken, VerifyVerdict};
+pub use policy::{
+    CachePolicy, IntegrityVerdict, LockToken, PolicyOverrides, PolicyResolution, PolicySource,
+    RejectedOverride, VerifyVerdict,
+};
+pub use remap::{RemapInput, RemapPlan, RemapRule, RemapStatus};

@@ -13,7 +13,11 @@ pub fn plan_eviction(
     dry_run: bool,
 ) -> EvictionPlan {
     let mut evict = Vec::new();
+    // `freed` is what the cache stops holding; `reclaimed` is what the disk
+    // regains. They differ because an entry file still hard-linked from a
+    // project's `target/` stays on disk when the cache unlinks it.
     let mut freed = 0u64;
+    let mut reclaimed = 0u64;
     let mut live: Vec<&EntryUsage> = Vec::new();
 
     // vhco:todo spare-pinned-entries-in-every-pass -- an entry a running build has declared it is restoring must survive age and size eviction too, not merely the unreachable sweep. Marking it "reachable" is not enough: reachability only protects against the first pass, so a pinned entry could still be evicted by the LRU pass and vanish mid-restore. Pinned keys are therefore held out of the candidate set entirely
@@ -30,6 +34,7 @@ pub fn plan_eviction(
         } else {
             evict.push(entry.build_key.clone());
             freed += entry.size;
+            reclaimed += entry.reclaimable_bytes;
         }
     }
 
@@ -39,6 +44,7 @@ pub fn plan_eviction(
             if now.saturating_sub(entry.last_used) > max_age_seconds {
                 evict.push(entry.build_key.clone());
                 freed += entry.size;
+                reclaimed += entry.reclaimable_bytes;
                 false
             } else {
                 true
@@ -47,6 +53,7 @@ pub fn plan_eviction(
     }
 
     // vhco:todo evict-lru-until-under-cap -- evict least-recently-used entries until the total fits the cap, so the cache stays bounded however much is built
+    // vhco:todo cap-on-reclaimable -- the cap bounds the bytes held ONLY by the cache, because an entry file also hard-linked from a project's target/ stays on disk when the cache unlinks it. Counting those bytes would make the cap unreachable and report space as freed that the disk never regained
     if max_bytes > 0 {
         // Pinned entries still occupy space, so they count toward the total even
         // though they cannot be evicted. Otherwise the cap would be computed
@@ -54,9 +61,13 @@ pub fn plan_eviction(
         let pinned_bytes: u64 = entries
             .iter()
             .filter(|entry| is_pinned(&entry.build_key))
-            .map(|entry| entry.size)
+            .map(|entry| entry.reclaimable_bytes)
             .sum();
-        let mut total: u64 = live.iter().map(|entry| entry.size).sum::<u64>() + pinned_bytes;
+        let mut total: u64 = live
+            .iter()
+            .map(|entry| entry.reclaimable_bytes)
+            .sum::<u64>()
+            + pinned_bytes;
         // Oldest first, so the least useful entry is always the next candidate.
         live.sort_by_key(|entry| entry.last_used);
         for entry in &live {
@@ -64,9 +75,14 @@ pub fn plan_eviction(
             if total <= max_bytes {
                 break;
             }
+            // vhco:todo skip-zero-reclaimable -- evicting an entry whose files are all still linked from a project returns no bytes, so it is never chosen by the size pass: the cache would lose a hit for nothing
+            if entry.reclaimable_bytes == 0 {
+                continue;
+            }
             evict.push(entry.build_key.clone());
             freed += entry.size;
-            total = total.saturating_sub(entry.size);
+            reclaimed += entry.reclaimable_bytes;
+            total = total.saturating_sub(entry.reclaimable_bytes);
         }
     }
 
@@ -74,6 +90,7 @@ pub fn plan_eviction(
     EvictionPlan {
         evict,
         freed_bytes: freed,
+        reclaimed_bytes: reclaimed,
         dry_run,
     }
 }

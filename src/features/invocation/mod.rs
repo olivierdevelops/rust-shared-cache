@@ -3,6 +3,7 @@ pub mod classify_invocation;
 pub mod compute_key;
 pub mod normalize_arguments;
 pub mod parse_invocation;
+pub mod plan_remap;
 pub mod ports;
 
 pub use classify_flag_ordering::classify_flag_ordering;
@@ -10,4 +11,5 @@ pub use classify_invocation::classify_invocation;
 pub use compute_key::compute_key;
 pub use normalize_arguments::normalize_arguments;
 pub use parse_invocation::{parse_invocation, DIAGNOSTIC_FLAGS};
-pub use ports::{FlagRegistry, SourceDigester};
+pub use plan_remap::plan_remap;
+pub use ports::{FlagRegistry, SourceDigester, TargetDirLocator};

@@ -25,7 +25,11 @@ impl BuildKey {
     /// a crate reading `env!("X")` is keyed on the value it actually read. A v3
     /// entry could be served for a compilation that read a different value, so
     /// v3 entries must never be served under v4 rules.
-    pub const SCHEMA_VERSION: u32 = 4;
+    ///
+    /// v5 (N4a): every manifest output carries a BLAKE3 digest that is checked
+    /// before an entry is restored. A v4 manifest has no digest, so it cannot be
+    /// verified and must never be served under v5 rules.
+    pub const SCHEMA_VERSION: u32 = 5;
 
     pub fn new(hex: impl Into<String>) -> Self {
         BuildKey { hex: hex.into() }
