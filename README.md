@@ -11,9 +11,9 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.3.8 (untagged; awaiting the owner) — sharing is the default, and now correct in three more cases
+## Status: v0.3.9 (untagged; awaiting the owner) — sharing is the default, and correct across projects' generated files
 
-**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy; v0.3.5–v0.3.7 stop the cache costing disk, share more, and need no configuration; v0.3.8 closes three wrong-reuse bugs found afterwards.** The latest tag is `v0.3.7`; upgrading to v0.3.8 needs one `cargo clean` per project (see below).
+**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy; v0.3.5–v0.3.7 stop the cache costing disk, share more, and need no configuration; v0.3.8 closes three wrong-reuse bugs found afterwards; v0.3.9 closes a fourth that needed two projects (INC-2026-0005) and shares `OUT_DIR`-reading crates.** The latest tag is `v0.3.8`; upgrading from v0.3.8 needs nothing, from v0.3.7 or earlier one `cargo clean` per project (see below).
 v0.1's observer is still present and still measures duplication.
 
 | Measured on release | Result | Measured at |
@@ -35,6 +35,10 @@ v0.1's observer is still present and still measures duplication.
 | Union disk with a **hand-written** `--remap-path-prefix` | **+0.5% to +0.7%, 0 cross-project hits** — such builds now reuse within one project only | v0.3.8 |
 | All-hit rebuild vs v0.3.7, same session | **+0.4%** (n=30 interleaved); rebuild ≈ 10× stock; miss overhead +2.4%; cross-project warm **6.88×** stock | v0.3.8 |
 | Cache hits recompiled and byte-compared | **2,064 verified, 0 divergences** (again 344 entries × 6 passes) | v0.3.8 |
+| **Real projects:** xllm and a second checkout of it | **−20.0% union disk; 249 of 263 dependencies hit in the second project; rebuild 2.2×** (v0.3.8: −19.7%, 245) | v0.3.9 |
+| **Real projects:** ten public repos (ripgrep, fd, bat, mdbook, …) built in sequence | **−4.5% union disk; 126 of 1,097 dependency builds shared** — unrelated projects share little | v0.3.9 |
+| Cache hits recompiled and byte-compared, **ten public repos** | **1,096 verified, 0 divergences** | v0.3.9 |
+| Hit / miss cost vs v0.3.8 | **−0.1% / −0.3%** (n=30 / n=20 interleaved); rebuild 9.4× stock | v0.3.9 |
 
 ```bash
 export RUSTC_WRAPPER=/path/to/rust-cache-rustc
@@ -95,6 +99,17 @@ per project in that corpus). The wrapper now adds the remap itself (v0.3.7) and 
 default (v0.3.6). The v0.3.4 measurements are in
 RPT-2026-0008.
 
+### What v0.3.9 changed — a cross-project wrong-artifact bug closed
+
+When two projects shared the cache and a dependency's build script regenerated a file in `OUT_DIR`,
+v0.3.7 and v0.3.8 could serve the build made from the **other** project's older generated file
+(INC-2026-0005).
+The list of files a compilation read is now saved relative to the target directory, so each project
+checks only its own. `OUT_DIR` is keyed relative to the target directory too, so `serde`, `thiserror`
+and similar crates now share across projects. A crate that bakes its `OUT_DIR` path into its code is
+never shared (`uncacheable (embeds-target-path)`). Key schema 7: the first build after upgrading is
+cold. Details: [REL-0.3.9](docs/releases/rel-0.3.9-release-notes.md).
+
 ### What v0.3.8 changed — three wrong-reuse bugs closed
 
 Found after v0.3.7 by research (RES-2026-0001), reproduced, fixed, and each guarded by a test that
@@ -116,7 +131,7 @@ INC-2026-0004):
 **Upgrade:** the cache key schema is now 6 and **each project needs one `cargo clean`**, because Cargo
 judges freshness from the `.d` files already in `target/`. See the manual's *Upgrading to v0.3.8*. The
 measured cost of all this is within noise (RPT-2026-0014).
-The release record is [REL-0.3.8](docs/releases/rel-0.3.8-release-notes.md) (draft until tagged).
+The release record is [REL-0.3.8](docs/releases/rel-0.3.8-release-notes.md).
 
 ### What v0.3.7 changed — no configuration
 
@@ -356,7 +371,9 @@ Each milestone is gated on a measured result, not on green tests:
 | **v0.3.5** | **Link ingest, integrity checking, honest GC accounting** | **Union disk ≤ stock + 5% at every measured overlap; planted corruption detected — passed** |
 | **v0.3.6** | **Store threshold 250 → 0 ms, `RUST_CACHE_MIN_COMPILE_MS`** | **Miss overhead ≤ +5% — passed (+1.5%)** |
 | **v0.3.7** | **Automatic path remapping** | **Artifacts byte-identical from two locations — passed (56 of 56)** |
-| **v0.3.8** | **Reuse correctness (F-01–F-03, C-06; PROP-2026-0005)** | **Each fix's test fails on the code before it, passes after; union ≤ stock + 5% in every cell; 0 divergences — passed (untagged)** |
+| **v0.3.8** | **Reuse correctness (F-01–F-03, C-06; PROP-2026-0005)** | **Each fix's test fails on the code before it, passes after; union ≤ stock + 5% in every cell; 0 divergences — passed (tag `v0.3.8`)** |
+| **v0.3.9** | **Target-directory inputs (INC-2026-0005; PROP-2026-0007)** | **T-01 fails on v0.3.8, passes after; 0 divergences on ten public repos; cost ≤ +1% — passed (untagged)** |
+| v0.3.10 | `why` / `align` with root-cause tracing (PROP-2026-0006 r4) | names the crate behind a chain of duplicates (xllm: `bitflags` +`std`, 14 crates, 320 MB) |
 | v0.4.0 | Head-to-head against `sccache` | Published either way |
 
 Full design: PROPOSAL-2026-0001
@@ -365,7 +382,7 @@ and PROPOSAL-2026-0002.
 ## Documentation
 
 - PROP-2026-0005 — the approved correctness design behind v0.3.8 · [REL-0.3.8](docs/releases/rel-0.3.8-release-notes.md) · [Demo](docs/demos/demo-2026-0005-cache-reuse-correctness.md)
-- PROP-2026-0006 — approved, not started: `why`/`align`, `scan`/`sweep`, reflink `dedupe`
+- PROP-2026-0007 (v0.3.9: target-directory inputs) · [REL-0.3.9](docs/releases/rel-0.3.9-release-notes.md) · RPT-2026-0016 · PROP-2026-0006 r4 — approved, not started: `why`/`align` with root-cause tracing (v0.3.10); `scan`/`sweep`/`dedupe` deferred
 - Documentation index · Correctness and upstream research — reproduced v0.3.7 gaps and candidate improvements
 - [Manual](docs/manuals/man-2026-0001-user-manual.md) — commands and configuration
 - Architecture — layers and the VHCO structure

@@ -19,3 +19,12 @@ pub trait BundleStore {
 pub trait OutputScanner {
     fn scan(&self, dir: &Path, prefix: &str) -> Vec<OutputFile>;
 }
+
+// vhco:port ByteSearch { contains(PathBuf, Vec<u8>) -> Result<bool, String> }
+// vhco:about Whether a file contains a byte sequence anywhere, read in bounded chunks. Used to prove a stored artifact does not carry the absolute target-directory path.
+pub trait ByteSearch {
+    /// `Ok(true)` if `needle` occurs in `file`, including across read-chunk
+    /// boundaries; `Err` with the I/O error text when the file cannot be read,
+    /// or when `needle` is empty or longer than 4096 bytes.
+    fn contains(&self, file: &Path, needle: &[u8]) -> Result<bool, String>;
+}

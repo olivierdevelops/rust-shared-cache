@@ -13,6 +13,7 @@ pub mod materialization;
 pub mod module_layout;
 pub mod observation;
 pub mod policy;
+pub mod relocation;
 pub mod remap;
 
 pub use artifact::{
@@ -40,4 +41,5 @@ pub use policy::{
     CachePolicy, IntegrityVerdict, LockToken, PolicyOverrides, PolicyResolution, PolicySource,
     RejectedOverride, VerifyVerdict,
 };
+pub use relocation::{AnchorError, PathFreeVerdict, RelocatedEnv};
 pub use remap::{RemapInput, RemapPlan, RemapRule, RemapStatus};

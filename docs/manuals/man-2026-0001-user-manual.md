@@ -1,6 +1,6 @@
 # Manual — rust-shared-cache v0.3.7
 
-**Version:** 0.3.8 (observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.3.9 (observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -125,14 +125,25 @@ links, which is what `gc` can return.
 | Invocations with an unrecognised flag | No | A flag we cannot interpret may change the output, so we refuse to guess |
 | Compilations faster than `RUST_CACHE_MIN_COMPILE_MS` | No (default threshold 0, so none are refused) | Before v0.3.6 the threshold was a fixed 250 ms; it was the reason fast crates were never shared. Storing is now a hard link plus a hash, so the default stores everything |
 | `.d` dependency-info files | No | They record absolute paths; regenerated per project on restore |
+| Dependencies that read `OUT_DIR` (generated code from a build script, e.g. `serde`, `thiserror`) | **Yes**, shared across projects since v0.3.9 | `OUT_DIR` is keyed relative to the target directory. Before storing, the wrapper proves the stored files do not contain the absolute target path; a crate that embeds it (for example `const D: &str = env!("OUT_DIR")`) is refused with `embeds-target-path` and compiled per project |
 
-Every refusal is reported with a typed reason under `RUST_CACHE_VERBOSE=1`. v0.3.8 adds two labels
+Every refusal is reported with a typed reason under `RUST_CACHE_VERBOSE=1`. v0.3.8 added two labels
+and v0.3.9 one more
 (`rust-cache-rustc: uncacheable (<label>)`, no values or paths in the message):
 
 | Label | Meaning |
 |---|---|
 | `dep-info-unavailable` | this project's `.d` file could not be rendered or written (for example the output path contains `:`, `#`, `$`, a tab or a backslash, which dep-info cannot express); the wrapper compiled for real instead of restoring |
 | `module-layout-unverified` | see the table above |
+| `embeds-target-path` | (v0.3.9) the crate read a value naming the target directory (normally `OUT_DIR`) and a file to be stored contains the absolute target path, or could not be read; storing it would carry this project's path into another, so nothing is stored |
+
+### Upgrading to v0.3.9 — nothing to do
+
+v0.3.9 fixes a wrong-artifact bug of v0.3.7 and v0.3.8 (INC-2026-0005): when two projects shared the
+cache and a dependency's build script regenerated an `OUT_DIR` file, a project could be served the
+build made from the other project's older generated file. The cache key schema is now 7, so the first
+build after upgrading is a cold miss; no `cargo clean` is needed (the `.d` format is unchanged). If you
+upgrade straight from v0.3.7 or earlier, do the one-time `cargo clean` described next.
 
 ### Upgrading to v0.3.8 — run `cargo clean` once per project
 

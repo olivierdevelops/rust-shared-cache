@@ -1170,3 +1170,226 @@ fn refusal_diagnostics() {
         }
     }
 }
+
+/// A registry-shaped dependency under a private Cargo home whose build script
+/// writes `OUT_DIR/gen.rs` from `GEN_VALUE`, which `lib.rs` includes, plus two
+/// apps `a` and `b` that print the generated value (PROP-2026-0007 T-01).
+/// `lib_extra` is appended to `lib.rs`.
+fn generated_fixture(root: &Path, name: &str, lib_extra: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let cargo_home = root.join("cargo-home");
+    let dep = cargo_home.join(format!("registry/src/index.example-0000/{name}-0.1.0"));
+    std::fs::create_dir_all(dep.join("src")).unwrap();
+    std::fs::write(
+        dep.join("Cargo.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"build.rs\"\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dep.join("build.rs"),
+        "fn main() {\n\
+         \x20   println!(\"cargo:rerun-if-env-changed=GEN_VALUE\");\n\
+         \x20   let v = std::env::var(\"GEN_VALUE\").unwrap_or_default();\n\
+         \x20   let out = std::env::var(\"OUT_DIR\").unwrap();\n\
+         \x20   std::fs::write(format!(\"{out}/gen.rs\"), format!(\"pub fn value() -> &'static str {{ {v:?} }}\\n\")).unwrap();\n\
+         }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dep.join("src/lib.rs"),
+        format!("include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n{lib_extra}"),
+    )
+    .unwrap();
+    let crate_ident = name.replace('-', "_");
+    let mut apps = Vec::new();
+    for app in ["a", "b"] {
+        let dir = root.join(app);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"app-{app}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                 [dependencies]\n{name} = {{ path = \"{}\" }}\n",
+                dep.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            format!("fn main() {{ println!(\"{{}}\", {crate_ident}::value()); }}\n"),
+        )
+        .unwrap();
+        apps.push(dir);
+    }
+    let b = apps.pop().unwrap();
+    let a = apps.pop().unwrap();
+    (cargo_home, a, b)
+}
+
+/// `cargo run -q` through the wrapper with `GEN_VALUE` set and any extra
+/// variables. Returns (success, stdout, stderr).
+fn run_generated(
+    app: &Path,
+    cargo_home: &Path,
+    cache: &Path,
+    value: &str,
+    extra: &[(&str, &str)],
+) -> (bool, String, String) {
+    let mut command = Command::new("cargo");
+    command
+        .args(["run", "-q"])
+        .current_dir(app)
+        .env("CARGO_HOME", cargo_home)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CARGO_INCREMENTAL", "0")
+        .env("RUSTC_WRAPPER", wrapper())
+        .env("XDG_CACHE_HOME", cache)
+        .env("RUST_CACHE_VERBOSE", "1")
+        .env("GEN_VALUE", value);
+    for (name, value) in extra {
+        command.env(name, value);
+    }
+    let output = command.output().expect("cargo");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+// vhco:test closure.resolve_closure -- T-01 (F-04, INC-2026-0005): after project B built the same dependency, a changed build-script input in project A must rebuild it. Up to v0.3.8 A digested B's unchanged generated file through the shared closure record, reproduced its OLD key and was served the old artifact
+// vhco:test closure.anchor_closure -- T-01: the record is saved relative to the target directory, so each project resolves it to its own generated files and its restored .d names only its own target
+#[test]
+fn cross_project_build_script_change_rebuilds() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (cargo_home, a, b) = generated_fixture(dir.path(), "gen-dep", "");
+
+    let (ok, out, err) = run_generated(&a, &cargo_home, &cache, "1", &[]);
+    assert!(ok && out == "1", "a/1: {out}\n{err}");
+    let (ok, out, err) = run_generated(&b, &cargo_home, &cache, "1", &[]);
+    assert!(ok && out == "1", "b/1: {out}\n{err}");
+
+    // The transition: only A's build-script input changes.
+    let (ok, out, err) = run_generated(&a, &cargo_home, &cache, "3", &[]);
+    assert!(ok, "a/3 failed:\n{err}");
+    assert_eq!(
+        out, "3",
+        "A was served a stale artifact after B's build:\n{err}"
+    );
+    assert!(err.contains("miss gen_dep"), "expected a miss:\n{err}");
+
+    // A restored hit in A must name only A's own target directory in its .d.
+    let clean = Command::new("cargo")
+        .args(["clean", "-q"])
+        .current_dir(&a)
+        .env("CARGO_HOME", &cargo_home)
+        .status()
+        .unwrap();
+    assert!(clean.success());
+    let (ok, out, err) = run_generated(&a, &cargo_home, &cache, "3", &[]);
+    assert!(ok && out == "3", "a/3 after clean: {out}\n{err}");
+    assert!(
+        err.contains("hit gen_dep"),
+        "expected A to hit its own entry:\n{err}"
+    );
+    let deps = a.join("target/debug/deps");
+    let dep_info = std::fs::read_dir(&deps)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            name.starts_with("gen_dep-") && name.ends_with(".d")
+        })
+        .expect("gen_dep .d");
+    let text = std::fs::read_to_string(&dep_info).unwrap();
+    let b_target = b.join("target").to_string_lossy().to_string();
+    assert!(
+        !text.contains(&b_target),
+        "A's .d names B's target:\n{text}"
+    );
+    assert!(
+        text.contains(&a.join("target").to_string_lossy().to_string()),
+        "{text}"
+    );
+}
+
+/// The `# env-dep:OUT_DIR=` value in `app`'s `.d` for the dependency.
+fn out_dir_dep_info(app: &Path, crate_prefix: &str) -> String {
+    let deps = app.join("target/debug/deps");
+    let dep_info = std::fs::read_dir(&deps)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            name.starts_with(crate_prefix) && name.ends_with(".d")
+        })
+        .expect("dependency .d");
+    std::fs::read_to_string(dep_info)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("# env-dep:OUT_DIR=").map(str::to_string))
+        .expect("OUT_DIR env-dep record")
+}
+
+// vhco:test closure.relocate_env -- T-06 (PROP-2026-0007 C-02): a dependency that reads OUT_DIR only through include! keys alike in two projects, so the second project HITS, RUST_CACHE_VERIFY=1 confirms the restored bytes, and its restored .d records its OWN OUT_DIR
+#[test]
+fn out_dir_reader_shares_across_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (cargo_home, a, b) = generated_fixture(dir.path(), "gen-share", "");
+
+    let (ok, out, err) = run_generated(&a, &cargo_home, &cache, "1", &[]);
+    assert!(ok && out == "1", "a: {out}\n{err}");
+    let (ok, out, err) = run_generated(&b, &cargo_home, &cache, "1", &[("RUST_CACHE_VERIFY", "1")]);
+    assert!(ok && out == "1", "b: {out}\n{err}");
+    assert!(
+        err.contains("hit gen_share"),
+        "B should reuse A's entry:\n{err}"
+    );
+    assert!(!err.contains("CACHE DIVERGENCE"), "{err}");
+    let recorded = out_dir_dep_info(&b, "gen_share-");
+    assert!(
+        recorded.starts_with(&b.join("target").to_string_lossy().to_string()),
+        "B's .d must name B's OUT_DIR, got {recorded}"
+    );
+}
+
+// vhco:test cache.check_path_free -- T-07 (PROP-2026-0007 C-03): a dependency that embeds env!("OUT_DIR") as a constant carries its project's absolute path, so it is never stored ("uncacheable (embeds-target-path)") and each project prints its OWN path
+#[test]
+fn out_dir_embedding_is_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (cargo_home, a, b) = generated_fixture(
+        dir.path(),
+        "gen-embed",
+        "pub const DIR: &str = env!(\"OUT_DIR\");\n",
+    );
+    for app in [&a, &b] {
+        std::fs::write(
+            app.join("src/main.rs"),
+            "fn main() { println!(\"{}\", gen_embed::DIR); }\n",
+        )
+        .unwrap();
+    }
+
+    let (ok, out, err) = run_generated(&a, &cargo_home, &cache, "1", &[]);
+    assert!(ok, "a:\n{err}");
+    assert!(
+        out.starts_with(&a.join("target").to_string_lossy().to_string()),
+        "a printed {out}"
+    );
+    assert!(
+        err.contains("uncacheable (embeds-target-path)"),
+        "A must not store:\n{err}"
+    );
+    let (ok, out, err) = run_generated(&b, &cargo_home, &cache, "1", &[]);
+    assert!(ok, "b:\n{err}");
+    assert!(
+        out.starts_with(&b.join("target").to_string_lossy().to_string()),
+        "b printed {out}"
+    );
+    assert!(
+        err.contains("miss gen_embed"),
+        "B must compile its own:\n{err}"
+    );
+}

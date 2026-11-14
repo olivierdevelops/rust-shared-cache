@@ -1,5 +1,6 @@
 pub mod blake3_hasher;
 pub mod bundle_store_fs;
+pub mod byte_search;
 pub mod cargo_runner;
 pub mod closure_store_fs;
 pub mod compiler_memo_fs;
@@ -23,6 +24,7 @@ pub mod target_dir_locator;
 
 pub use blake3_hasher::Blake3Hasher;
 pub use bundle_store_fs::BundleStoreFs;
+pub use byte_search::FsByteSearch;
 pub use cargo_runner::CargoRunner;
 pub use closure_store_fs::FsClosureStore;
 pub use compiler_memo_fs::FsCompilerMemo;

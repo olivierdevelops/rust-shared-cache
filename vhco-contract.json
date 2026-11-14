@@ -1056,6 +1056,37 @@
           "type": "Option<ModuleLayoutReason>"
         }
       ]
+    },
+    {
+      "name": "AnchorError",
+      "fields": [
+        {
+          "name": "error",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "RelocatedEnv",
+      "fields": [
+        {
+          "name": "entries",
+          "type": "Vec<EnvEntry>"
+        },
+        {
+          "name": "relocated",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "PathFreeVerdict",
+      "fields": [
+        {
+          "name": "verdict",
+          "type": "String"
+        }
+      ]
     }
   ],
   "definition": {
@@ -1256,6 +1287,39 @@
                 "todo": "an unusable value keeps the default and is recorded with its raw text and a fixed reason, so the user is told what was ignored and why, and the build proceeds"
               }
             ]
+          },
+          {
+            "name": "check_path_free",
+            "label": "Prove stored files do not embed the target path",
+            "in": [
+              {
+                "name": "files",
+                "type": "Vec<PathBuf>"
+              },
+              {
+                "name": "needle",
+                "type": "PathBuf"
+              }
+            ],
+            "out": "PathFreeVerdict",
+            "needs": [
+              {
+                "name": "ByteSearch",
+                "functions": [
+                  "contains"
+                ]
+              }
+            ],
+            "todos": [
+              {
+                "id": "refuse-unusable-needle",
+                "todo": "an empty or non-UTF-8 needle proves nothing: Unverifiable for the first file, or PathFree when there are no files"
+              },
+              {
+                "id": "search-each-file",
+                "todo": "search every file in input order for the needle bytes; the first match is Embeds(file) and the first search error is Unverifiable(file); only when no file matches is the verdict PathFree (PROP-2026-0007 C-03)"
+              }
+            ]
           }
         ]
       },
@@ -1442,6 +1506,92 @@
               {
                 "id": "every-alternative-must-be-missing",
                 "todo": "probe candidates in sorted order; anything present (file, directory, symlink, even dangling) or uninspectable refuses with that candidate. Only when every alternative is provably missing is the closure reusable \u2014 this is the transition rustc rejects with E0761 that a remembered closure cannot see (F-03)"
+              }
+            ]
+          },
+          {
+            "name": "anchor_closure",
+            "label": "Save target-directory members relative to the target",
+            "in": [
+              {
+                "name": "closure",
+                "type": "SourceClosure"
+              },
+              {
+                "name": "target",
+                "type": "Option<PathBuf>"
+              }
+            ],
+            "out": "Result<SourceClosure, AnchorError>",
+            "needs": [],
+            "todos": [
+              {
+                "id": "no-target-no-change",
+                "todo": "without an owned target directory the closure is returned unchanged: such builds keep --out-dir in the fast key, so their records are never shared"
+              },
+              {
+                "id": "refuse-ambiguous-member",
+                "todo": "a member that already starts with the token /__rust_cache_target__ could not be told apart from an anchored one, so the closure is refused with AnchorError::AmbiguousMember and nothing is stored"
+              },
+              {
+                "id": "anchor-members-under-target",
+                "todo": "each member under the target directory by path components (not by string prefix: /p/target2 is not under /p/target) is rewritten to the token joined with its relative path; other members, the fast key, env and timestamp are kept, in order (PROP-2026-0007 C-01, F-04)"
+              }
+            ]
+          },
+          {
+            "name": "resolve_closure",
+            "label": "Resolve anchored members against this project's target",
+            "in": [
+              {
+                "name": "recorded",
+                "type": "SourceClosure"
+              },
+              {
+                "name": "target",
+                "type": "Option<PathBuf>"
+              }
+            ],
+            "out": "Option<SourceClosure>",
+            "needs": [],
+            "todos": [
+              {
+                "id": "resolve-token-members",
+                "todo": "each member starting with the token is rewritten to the CURRENT target directory joined with its remainder, so a project only digests its own generated files; order is kept"
+              },
+              {
+                "id": "token-without-target-is-stale",
+                "todo": "a record with a token member and no owned target directory cannot be resolved; None makes the caller compile and re-record"
+              }
+            ]
+          },
+          {
+            "name": "relocate_env",
+            "label": "Key target-relative environment values",
+            "in": [
+              {
+                "name": "env",
+                "type": "Vec<EnvEntry>"
+              },
+              {
+                "name": "target",
+                "type": "Option<PathBuf>"
+              }
+            ],
+            "out": "RelocatedEnv",
+            "needs": [],
+            "todos": [
+              {
+                "id": "identity-without-target",
+                "todo": "no owned target directory, or one that is not UTF-8: entries unchanged and relocated=false"
+              },
+              {
+                "id": "replace-target-prefix",
+                "todo": "a value equal to the target directory, or starting with it followed by '/', has that prefix replaced by the token; unset values and all others are unchanged; order and length kept (PROP-2026-0007 C-02)"
+              },
+              {
+                "id": "report-whether-replaced",
+                "todo": "relocated is true iff at least one value was replaced, which obliges the store path to prove the outputs do not embed the target path"
               }
             ]
           }
@@ -2460,12 +2610,16 @@
         "kind": "cli",
         "calls": [
           "cache.check_integrity",
+          "cache.check_path_free",
           "cache.decide_cacheability",
           "cache.plan_restore",
           "cache.plan_store",
           "cache.resolve_policy",
+          "closure.anchor_closure",
           "closure.guard_module_layout",
+          "closure.relocate_env",
           "closure.render_dep_info",
+          "closure.resolve_closure",
           "invocation.classify_invocation",
           "invocation.compute_key",
           "invocation.normalize_arguments",
@@ -2629,6 +2783,12 @@
       {
         "name": "FsPathProbe",
         "about": "symlink_metadata: NotFound is Missing, any entry is Present, any other error is Unknown."
+      },
+      {
+        "name": "byte_search"
+      },
+      {
+        "name": "FsByteSearch"
       }
     ]
   },

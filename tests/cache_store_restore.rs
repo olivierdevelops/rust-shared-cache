@@ -362,26 +362,31 @@ fn schema_four_manifest_is_ignored() {
         .is_none());
 }
 
-// vhco:test cache.plan_store -- T-13: a complete, digest-carrying schema-5 manifest (v0.3.5..v0.3.7) is never served under schema 6, because those entries were restored with dep-info that omitted environment records
+// vhco:test cache.plan_store -- T-08 (PROP-2026-0007) and T-13 (PROP-2026-0005): complete, digest-carrying manifests of schema 5 (v0.3.5..v0.3.7) and schema 6 (v0.3.8) are never served under schema 7 — schema 6 closure records held other projects' absolute OUT_DIR paths (INC-2026-0005)
 #[test]
-fn schema_five_manifest_is_ignored() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = BundleStoreFs::new(dir.path().join("cache"));
-    let entry = dir.path().join("cache/invocations/ab/abcdef0123456789");
-    std::fs::create_dir_all(entry.join("files")).unwrap();
-    std::fs::write(entry.join("files/libx.rlib"), b"x").unwrap();
-    let digest = blake3::hash(b"x").to_hex().to_string();
-    std::fs::write(
-        entry.join("manifest.json"),
-        format!(
-            r#"{{"schema_version":5,"build_key":{{"hex":"abcdef0123456789"}},"crate_name":"x","outputs":[{{"role":"Rlib","relative_name":"libx.rlib","size":1,"mode":420,"digest":"{digest}"}}]}}"#
-        ),
-    )
-    .unwrap();
-    assert_eq!(BuildKey::SCHEMA_VERSION, 6);
-    assert!(store
-        .load_manifest(&BuildKey::new("abcdef0123456789"))
-        .is_none());
+fn schema_six_manifest_is_ignored() {
+    assert_eq!(BuildKey::SCHEMA_VERSION, 7);
+    for old_schema in [5, 6] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BundleStoreFs::new(dir.path().join("cache"));
+        let entry = dir.path().join("cache/invocations/ab/abcdef0123456789");
+        std::fs::create_dir_all(entry.join("files")).unwrap();
+        std::fs::write(entry.join("files/libx.rlib"), b"x").unwrap();
+        let digest = blake3::hash(b"x").to_hex().to_string();
+        std::fs::write(
+            entry.join("manifest.json"),
+            format!(
+                r#"{{"schema_version":{old_schema},"build_key":{{"hex":"abcdef0123456789"}},"crate_name":"x","outputs":[{{"role":"Rlib","relative_name":"libx.rlib","size":1,"mode":420,"digest":"{digest}"}}]}}"#
+            ),
+        )
+        .unwrap();
+        assert!(
+            store
+                .load_manifest(&BuildKey::new("abcdef0123456789"))
+                .is_none(),
+            "schema {old_schema} manifest was served"
+        );
+    }
 }
 
 fn expected(name: &str, digest: &str) -> OutputFile {

@@ -35,7 +35,13 @@ impl BuildKey {
     /// are unchanged, but v5 entries were restored under a broken freshness
     /// contract, so the namespace starts clean; projects need one `cargo clean`
     /// to drop target directories created from the old dep-info.
-    pub const SCHEMA_VERSION: u32 = 6;
+    ///
+    /// v7 (PROP-2026-0007): closure records save target-directory members
+    /// relative to the target directory, and each project resolves them to its
+    /// own files. A v6 record holds another project's absolute `OUT_DIR` paths
+    /// and was how a stale generated file reproduced an old key (INC-2026-0005),
+    /// so neither v6 records nor v6 entries are read again.
+    pub const SCHEMA_VERSION: u32 = 7;
 
     pub fn new(hex: impl Into<String>) -> Self {
         BuildKey { hex: hex.into() }
@@ -87,6 +93,11 @@ pub enum UncacheableReason {
     /// be inspected, so the remembered closure cannot prove rustc would read
     /// the same files; the compiler runs and nothing is stored.
     ModuleLayoutUnverified,
+    /// The compilation read a value naming the target directory, which was keyed
+    /// relative to it, and a file to be stored contains the absolute target path
+    /// (or could not be searched). Shared, it would carry this project's path
+    /// into another (PROP-2026-0007 C-03).
+    EmbedsTargetPath,
 }
 
 impl UncacheableReason {
@@ -105,6 +116,7 @@ impl UncacheableReason {
             UncacheableReason::NoOutputDir => "no-output-dir",
             UncacheableReason::DepInfoUnavailable => "dep-info-unavailable",
             UncacheableReason::ModuleLayoutUnverified => "module-layout-unverified",
+            UncacheableReason::EmbedsTargetPath => "embeds-target-path",
         }
     }
 }

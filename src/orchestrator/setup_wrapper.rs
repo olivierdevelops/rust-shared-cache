@@ -4,24 +4,28 @@ use crate::features::materialize::{choose_strategy, FsProbe};
 use crate::features::roots::RootRegistry;
 use crate::features::{cache, closure, invocation, lock, roots};
 use crate::infra::{
-    Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsCapabilityProbe,
-    FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsDepInfoWriter, FsOutputScanner, FsPathProbe,
-    FsRootRegistry, FsTargetDirLocator, RealRustc, RustcFlagRegistry,
+    Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsByteSearch,
+    FsCapabilityProbe, FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsDepInfoWriter,
+    FsOutputScanner, FsPathProbe, FsRootRegistry, FsTargetDirLocator, RealRustc, RustcFlagRegistry,
 };
 use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// vhco:surface wrapper kind cli calls cache.check_integrity, cache.decide_cacheability, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.guard_module_layout, closure.render_dep_info, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
+// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
 // vhco:about The RUSTC_WRAPPER composition root. Adapters are built here and handed to the pure use cases as ports.
 
 // vhco:trigger wrapper cache/check_integrity = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper cache/check_path_free = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/decide_cacheability = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/plan_restore = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/plan_store = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/resolve_policy = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper closure/anchor_closure = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/guard_module_layout = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper closure/relocate_env = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/render_dep_info = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper closure/resolve_closure = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper invocation/classify_invocation = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper invocation/compute_key = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper invocation/normalize_arguments = RUSTC_WRAPPER=rust-cache-rustc cargo build
@@ -83,6 +87,11 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
         crate::domain::RemapStatus::Injected => remap.rules.first(),
         _ => None,
     };
+    // The target directory the owned remap names. Closure members inside it
+    // belong to THIS project and are saved and resolved relative to it
+    // (PROP-2026-0007 C-01): the fast key is project-independent, so a record
+    // holding absolute paths would make one project digest another's files.
+    let target_dir: Option<&Path> = owned_remap.map(|rule| Path::new(rule.from.as_str()));
     let normalized =
         invocation::normalize_arguments(&parsed, &call.args, &digester, &registry, owned_remap);
     // Identifying the compiler costs ~16.8 ms — measured, and 96% of it is the
@@ -118,7 +127,8 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     // only produce a false MISS: the files it lists still digest to something,
     // but the resulting full key has no manifest, so we recompile and re-record.
     let closure_store = FsClosureStore::new(BundleStoreFs::default_root());
-    let recorded = ClosureStore::load(&closure_store, &fast_key.hex);
+    let recorded = ClosureStore::load(&closure_store, &fast_key.hex)
+        .and_then(|record| closure::resolve_closure(record, target_dir));
     let plan = closure::plan_closure_lookup(recorded, &digester);
 
     // The current values of the variables rustc reported, read ONCE: the same
@@ -143,6 +153,9 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
             // Declared extras cover values that reach a compilation by a route
             // rustc cannot see — a proc macro calling std::env::var at expansion.
             folded.extend(extra_env_entries());
+            // Values naming this project's target directory (OUT_DIR) are keyed
+            // relative to it, as the store path keyed them (PROP-2026-0007 C-02).
+            let folded = closure::relocate_env(&folded, target_dir).entries;
             closure::fold_full_key(&fast_key.hex, paths, &folded, &digester)
         }
         // No usable record: we cannot complete the key, so this is a miss by
@@ -257,7 +270,7 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     // Without a closure the entry is not stored at all: storing it under the
     // `-unclosed` key would create an entry no future build can address, since
     // any build that does know its closure computes a different key.
-    let Some(recorded) = record_closure(&parsed, &fast_key.hex, &closure_store) else {
+    let Some(recorded) = record_closure(&parsed, &fast_key.hex, &closure_store, target_dir) else {
         record_skip(Some(UncacheableReason::ClosureUnavailable));
         return code;
     };
@@ -270,7 +283,16 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     }
     let mut folded_env = recorded.env.clone().unwrap_or_default();
     folded_env.extend(extra_env_entries());
-    let key = closure::fold_full_key(&fast_key.hex, &recorded.paths, &folded_env, &digester);
+    // Keyed relative to the target directory, so another project computes the
+    // same key; that is sound only if the outputs do not embed the absolute
+    // path, which is proven below before anything is stored.
+    let folded_env = closure::relocate_env(&folded_env, target_dir);
+    let key = closure::fold_full_key(
+        &fast_key.hex,
+        &recorded.paths,
+        &folded_env.entries,
+        &digester,
+    );
 
     let locks = FileLockManager::new(&BundleStoreFs::default_root());
     let token = lock::acquire_key_lock(&key, 50, &locks);
@@ -283,6 +305,24 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     let produced =
         cache::ports::OutputScanner::scan(&scanner, &parsed.out_dir, &parsed.extra_filename);
     let plan = cache::plan_store(&key, &parsed, &produced);
+    // An `env!("OUT_DIR")` literal survives --remap-path-prefix. If a relocated
+    // value went into the key, an entry containing the absolute target path
+    // would hand this project's path to another: store nothing instead
+    // (PROP-2026-0007 C-03). Only the files the plan stores are searched; the
+    // .d (which names absolute paths) is never stored.
+    if let (true, Some(target)) = (folded_env.relocated, target_dir) {
+        let files: Vec<PathBuf> = plan
+            .files
+            .iter()
+            .map(|file| plan.source_dir.join(&file.relative_name))
+            .collect();
+        let verdict = cache::check_path_free(&files, target, &FsByteSearch);
+        if verdict != crate::domain::PathFreeVerdict::PathFree {
+            locks.release_token(&token.key);
+            record_skip(Some(UncacheableReason::EmbedsTargetPath));
+            return code;
+        }
+    }
     if let Err(error) = cache::ports::BundleStore::store(&store, &plan) {
         eprintln!("rust-cache-rustc: could not store entry: {error}");
     }
@@ -379,6 +419,7 @@ fn record_closure(
     parsed: &crate::domain::ParsedInvocation,
     fast_key: &str,
     store: &FsClosureStore,
+    target_dir: Option<&Path>,
 ) -> Option<crate::domain::SourceClosure> {
     // Cargo asks for dep-info on essentially every real compilation, so this is
     // the normal path. When it did not, we have no closure and say so rather
@@ -407,9 +448,14 @@ fn record_closure(
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0),
     };
+    // Saved relative to the target directory so every project resolves it to
+    // its own generated files; the absolute form is returned for keying this
+    // compilation. A member that cannot be anchored unambiguously means no
+    // record and no entry (PROP-2026-0007 R3).
+    let anchored = closure::anchor_closure(closure.clone(), target_dir).ok()?;
     // A failed save costs the next build a recompile; it is never a correctness
     // problem, so it does not fail the build.
-    ClosureStore::save(store, &closure);
+    ClosureStore::save(store, &anchored);
     Some(closure)
 }
 
