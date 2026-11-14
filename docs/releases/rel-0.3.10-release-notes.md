@@ -2,10 +2,10 @@
 document_id: REL-0.3.10
 title: Release Notes — rust-shared-cache v0.3.10
 document_type: release
-status: draft
+status: released
 created_date: 2026-11-14
 last_updated: 2026-11-14
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -21,9 +21,9 @@ affected_versions:
   from: "0.3.9"
   to: "0.3.10"
 version: "0.3.10"
-git_tag: "v0.3.10 — not yet created"
-commit_sha: "pending"
-release_date: pending
+git_tag: v0.3.10
+commit_sha: 6dad6361b5e09a911954897a7efbae572543f25c
+release_date: 2026-11-14
 source_branch: master
 previous_version: "0.3.9 (tag v0.3.9)"
 applicable_environments:
@@ -69,7 +69,7 @@ next_review_date: 2026-12-14
 
 # Release Notes — v0.3.10
 
-> **Status:** Draft — tag pending
+> **Status:** Released — annotated tag `v0.3.10` on `6dad636`
 > **Previous:** [REL-0.3.9](rel-0.3.9-release-notes.md) · **Plan:** PLAN-2026-0010
 > **Owner:** Oliver Luo
 
@@ -78,8 +78,8 @@ next_review_date: 2026-12-14
 | Field | Value |
 |---|---|
 | Version | 0.3.10 (`Cargo.toml`, `Cargo.lock`) |
-| Git tag | pending |
-| Commit | pending |
+| Git tag | `v0.3.10` (annotated: "Explain sharing: why/align with root-cause tracing per package version") |
+| Commit | `6dad636` |
 | Owner approval | PROP-2026-0006 r4 and r6, ROADMAP r8 (RM-003), USECASE-2026-0003 r2 — 2026-11-14 |
 | Key schema | 7 (unchanged) |
 
@@ -206,4 +206,5 @@ RPT-2026-0017
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-11-14 | Oliver Luo | Released: tag `v0.3.10` on `6dad636` (owner: "Approve r6, finish v0.3.10") |
 | 1 | 2026-11-14 | Claude | Draft release note |
