@@ -174,6 +174,17 @@ pub fn render_doctor(report: &DoctorReport) -> String {
         human_bytes(report.total_bytes),
         human_bytes(report.reclaimable_bytes)
     ));
+    if report.closures.holding > 0 {
+        out.push_str(&format!(
+            "closure records     {} ({} still hold environment values \u{2014} run `cargo shared-cache gc`)\n",
+            report.closures.scanned, report.closures.holding
+        ));
+    } else {
+        out.push_str(&format!(
+            "closure records     {} (none hold environment values)\n",
+            report.closures.scanned
+        ));
+    }
     let source = match report.policy.threshold_source {
         crate::domain::PolicySource::Default => "default",
         crate::domain::PolicySource::Environment => "RUST_CACHE_MIN_COMPILE_MS",
@@ -396,4 +407,22 @@ fn table<const N: usize>(rows: &[[String; N]], indent: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// The `gc` closure-record line (PROP-2026-0008 IO-02). No names or values.
+pub fn render_scrub(report: &crate::domain::ScrubReport, dry_run: bool) -> String {
+    let (verb, count) = if dry_run {
+        ("would scrub", report.holding)
+    } else {
+        ("scrubbed", report.scrubbed)
+    };
+    let failed = if report.failed > 0 {
+        format!(", {} failed", report.failed)
+    } else {
+        String::new()
+    };
+    format!(
+        "closure records: scanned {}, {verb} environment values from {count}{failed}\n",
+        report.scanned
+    )
 }

@@ -201,6 +201,13 @@ fn run_gc(dry_run: bool, max_size: &str, older_than_days: i64) -> Result<i32, Ob
             dry_run: plan.dry_run,
         })
     );
+    // Closure records written by v0.3.4–v0.3.10 hold plaintext environment
+    // values; rewrite them with names only (PROP-2026-0008 C-02).
+    let scrub = crate::features::closure::ClosureScrubber::scrub(
+        &crate::infra::FsClosureStore::new(BundleStoreFs::default_root()),
+        plan.dry_run,
+    );
+    print!("{}", crate::io::cli::render_scrub(&scrub, plan.dry_run));
     Ok(0)
 }
 
@@ -238,14 +245,21 @@ fn run_doctor() {
     let entries = FsEntryStore::new(root.clone()).entries();
     print!(
         "{}",
-        crate::io::cli::render_doctor(&diagnose_cache(
-            &root,
-            &capabilities,
-            strategy,
-            &entries,
-            &crate::features::cache::resolve_policy(&super::setup_wrapper::policy_overrides()),
-            &doctor_remap_plan(),
-        ))
+        crate::io::cli::render_doctor(&crate::domain::DoctorReport {
+            // Counted only, never rewritten, by doctor (PROP-2026-0008 C-03).
+            closures: crate::features::closure::ClosureScrubber::scrub(
+                &crate::infra::FsClosureStore::new(root.clone()),
+                true,
+            ),
+            ..diagnose_cache(
+                &root,
+                &capabilities,
+                strategy,
+                &entries,
+                &crate::features::cache::resolve_policy(&super::setup_wrapper::policy_overrides()),
+                &doctor_remap_plan(),
+            )
+        })
     );
 
     let db_path = ObservationDb::default_path();

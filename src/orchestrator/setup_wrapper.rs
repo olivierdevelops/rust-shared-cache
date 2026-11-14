@@ -14,7 +14,7 @@ use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
+// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.redact_closure, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
 // vhco:about The RUSTC_WRAPPER composition root. Adapters are built here and handed to the pure use cases as ports.
 
 // vhco:trigger wrapper cache/check_integrity = RUSTC_WRAPPER=rust-cache-rustc cargo build
@@ -25,6 +25,7 @@ use std::time::Instant;
 // vhco:trigger wrapper cache/resolve_policy = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/anchor_closure = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/guard_module_layout = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper closure/redact_closure = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/relocate_env = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/render_dep_info = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/resolve_closure = RUSTC_WRAPPER=rust-cache-rustc cargo build
@@ -467,6 +468,10 @@ fn record_closure(
     // compilation. A member that cannot be anchored unambiguously means no
     // record and no entry (PROP-2026-0007 R3).
     let anchored = closure::anchor_closure(closure.clone(), target_dir).ok()?;
+    // Names only: lookups re-read every value, and a value saved here would be
+    // a plaintext copy of whatever the crate read, secrets included
+    // (PROP-2026-0008 C-01).
+    let anchored = closure::redact_closure(anchored);
     // A failed save costs the next build a recompile; it is never a correctness
     // problem, so it does not fail the build.
     ClosureStore::save(store, &anchored);

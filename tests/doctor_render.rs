@@ -23,6 +23,7 @@ fn report() -> DoctorReport {
             rust_shared_cache::domain::RemapStatus::Unavailable,
         ),
         warnings: vec![],
+        closures: rust_shared_cache::domain::ScrubReport::default(),
     }
 }
 

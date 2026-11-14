@@ -11,9 +11,9 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.3.10 — sharing is the default, correct across projects, and explains itself
+## Status: v0.3.11 — sharing is the default, correct across projects, explains itself, and keeps no secrets
 
-**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy; v0.3.5–v0.3.7 stop the cache costing disk, share more, and need no configuration; v0.3.8 closes three wrong-reuse bugs found afterwards; v0.3.9 closes a fourth that needed two projects (INC-2026-0005) and shares `OUT_DIR`-reading crates; v0.3.10 says why a crate is stored twice (`why`, `align`).** The latest tag is `v0.3.9`; upgrading from v0.3.8 needs nothing, from v0.3.7 or earlier one `cargo clean` per project (see below).
+**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy; v0.3.5–v0.3.7 stop the cache costing disk, share more, and need no configuration; v0.3.8 closes three wrong-reuse bugs found afterwards; v0.3.9 closes a fourth that needed two projects (INC-2026-0005) and shares `OUT_DIR`-reading crates; v0.3.10 says why a crate is stored twice (`why`, `align`); v0.3.11 stops keeping plaintext `env!` values in the cache.** Upgrading from v0.3.10 or earlier: run `cargo shared-cache gc` once. The latest tag is `v0.3.9`; upgrading from v0.3.8 needs nothing, from v0.3.7 or earlier one `cargo clean` per project (see below).
 v0.1's observer is still present and still measures duplication.
 
 | Measured on release | Result | Measured at |
@@ -99,6 +99,13 @@ INC-2026-0001), and
 per project in that corpus). The wrapper now adds the remap itself (v0.3.7) and the threshold is 0 by
 default (v0.3.6). The v0.3.4 measurements are in
 RPT-2026-0008.
+
+### What v0.3.11 changed — no plaintext environment values
+
+The cache remembers which environment variables each compilation read. Up to v0.3.10 it also kept their
+**values** in plain text, including anything a dependency read with `env!` (a token, say). The values
+were never used. v0.3.11 stores names only; `cargo shared-cache gc` scrubs records written by older
+versions, and `doctor` tells you if any remain. Details: [REL-0.3.11](docs/releases/rel-0.3.11-release-notes.md).
 
 ### What v0.3.10 adds — why is this crate stored twice?
 
@@ -388,6 +395,7 @@ Each milestone is gated on a measured result, not on green tests:
 | **v0.3.7** | **Automatic path remapping** | **Artifacts byte-identical from two locations — passed (56 of 56)** |
 | **v0.3.8** | **Reuse correctness (F-01–F-03, C-06; PROP-2026-0005)** | **Each fix's test fails on the code before it, passes after; union ≤ stock + 5% in every cell; 0 divergences — passed (tag `v0.3.8`)** |
 | **v0.3.9** | **Target-directory inputs (INC-2026-0005; PROP-2026-0007)** | **T-01 fails on v0.3.8, passes after; 0 divergences on ten public repos; cost ≤ +1% — passed (tag `v0.3.9`)** |
+| **v0.3.11** | **Closure-record privacy (PROP-2026-0008)** | **no `env!` value in any cache file outside artifacts — test failed on v0.3.10, passes; cost +0.3%** |
 | **v0.3.10** | **`why` / `align` with root-cause tracing (PROP-2026-0006 r6)** | **names the crate behind a chain of duplicates — passed: `bitflags@2.13.0` (+std), 13 dependents, 306.8 MiB on xllm; cost −0.1%** |
 | v0.4.0 | Head-to-head against `sccache` | Published either way |
 
@@ -397,7 +405,8 @@ and PROPOSAL-2026-0002.
 ## Documentation
 
 - PROP-2026-0005 — the approved correctness design behind v0.3.8 · [REL-0.3.8](docs/releases/rel-0.3.8-release-notes.md) · [Demo](docs/demos/demo-2026-0005-cache-reuse-correctness.md)
-- PROP-2026-0007 (v0.3.9: target-directory inputs) · [REL-0.3.9](docs/releases/rel-0.3.9-release-notes.md) · RPT-2026-0016 · PROP-2026-0006 r6 — `why`/`align` with root-cause tracing, delivered in v0.3.10 · [REL-0.3.10](docs/releases/rel-0.3.10-release-notes.md) · RPT-2026-0017; `scan`/`sweep`/`dedupe` deferred
+- PROP-2026-0007 (v0.3.9: target-directory inputs) · [REL-0.3.9](docs/releases/rel-0.3.9-release-notes.md) · RPT-2026-0016 · PROP-2026-0008 — closure-record privacy, v0.3.11 · [REL-0.3.11](docs/releases/rel-0.3.11-release-notes.md)
+- PROP-2026-0006 r6 — `why`/`align` with root-cause tracing, delivered in v0.3.10 · [REL-0.3.10](docs/releases/rel-0.3.10-release-notes.md) · RPT-2026-0017; `scan`/`sweep`/`dedupe` deferred
 - Documentation index · Correctness and upstream research — reproduced v0.3.7 gaps and candidate improvements
 - [Manual](docs/manuals/man-2026-0001-user-manual.md) — commands and configuration
 - Architecture — layers and the VHCO structure

@@ -66,5 +66,7 @@ pub fn diagnose_cache(
         policy: policy.clone(),
         remap: remap.clone(),
         warnings,
+        // Filled by the surface, which owns the closure store adapter.
+        closures: crate::domain::ScrubReport::default(),
     }
 }

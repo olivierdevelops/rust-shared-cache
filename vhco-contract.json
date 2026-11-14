@@ -219,6 +219,10 @@
         {
           "name": "warnings",
           "type": "Vec<String>"
+        },
+        {
+          "name": "closures",
+          "type": "ScrubReport"
         }
       ]
     },
@@ -1379,6 +1383,27 @@
           "type": "u64"
         }
       ]
+    },
+    {
+      "name": "ScrubReport",
+      "fields": [
+        {
+          "name": "scanned",
+          "type": "u64"
+        },
+        {
+          "name": "holding",
+          "type": "u64"
+        },
+        {
+          "name": "scrubbed",
+          "type": "u64"
+        },
+        {
+          "name": "failed",
+          "type": "u64"
+        }
+      ]
     }
   ],
   "definition": {
@@ -1884,6 +1909,24 @@
               {
                 "id": "report-whether-replaced",
                 "todo": "relocated is true iff at least one value was replaced, which obliges the store path to prove the outputs do not embed the target path"
+              }
+            ]
+          },
+          {
+            "name": "redact_closure",
+            "label": "Keep only variable names in a saved closure",
+            "in": [
+              {
+                "name": "closure",
+                "type": "SourceClosure"
+              }
+            ],
+            "out": "SourceClosure",
+            "needs": [],
+            "todos": [
+              {
+                "id": "null-every-value",
+                "todo": "every env entry keeps its name and position with value set to null; paths, fast key and timestamp unchanged; a record without an env section stays without one. Lookups re-read current values by name, so nothing a key or hit depends on is lost (PROP-2026-0008 C-01)"
               }
             ]
           }
@@ -2986,6 +3029,7 @@
           "cache.resolve_policy",
           "closure.anchor_closure",
           "closure.guard_module_layout",
+          "closure.redact_closure",
           "closure.relocate_env",
           "closure.render_dep_info",
           "closure.resolve_closure",

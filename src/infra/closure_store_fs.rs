@@ -1,5 +1,5 @@
-use crate::domain::SourceClosure;
-use crate::features::closure::ClosureStore;
+use crate::domain::{ScrubReport, SourceClosure};
+use crate::features::closure::{redact_closure, ClosureScrubber, ClosureStore};
 use std::path::PathBuf;
 
 // vhco:infra FsClosureStore -- remembers which files each compilation read
@@ -56,5 +56,50 @@ impl ClosureStore for FsClosureStore {
             return false;
         }
         true
+    }
+}
+
+impl ClosureScrubber for FsClosureStore {
+    fn scrub(&self, dry_run: bool) -> ScrubReport {
+        let mut report = ScrubReport::default();
+        let Ok(shards) = std::fs::read_dir(self.root.join("closures")) else {
+            return report;
+        };
+        for shard in shards.flatten() {
+            let Ok(files) = std::fs::read_dir(shard.path()) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue; // `<fast_key>.tmp<pid>` scratch files
+                }
+                report.scanned += 1;
+                let Some(record) = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<SourceClosure>(&text).ok())
+                else {
+                    report.failed += 1;
+                    continue;
+                };
+                let holds_values = record
+                    .env
+                    .as_ref()
+                    .is_some_and(|env| env.iter().any(|entry| entry.value.is_some()));
+                if !holds_values {
+                    continue;
+                }
+                report.holding += 1;
+                if dry_run {
+                    continue;
+                }
+                if ClosureStore::save(self, &redact_closure(record)) {
+                    report.scrubbed += 1;
+                } else {
+                    report.failed += 1;
+                }
+            }
+        }
+        report
     }
 }

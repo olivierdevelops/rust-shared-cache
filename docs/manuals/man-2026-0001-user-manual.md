@@ -1,6 +1,6 @@
 # Manual — rust-shared-cache v0.3.7
 
-**Version:** 0.3.10 (observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.3.11 (observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -84,10 +84,19 @@ regained. Consequences:
 
 ```
 garbage collection: scanned 812 entries, removed 140 (1.9 GiB apparent, 1.2 GiB freed on disk)
+closure records: scanned 412, scrubbed environment values from 37
 ```
 
 *Apparent* is what the cache stopped holding (allocated blocks); *freed on disk* is what the disk
 actually regained.
+
+The second line (v0.3.11) is about **closure records**, the cache's memory of which files and
+environment variables each compilation read. Up to v0.3.10 they also stored the **values** of those
+variables in plain text, including anything a dependency read with `env!`/`option_env!`. From v0.3.11
+they store names only, and `gc` rewrites older records the same way (`--dry-run` only counts them,
+`would scrub …`). A record that cannot be read or rewritten is counted as `failed` and left alone. The
+values were never used, so nothing is rebuilt. The cache cannot remove values a crate compiled into its
+own artifacts, or the `# env-dep:` lines Cargo keeps in `target/**/*.d`.
 
 ### Diagnosing
 
@@ -202,6 +211,13 @@ and v0.3.9 one more
 | `dep-info-unavailable` | this project's `.d` file could not be rendered or written (for example the output path contains `:`, `#`, `$`, a tab or a backslash, which dep-info cannot express); the wrapper compiled for real instead of restoring |
 | `module-layout-unverified` | see the table above |
 | `embeds-target-path` | (v0.3.9) the crate read a value naming the target directory (normally `OUT_DIR`) and a file to be stored contains the absolute target path, or could not be read; storing it would carry this project's path into another, so nothing is stored |
+
+### Upgrading to v0.3.11 — run `gc` once
+
+Run `cargo shared-cache gc` once (add `--max-size 0 --older-than-days 0`, which disable both limits, if you do not want anything evicted) to remove
+plaintext environment values that v0.3.4–v0.3.10 left in closure records. `doctor` shows how many
+records still hold values (`closure records … still hold environment values`). Nothing else changes;
+the cache stays warm.
 
 ### Upgrading to v0.3.9 — nothing to do
 

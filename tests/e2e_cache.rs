@@ -1394,6 +1394,7 @@ fn out_dir_embedding_is_not_stored() {
     );
 }
 
+// vhco:test closure.redact_closure -- T-01 (PROP-2026-0008): the value of a variable a dependency read never appears in any cache file outside the artifacts, closure records included; up to v0.3.10 the closure record stored it in plain text
 // vhco:test explain.compare_variants -- T-07 (PROP-2026-0006): a real store writes explain.json and a consumer record; the value of a variable the dependency read never appears in any cache file outside the artifacts; an entry whose record is missing is reported as unexplained by `why`
 #[test]
 fn explanation_records() {
@@ -1430,12 +1431,6 @@ fn explanation_records() {
         if path.components().any(|c| c.as_os_str() == "files") {
             continue; // the artifacts themselves carry the value by design
         }
-        // KNOWN EXCEPTION (PLAN-2026-0010 F-2): the closure record, unchanged
-        // since v0.3.4, stores the values rustc reported. Removing them changes
-        // that record's format, which PROP-2026-0006 does not authorize.
-        if path.components().any(|c| c.as_os_str() == "closures") {
-            continue;
-        }
         let bytes = std::fs::read(&path).unwrap();
         assert!(
             !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
@@ -1469,5 +1464,137 @@ fn explanation_records() {
     assert!(
         text.contains("[u] unexplained: 1 entries stored before v0.3.10"),
         "{text}"
+    );
+}
+
+/// Every closure record file under the cache root.
+fn closure_records(root: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = files_under(&root.join("closures"))
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .collect();
+    found.sort();
+    found
+}
+
+// vhco:test closure.redact_closure -- T-03 (PROP-2026-0008): `gc --dry-run` counts closure records still holding values and changes nothing; `gc` rewrites them with names only, leaves names-only and corrupt records untouched (the corrupt one counted as failed), prints no name or value, and a scrubbed record still produces a hit
+#[test]
+fn gc_scrubs_closure_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (cargo_home, app) = env_reading_fixture(dir.path());
+    let (ok, _, err) = cargo_with_env("build", &app, &cargo_home, &cache, "v-alpha-91", None);
+    assert!(ok, "{err}");
+    let root = cache.join("rust-cache");
+    let records = closure_records(&root);
+    assert_eq!(records.len(), 1, "{records:?}");
+
+    // Plant what v0.3.10 wrote: the same record with the value inside.
+    let legacy = &records[0];
+    let text = std::fs::read_to_string(legacy).unwrap();
+    assert!(
+        text.contains("\"name\":\"RESEARCH_SETTING\",\"value\":null"),
+        "{text}"
+    );
+    let planted = text.replace(
+        "\"name\":\"RESEARCH_SETTING\",\"value\":null",
+        "\"name\":\"RESEARCH_SETTING\",\"value\":\"v-alpha-91\"",
+    );
+    std::fs::write(legacy, &planted).unwrap();
+    let shard = legacy.parent().unwrap();
+    let names_only = shard.join("ffff-names-only.json");
+    std::fs::write(&names_only, &text).unwrap();
+    let corrupt = shard.join("ffff-corrupt.json");
+    std::fs::write(&corrupt, "{not json").unwrap();
+
+    let gc = |args: &[&str]| {
+        let output = Command::new(cli())
+            .args(args)
+            .env("XDG_CACHE_HOME", &cache)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        String::from_utf8_lossy(&output.stdout).to_string()
+    };
+
+    let dry = gc(&["gc", "--dry-run"]);
+    assert!(
+        dry.contains(
+            "closure records: scanned 3, would scrub environment values from 1, 1 failed\n"
+        ),
+        "{dry}"
+    );
+    assert_eq!(std::fs::read_to_string(legacy).unwrap(), planted);
+
+    let real = gc(&["gc"]);
+    assert!(
+        real.contains("closure records: scanned 3, scrubbed environment values from 1, 1 failed\n"),
+        "{real}"
+    );
+    assert!(
+        !real.contains("RESEARCH_SETTING") && !real.contains("v-alpha-91"),
+        "{real}"
+    );
+    let scrubbed = std::fs::read_to_string(legacy).unwrap();
+    assert!(!scrubbed.contains("v-alpha-91"), "{scrubbed}");
+    assert!(scrubbed.contains("RESEARCH_SETTING"), "{scrubbed}");
+    assert_eq!(std::fs::read_to_string(&names_only).unwrap(), text);
+    assert_eq!(std::fs::read_to_string(&corrupt).unwrap(), "{not json");
+
+    // The scrubbed record still completes the key: a clean rebuild hits.
+    std::fs::remove_file(&names_only).unwrap();
+    std::fs::remove_file(&corrupt).unwrap();
+    let clean = Command::new("cargo")
+        .args(["clean", "-q"])
+        .current_dir(&app)
+        .env("CARGO_HOME", &cargo_home)
+        .status()
+        .unwrap();
+    assert!(clean.success());
+    let (ok, _, err) = cargo_with_env("build", &app, &cargo_home, &cache, "v-alpha-91", None);
+    assert!(ok, "{err}");
+    assert!(err.contains("hit research_dep"), "{err}");
+}
+
+// vhco:test closure.redact_closure -- T-04 (PROP-2026-0008): doctor reports how many closure records still hold environment values, and says none once gc has scrubbed them; it prints no name or value
+#[test]
+fn doctor_reports_closure_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let shard = cache.join("rust-cache/closures/ab");
+    std::fs::create_dir_all(&shard).unwrap();
+    std::fs::write(
+        shard.join("ab01.json"),
+        r#"{"fast_key":"ab01","paths":["/r/lib.rs"],"env":[{"name":"API_TOKEN","value":"zz-secret"}],"recorded_at":1}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        shard.join("ab02.json"),
+        r#"{"fast_key":"ab02","paths":["/r/lib.rs"],"env":[{"name":"OTHER","value":null}],"recorded_at":1}"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(cli())
+            .args(args)
+            .current_dir(dir.path())
+            .env("XDG_CACHE_HOME", &cache)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).to_string()
+    };
+    let before = run(&["doctor"]);
+    assert!(
+        before.contains("closure records     2 (1 still hold environment values \u{2014} run `cargo shared-cache gc`)\n"),
+        "{before}"
+    );
+    assert!(
+        !before.contains("API_TOKEN") && !before.contains("zz-secret"),
+        "{before}"
+    );
+    run(&["gc"]);
+    let after = run(&["doctor"]);
+    assert!(
+        after.contains("closure records     2 (none hold environment values)\n"),
+        "{after}"
     );
 }

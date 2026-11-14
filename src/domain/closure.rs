@@ -47,6 +47,16 @@ pub struct SourceClosure {
     pub recorded_at: i64,
 }
 
+// vhco:domain ScrubReport { scanned: u64; holding: u64; scrubbed: u64; failed: u64 }
+// vhco:about Closure records examined, how many still held environment values, how many were rewritten without them, and how many could not be read or rewritten.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScrubReport {
+    pub scanned: u64,
+    pub holding: u64,
+    pub scrubbed: u64,
+    pub failed: u64,
+}
+
 // vhco:domain ClosureDecision { decision: String }
 // vhco:about What to do about a compilation's closure. There is no third option that keys on a subset: a partial digest is how a cache serves code it never compiled.
 #[derive(Debug, Clone, PartialEq, Eq)]

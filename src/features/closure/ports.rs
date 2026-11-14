@@ -1,4 +1,4 @@
-use crate::domain::{EnvEntry, SourceClosure};
+use crate::domain::{EnvEntry, ScrubReport, SourceClosure};
 use std::path::PathBuf;
 
 // vhco:domain DepInfo { paths: Vec<PathBuf>; env: Vec<EnvEntry> }
@@ -14,6 +14,12 @@ pub struct DepInfo {
 pub trait ClosureStore {
     fn load(&self, fast_key: &str) -> Option<SourceClosure>;
     fn save(&self, closure: &SourceClosure) -> bool;
+}
+
+// vhco:port ClosureScrubber { scrub(bool) -> ScrubReport }
+// vhco:about Finds saved closure records that still hold environment values (written by v0.3.4–v0.3.10) and, unless asked only to count, rewrites them with names only. A record that cannot be read or rewritten is counted as failed and left as it is (PROP-2026-0008 C-02).
+pub trait ClosureScrubber {
+    fn scrub(&self, dry_run: bool) -> ScrubReport;
 }
 
 // vhco:port PathProbe { presence(PathBuf) -> PathPresence }

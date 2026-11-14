@@ -233,3 +233,33 @@ fn byte_search_streams_across_chunks() {
     assert!(search.contains(&absent, b"").is_err());
     assert!(search.contains(&absent, &[b'x'; 4097]).is_err());
 }
+
+use rust_shared_cache::features::closure::redact_closure;
+
+// vhco:test closure.redact_closure -- T-02 (PROP-2026-0008): every value becomes null while names, order, paths, fast key and timestamp are kept; a record without an env section stays without one
+#[test]
+fn redact_keeps_names_and_drops_values() {
+    let mut recorded = closure(&["/r/lib.rs", "/__rust_cache_target__/x"]);
+    recorded.env = Some(vec![
+        entry("API_TOKEN", Some("s3cret")),
+        entry("UNSET", None),
+        entry("EMPTY", Some("")),
+    ]);
+    let redacted = redact_closure(recorded.clone());
+    assert_eq!(
+        redacted.env,
+        Some(vec![
+            entry("API_TOKEN", None),
+            entry("UNSET", None),
+            entry("EMPTY", None),
+        ])
+    );
+    assert_eq!(redacted.paths, recorded.paths);
+    assert_eq!(redacted.fast_key, recorded.fast_key);
+    assert_eq!(redacted.recorded_at, recorded.recorded_at);
+    let without = SourceClosure {
+        env: None,
+        ..recorded
+    };
+    assert_eq!(redact_closure(without.clone()), without);
+}

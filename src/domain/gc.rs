@@ -51,7 +51,7 @@ pub struct GcReport {
     pub dry_run: bool,
 }
 
-// vhco:domain DoctorReport { cache_dir: PathBuf; capabilities: FsCapabilities; strategy: Strategy; entry_count: usize; total_bytes: u64; reclaimable_bytes: u64; policy: PolicyResolution; remap: RemapPlan; warnings: Vec<String> }
+// vhco:domain DoctorReport { cache_dir: PathBuf; capabilities: FsCapabilities; strategy: Strategy; entry_count: usize; total_bytes: u64; reclaimable_bytes: u64; policy: PolicyResolution; remap: RemapPlan; warnings: Vec<String>; closures: ScrubReport }
 // vhco:about The facts that decide whether the cache can work: what the filesystem supports, what was chosen, and what the user should know about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoctorReport {
@@ -67,4 +67,6 @@ pub struct DoctorReport {
     /// Whether automatic path remapping is active for the working directory's target directory.
     pub remap: super::remap::RemapPlan,
     pub warnings: Vec<String>,
+    /// Closure records, and how many still hold environment values (PROP-2026-0008).
+    pub closures: super::closure::ScrubReport,
 }

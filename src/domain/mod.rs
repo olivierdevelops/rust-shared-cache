@@ -22,7 +22,7 @@ pub use artifact::{
 };
 pub use cache_key::{BuildKey, CompilerIdentity, KeyDecision, UncacheableReason};
 pub use cargo_message::CargoMessage;
-pub use closure::{ClosureDecision, EnvEntry, SourceClosure};
+pub use closure::{ClosureDecision, EnvEntry, ScrubReport, SourceClosure};
 pub use dep_info::DepInfoError;
 pub use duplication::{
     ContentFingerprint, DuplicationReport, KindBreakdown, MachineSummary, PackageDuplication,
