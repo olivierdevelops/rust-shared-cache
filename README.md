@@ -11,9 +11,9 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.3.9 (untagged; awaiting the owner) — sharing is the default, and correct across projects' generated files
+## Status: v0.3.9 — sharing is the default, and correct across projects' generated files
 
-**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy; v0.3.5–v0.3.7 stop the cache costing disk, share more, and need no configuration; v0.3.8 closes three wrong-reuse bugs found afterwards; v0.3.9 closes a fourth that needed two projects (INC-2026-0005) and shares `OUT_DIR`-reading crates.** The latest tag is `v0.3.8`; upgrading from v0.3.8 needs nothing, from v0.3.7 or earlier one `cargo clean` per project (see below).
+**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy; v0.3.5–v0.3.7 stop the cache costing disk, share more, and need no configuration; v0.3.8 closes three wrong-reuse bugs found afterwards; v0.3.9 closes a fourth that needed two projects (INC-2026-0005) and shares `OUT_DIR`-reading crates.** The latest tag is `v0.3.9`; upgrading from v0.3.8 needs nothing, from v0.3.7 or earlier one `cargo clean` per project (see below).
 v0.1's observer is still present and still measures duplication.
 
 | Measured on release | Result | Measured at |
@@ -372,7 +372,7 @@ Each milestone is gated on a measured result, not on green tests:
 | **v0.3.6** | **Store threshold 250 → 0 ms, `RUST_CACHE_MIN_COMPILE_MS`** | **Miss overhead ≤ +5% — passed (+1.5%)** |
 | **v0.3.7** | **Automatic path remapping** | **Artifacts byte-identical from two locations — passed (56 of 56)** |
 | **v0.3.8** | **Reuse correctness (F-01–F-03, C-06; PROP-2026-0005)** | **Each fix's test fails on the code before it, passes after; union ≤ stock + 5% in every cell; 0 divergences — passed (tag `v0.3.8`)** |
-| **v0.3.9** | **Target-directory inputs (INC-2026-0005; PROP-2026-0007)** | **T-01 fails on v0.3.8, passes after; 0 divergences on ten public repos; cost ≤ +1% — passed (untagged)** |
+| **v0.3.9** | **Target-directory inputs (INC-2026-0005; PROP-2026-0007)** | **T-01 fails on v0.3.8, passes after; 0 divergences on ten public repos; cost ≤ +1% — passed (tag `v0.3.9`)** |
 | v0.3.10 | `why` / `align` with root-cause tracing (PROP-2026-0006 r4) | names the crate behind a chain of duplicates (xllm: `bitflags` +`std`, 14 crates, 320 MB) |
 | v0.4.0 | Head-to-head against `sccache` | Published either way |
 

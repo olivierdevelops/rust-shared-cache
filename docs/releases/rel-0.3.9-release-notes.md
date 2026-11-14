@@ -2,10 +2,10 @@
 document_id: REL-0.3.9
 title: Release Notes — rust-shared-cache v0.3.9
 document_type: release
-status: draft
+status: released
 created_date: 2026-11-14
 last_updated: 2026-11-14
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -21,9 +21,9 @@ affected_versions:
   from: "0.3.8"
   to: "0.3.9"
 version: "0.3.9"
-git_tag: "v0.3.9 — NOT CREATED (tag only when the owner asks)"
-commit_sha: "pending — recorded when the release commit exists"
-release_date: pending
+git_tag: v0.3.9
+commit_sha: ae4d85f613daf3879b66552b6a51079307443bbd
+release_date: 2026-11-14
 source_branch: master
 previous_version: "0.3.8 (tag v0.3.8)"
 applicable_environments:
@@ -79,7 +79,7 @@ next_review_date: 2026-12-14
 
 # Release Notes — v0.3.9
 
-> **Status:** Draft — **not tagged**
+> **Status:** Released — annotated tag `v0.3.9` on `ae4d85f`
 > **Previous:** [REL-0.3.8](rel-0.3.8-release-notes.md) · **Plan:** PLAN-2026-0011
 > **Owner:** Oliver Luo
 
@@ -88,8 +88,8 @@ next_review_date: 2026-12-14
 | Field | Value |
 |---|---|
 | Version | 0.3.9 (`Cargo.toml`, `Cargo.lock`) |
-| Git tag | **not created**, awaits the owner |
-| Commit | pending |
+| Git tag | `v0.3.9` (annotated: "Fix cross-project closure leakage (INC-2026-0005) and share OUT_DIR readers safely") |
+| Commit | `ae4d85f` |
 | Owner approval | PROP-2026-0007 r1, ROADMAP r8 (RM-005), USECASE-2026-0001 r4 — 2026-11-14 |
 | Key schema | **7** (was 6) |
 
@@ -219,4 +219,5 @@ INC-2026-0005
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-11-14 | Oliver Luo | Released: tag `v0.3.9` on `ae4d85f` at the owner's request ("continue") |
 | 1 | 2026-11-14 | Claude | Draft release note |
