@@ -1393,3 +1393,81 @@ fn out_dir_embedding_is_not_stored() {
         "B must compile its own:\n{err}"
     );
 }
+
+// vhco:test explain.compare_variants -- T-07 (PROP-2026-0006): a real store writes explain.json and a consumer record; the value of a variable the dependency read never appears in any cache file outside the artifacts; an entry whose record is missing is reported as unexplained by `why`
+#[test]
+fn explanation_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (cargo_home, app) = env_reading_fixture(dir.path());
+    let secret = "s3cret-value-7f1e9a";
+    let (ok, _, err) = cargo_with_env("build", &app, &cargo_home, &cache, secret, None);
+    assert!(ok, "{err}");
+
+    let root = cache.join("rust-cache");
+    let entry = files_under(&root.join("invocations"))
+        .into_iter()
+        .filter(|path| path.ends_with("manifest.json"))
+        .find(|path| {
+            let manifest: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            manifest["crate_name"] == "research_dep"
+        })
+        .expect("research_dep entry")
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let record = std::fs::read_to_string(entry.join("explain.json")).expect("explain.json");
+    assert!(
+        record.contains("\"crate_name\":\"research_dep\""),
+        "{record}"
+    );
+    assert!(record.contains("RESEARCH_SETTING"), "{record}");
+    let consumers = std::fs::read_dir(entry.join("consumers")).unwrap().count();
+    assert_eq!(consumers, 1);
+
+    for path in files_under(&root) {
+        if path.components().any(|c| c.as_os_str() == "files") {
+            continue; // the artifacts themselves carry the value by design
+        }
+        // KNOWN EXCEPTION (PLAN-2026-0010 F-2): the closure record, unchanged
+        // since v0.3.4, stores the values rustc reported. Removing them changes
+        // that record's format, which PROP-2026-0006 does not authorize.
+        if path.components().any(|c| c.as_os_str() == "closures") {
+            continue;
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(
+            !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+            "secret value found in {}",
+            path.display()
+        );
+    }
+
+    let why = |args: &[&str]| {
+        let output = Command::new(cli())
+            .args(args)
+            .env("XDG_CACHE_HOME", &cache)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        String::from_utf8_lossy(&output.stdout).to_string()
+    };
+    let text = why(&["why", "research-dep"]);
+    assert!(
+        text.starts_with("research_dep@0.1.0: 1 variants, 1 entries"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[1] 0.1.0  features=[]  used by 1 target dir"),
+        "{text}"
+    );
+
+    std::fs::remove_file(entry.join("explain.json")).unwrap();
+    let text = why(&["why", "research_dep"]);
+    assert!(text.contains("research_dep@?: 1 entries"), "{text}");
+    assert!(
+        text.contains("[u] unexplained: 1 entries stored before v0.3.10"),
+        "{text}"
+    );
+}

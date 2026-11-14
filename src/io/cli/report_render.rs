@@ -206,3 +206,194 @@ pub fn render_doctor(report: &DoctorReport) -> String {
     }
     out
 }
+
+/// `YYYY-MM-DD` (UTC) for Unix seconds.
+pub fn civil_date(secs: i64) -> String {
+    // Howard Hinnant's days-to-civil algorithm.
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// `field (detail)` as `why` and `align` print a difference: list members as
+/// `+added`, `-removed` and `~changed` (in both); scalars as `old → new`.
+pub fn render_difference(difference: &crate::domain::Difference) -> String {
+    let scalar = matches!(
+        difference.field.as_str(),
+        "version" | "edition" | "target" | "compiler"
+    );
+    let detail = if scalar {
+        let old = difference
+            .removed
+            .first()
+            .map(String::as_str)
+            .unwrap_or("?");
+        let new = difference.added.first().map(String::as_str).unwrap_or("?");
+        format!("{old} \u{2192} {new}")
+    } else {
+        let mut parts = Vec::new();
+        for name in &difference.added {
+            let sign = if difference.removed.contains(name) {
+                '~'
+            } else {
+                '+'
+            };
+            parts.push(format!("{sign}{name}"));
+        }
+        for name in &difference.removed {
+            if !difference.added.contains(name) {
+                parts.push(format!("-{name}"));
+            }
+        }
+        parts.join(", ")
+    };
+    if detail.is_empty() {
+        difference.field.clone()
+    } else {
+        format!("{} ({detail})", difference.field)
+    }
+}
+
+/// `why` text output (PROP-2026-0006 CMD-01, r6): one block per unit.
+pub fn render_why(
+    crate_name: &str,
+    reports: &[crate::domain::VariantReport],
+    limit: u32,
+) -> String {
+    if reports.iter().all(|report| report.entries == 0) {
+        return format!("{crate_name}: not in the cache\n");
+    }
+    let mut out = String::new();
+    for report in reports {
+        if report.variants.is_empty() {
+            out.push_str(&format!(
+                "{}: {} entries, {} allocated\n",
+                report.label,
+                report.entries,
+                human_bytes(report.allocated_bytes)
+            ));
+        } else {
+            out.push_str(&format!(
+                "{}: {} variants, {} entries, {} allocated\n",
+                report.label,
+                report.variants.len(),
+                report.entries,
+                human_bytes(report.allocated_bytes)
+            ));
+        }
+        for variant in report.variants.iter().take(limit as usize) {
+            let explanation = &variant.explanation;
+            let users = variant.consumers.len();
+            out.push_str(&format!(
+                "  [{}] {}  features=[{}]  used by {} target {}  last used {}\n",
+                variant.index,
+                explanation.crate_version.as_deref().unwrap_or("?"),
+                explanation.features.join(","),
+                users,
+                if users == 1 { "dir" } else { "dirs" },
+                variant
+                    .last_used
+                    .map(civil_date)
+                    .unwrap_or_else(|| "never".to_string())
+            ));
+            if !variant.differs.is_empty() {
+                let fields: Vec<String> = variant.differs.iter().map(render_difference).collect();
+                out.push_str(&format!("      differs from [1]: {}\n", fields.join(", ")));
+            }
+        }
+        if report.unexplained.entries > 0 {
+            out.push_str(&format!(
+                "  [u] unexplained: {} entries stored before v0.3.10\n",
+                report.unexplained.entries
+            ));
+        }
+    }
+    out
+}
+
+/// `align` text output (PROP-2026-0006 CMD-02, r4).
+pub fn render_align(report: &crate::domain::AlignmentReport) -> String {
+    if report.crates.is_empty() {
+        return "nothing to align\n".to_string();
+    }
+    let mut out = String::new();
+    if report.roots.is_empty() {
+        out.push_str("root causes: none\n");
+    } else {
+        out.push_str("root causes\n");
+        let rows: Vec<[String; 4]> = report
+            .roots
+            .iter()
+            .map(|root| {
+                let differences: Vec<String> =
+                    root.differences.iter().map(render_difference).collect();
+                [
+                    root.crate_name.clone(),
+                    differences.join(", "),
+                    format!("{} dependents", root.dependents.len()),
+                    human_bytes(root.attributed_bytes),
+                ]
+            })
+            .collect();
+        out.push_str(&table(&rows, "  "));
+    }
+    let mut rows = vec![[
+        "crate".to_string(),
+        "variants".to_string(),
+        "reclaimable".to_string(),
+        "differs in".to_string(),
+        "cause".to_string(),
+    ]];
+    for aligned in &report.crates {
+        rows.push([
+            aligned.crate_name.clone(),
+            aligned.variants.to_string(),
+            human_bytes(aligned.reclaimable_bytes),
+            aligned.fields.join(", "),
+            if aligned.follows_from.is_empty() {
+                "root".to_string()
+            } else {
+                format!("follows {}", aligned.follows_from.join(", "))
+            },
+        ]);
+    }
+    out.push_str(&table(&rows, ""));
+    out.push_str(&format!(
+        "{} crates, {} held by non-majority variants (advice only; nothing was changed)\n",
+        report.crates.len(),
+        human_bytes(report.total_reclaimable_bytes)
+    ));
+    out
+}
+
+/// Left-aligned columns separated by two spaces.
+fn table<const N: usize>(rows: &[[String; N]], indent: &str) -> String {
+    let mut widths = [0usize; N];
+    for row in rows {
+        for (column, cell) in row.iter().enumerate() {
+            widths[column] = widths[column].max(cell.chars().count());
+        }
+    }
+    let mut out = String::new();
+    for row in rows {
+        let mut line = indent.to_string();
+        for (column, cell) in row.iter().enumerate() {
+            if column + 1 == N {
+                line.push_str(cell);
+            } else {
+                line.push_str(&format!("{cell:<width$}  ", width = widths[column]));
+            }
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}

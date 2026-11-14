@@ -6,7 +6,7 @@ use crate::infra::{
 use crate::io::cli::{render_machine_summary, render_report, Cli, Command};
 use std::path::{Path, PathBuf};
 
-// vhco:surface cli kind cli calls observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, doctor.diagnose_cache
+// vhco:surface cli kind cli calls observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment
 // vhco:about The Cargo subcommand. Composition happens here and only here: adapters are built and passed into the pure use cases as ports.
 
 // vhco:trigger cli observe/collect_artifacts = cargo shared-cache observe
@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 // vhco:trigger cli gc/mark_reachable = cargo shared-cache gc
 // vhco:trigger cli gc/plan_eviction = cargo shared-cache gc --max-size 20GB
 // vhco:trigger cli doctor/diagnose_cache = cargo shared-cache doctor
+// vhco:trigger cli explain/compare_variants = cargo shared-cache why serde
+// vhco:trigger cli explain/plan_alignment = cargo shared-cache align
 pub fn run(cli: Cli) -> Result<i32, ObserveError> {
     match cli.command {
         Command::Observe { path, cargo_args } => observe_project(Path::new(&path), &cargo_args),
@@ -36,7 +38,57 @@ pub fn run(cli: Cli) -> Result<i32, ObserveError> {
             max_size,
             older_than_days,
         } => run_gc(dry_run, &max_size, older_than_days),
+        Command::Why {
+            crate_name,
+            json,
+            limit,
+        } => Ok(run_why(&crate_name, json, limit)),
+        Command::Align { json, min_variants } => Ok(run_align(json, min_variants)),
     }
+}
+
+/// `why <crate>` (PROP-2026-0006 CMD-01): exit 2 on an invalid name, else 0.
+fn run_why(crate_name: &str, json: bool, limit: u32) -> i32 {
+    use crate::features::explain::{compare_variants, ExplainStore};
+    let valid = !crate_name.is_empty()
+        && crate_name.len() <= 64
+        && crate_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !valid {
+        eprintln!(
+            "error: invalid crate name \"{crate_name}\": expected 1-64 characters from [A-Za-z0-9_-]"
+        );
+        return 2;
+    }
+    let name = crate_name.replace('-', "_");
+    let root = BundleStoreFs::default_root();
+    let entries = crate::infra::FsExplainStore::new(root.clone()).load_all();
+    let reports = compare_variants(&name, &entries);
+    if json {
+        println!("{}", serde_json::to_string(&reports).unwrap_or_default());
+    } else if !root.join("invocations").is_dir() {
+        println!("cache is empty");
+    } else {
+        print!("{}", crate::io::cli::render_why(&name, &reports, limit));
+    }
+    0
+}
+
+/// `align` (PROP-2026-0006 CMD-02): advice only, always exit 0.
+fn run_align(json: bool, min_variants: u32) -> i32 {
+    use crate::features::explain::{plan_alignment, ExplainStore};
+    let root = BundleStoreFs::default_root();
+    let entries = crate::infra::FsExplainStore::new(root.clone()).load_all();
+    let report = plan_alignment(&entries, min_variants);
+    if json {
+        println!("{}", serde_json::to_string(&report).unwrap_or_default());
+    } else if !root.join("invocations").is_dir() {
+        println!("cache is empty");
+    } else {
+        print!("{}", crate::io::cli::render_align(&report));
+    }
+    0
 }
 
 /// Observe one project: run the real build, hash what it produced, report duplication.

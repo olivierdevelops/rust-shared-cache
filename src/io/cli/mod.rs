@@ -41,8 +41,30 @@ pub enum Command {
         #[arg(long, default_value_t = 90)]
         older_than_days: i64,
     },
+    /// Explain why a crate is stored in more than one variant.
+    Why {
+        /// Crate name as rustc names it (`-` is read as `_`).
+        #[arg(value_name = "CRATE")]
+        crate_name: String,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Maximum number of variants printed (the reference is always first).
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: u32,
+    },
+    /// Rank crates by the bytes their extra variants hold, root causes first. Changes nothing.
+    Align {
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Only crates with at least this many variants.
+        #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(2..=1000))]
+        min_variants: u32,
+    },
 }
 
 pub use report_render::{
-    human_bytes, parse_size, render_doctor, render_gc, render_machine_summary, render_report,
+    human_bytes, parse_size, render_align, render_doctor, render_gc, render_machine_summary,
+    render_report, render_why,
 };

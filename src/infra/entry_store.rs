@@ -65,7 +65,7 @@ impl EntryEnumerator for FsEntryStore {
 
 // vhco:todo block-accounting -- size is allocated bytes (st_blocks * 512), not file length, because that is what the disk actually holds; reclaimable bytes are those of files with a single hard link, because a file also linked from a project's target/ survives the cache unlinking it
 /// (allocated bytes, bytes held only by the cache) of every file under `path`.
-fn directory_usage(path: &Path) -> (u64, u64) {
+pub(crate) fn directory_usage(path: &Path) -> (u64, u64) {
     use std::os::unix::fs::MetadataExt;
     let mut total = 0u64;
     let mut only_here = 0u64;

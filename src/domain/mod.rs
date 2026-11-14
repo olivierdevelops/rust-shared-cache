@@ -5,6 +5,7 @@ pub mod closure;
 pub mod dep_info;
 pub mod duplication;
 pub mod error;
+pub mod explain;
 pub mod gc;
 pub mod invocation;
 pub mod lock;
@@ -27,6 +28,10 @@ pub use duplication::{
     ContentFingerprint, DuplicationReport, KindBreakdown, MachineSummary, PackageDuplication,
 };
 pub use error::ObserveError;
+pub use explain::{
+    AlignedCrate, AlignmentReport, Consumer, Difference, EnvDigest, ExplainedEntry, Explanation,
+    ExternDigest, Root, Unexplained, Variant, VariantReport,
+};
 pub use gc::{DoctorReport, EntryUsage, EvictionPlan, GcReport, ReachabilitySet};
 pub use invocation::{
     Extern, FlagArity, FlagOrdering, FlagSpec, InputDigest, LibPath, NormalizedInvocation,

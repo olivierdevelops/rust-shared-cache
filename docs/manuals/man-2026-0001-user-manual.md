@@ -1,6 +1,6 @@
 # Manual — rust-shared-cache v0.3.7
 
-**Version:** 0.3.9 (observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.3.10 (observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -111,6 +111,72 @@ debugger            gdb: set substitute-path /__rust_cache_target__ /home/you/p/
 
 `apparent` is the space the cache's files occupy; `only in the cache` is the part no project also
 links, which is what `gc` can return.
+
+### Explaining sharing — `why` and `align` (v0.3.10)
+
+A crate stored more than once is stored in several **variants**: its key ingredients differ. From
+v0.3.10 every newly stored entry records those ingredients in `explain.json` (crate version, features,
+codegen flags, edition, target, compiler, the content digests of its dependencies, and the names of
+the environment variables it read with a digest of each value; never the values), and which target
+directories use it (`consumers/`). Entries stored by earlier versions have no record and are shown as
+*unexplained*.
+
+```bash
+cargo shared-cache why <CRATE> [--json] [--limit <N>]
+cargo shared-cache align [--json] [--min-variants <N>]
+```
+
+| Command | Flag / argument | Default | Allowed | Meaning |
+|---|---|---|---|---|
+| `why` | `CRATE` | required | 1–64 of `[A-Za-z0-9_-]`; `-` is read as `_` | the crate to explain |
+| `why` | `--limit` | 20 | 1–1000 | variants printed (the reference is always first) |
+| `align` | `--min-variants` | 2 | 2–1000 | only crates with at least this many variants |
+| both | `--json` | off | — | one JSON document instead of text (`why`: an array, one report per unit) |
+
+Variants are compared only within one **unit**: one package at one version. Two versions of a crate
+that coexist in a build (because different dependents need them) are not duplicates and are never
+compared; every build script is labelled with its package (`naga/build_script_build@26.0.0`). `why`
+prints one block per unit; within it, the most-used variant comes first as the **reference** (most
+target directories, then most recent use), and every other variant lists the fields that differ: `+x`
+added, `-x` removed, `~x` changed (a dependency or variable whose digest differs), `old → new` for
+single values. `why <name>` matches the crate name or the package name.
+
+```
+$ cargo shared-cache why bitflags
+bitflags@1.3.2: 1 variants, 1 entries, 108.0 KiB allocated
+  [1] 1.3.2  features=[default]  used by 2 target dirs  last used 2026-11-14
+bitflags@2.13.0: 2 variants, 2 entries, 1.4 MiB allocated
+  [1] 2.13.0  features=[serde,serde_core]  used by 1 target dir  last used 2026-11-14
+  [2] 2.13.0  features=[serde,serde_core,std]  used by 1 target dir  last used 2026-11-14
+      differs from [1]: features (+std)
+```
+
+`align` ranks every crate with several variants by the bytes its extra variants hold. A variant that
+differs **only in its dependencies** is traced to the dependency variant behind it, transitively, so a
+single difference deep in the graph is reported once, as a **root cause**:
+
+```
+$ cargo shared-cache align                  # xllm and a second checkout, measured 2026-11-14
+root causes
+  bitflags@2.13.0     features (+std)                                                          13 dependents  306.8 MiB
+  miniz_oxide@0.8.9   codegen (--C debuginfo=2), externs (~simd_adler32), features (-default)  1 dependents   3.0 MiB
+  simd_adler32@0.3.9  codegen (--C debuginfo=2), features (-const-generics, -default, -std)    0 dependents   900.0 KiB
+crate              variants  reclaimable  differs in  cause
+naga@26.0.0        2         92.1 MiB     externs     follows bitflags@2.13.0
+wgpu_core@26.0.1   2         62.6 MiB     externs     follows bitflags@2.13.0
+…
+17 crates, 310.7 MiB held by non-majority variants (advice only; nothing was changed)
+```
+
+(`--C debuginfo=2` reads "removed `-C debuginfo=2`": Cargo compiles a crate used only by a build
+script without debug info, so such a crate is legitimately stored twice.)
+
+Make the root crate's features match in every project (for example, enable the same feature where it
+is pulled in) and the dependents share again. Both commands only read; they exit 0 (`2` for an invalid
+argument). A missing cache prints `cache is empty`; an unknown crate prints `<crate>: not in the cache`.
+
+The bookkeeping costs nothing measurable: a consumer record is rewritten at most once an hour per
+project and entry.
 
 ### What is cached, and what is not
 

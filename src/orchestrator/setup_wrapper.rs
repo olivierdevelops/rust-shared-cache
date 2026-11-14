@@ -1,12 +1,14 @@
 use crate::domain::{BuildKey, ClosureDecision, Strategy, UncacheableReason};
 use crate::features::closure::{ClosureStore, DepInfoReader, DepInfoWriter};
+use crate::features::explain::ExplainStore;
 use crate::features::materialize::{choose_strategy, FsProbe};
 use crate::features::roots::RootRegistry;
 use crate::features::{cache, closure, invocation, lock, roots};
 use crate::infra::{
     Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsByteSearch,
     FsCapabilityProbe, FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsDepInfoWriter,
-    FsOutputScanner, FsPathProbe, FsRootRegistry, FsTargetDirLocator, RealRustc, RustcFlagRegistry,
+    FsExplainStore, FsOutputScanner, FsPathProbe, FsRootRegistry, FsTargetDirLocator, RealRustc,
+    RustcFlagRegistry,
 };
 use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
@@ -238,6 +240,9 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
                 // cache entry is a miss, never a failure.
                 if restored {
                     report("hit", &parsed.crate_name);
+                    // Which projects use this entry, for `why`/`align`; at most
+                    // one small write per hour per project (PROP-2026-0006 C-02).
+                    touch_consumer(&key, &parsed, target_dir);
                     if std::env::var_os("RUST_CACHE_VERIFY").is_some() {
                         return verify_against_real_compile(&rustc, &call, &parsed, &key, &remap);
                     }
@@ -323,8 +328,17 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
             return code;
         }
     }
-    if let Err(error) = cache::ports::BundleStore::store(&store, &plan) {
-        eprintln!("rust-cache-rustc: could not store entry: {error}");
+    match cache::ports::BundleStore::store(&store, &plan) {
+        Err(error) => eprintln!("rust-cache-rustc: could not store entry: {error}"),
+        Ok(()) => {
+            // The key's readable ingredients beside the entry, so `why` can
+            // say what made two entries of one crate differ (PROP-2026-0006
+            // C-01). Bookkeeping only: a failure leaves the entry unexplained.
+            let record = explanation_for(&parsed, &normalized, &compiler, &folded_env.entries);
+            let explain = FsExplainStore::new(BundleStoreFs::default_root());
+            ExplainStore::save_explanation(&explain, &key, &record);
+            touch_consumer(&key, &parsed, target_dir);
+        }
     }
     locks.release_token(&token.key);
 
@@ -688,6 +702,131 @@ impl FileLockManager {
     fn release_token(&self, key: &str) {
         crate::features::lock::LockManager::release(self, key);
     }
+}
+
+/// Record that this project's target directory used `key` (IO-02). The target
+/// directory is the one the owned remap names, else the one `CACHEDIR.TAG`
+/// locates, else the output directory itself.
+fn touch_consumer(
+    key: &BuildKey,
+    parsed: &crate::domain::ParsedInvocation,
+    target_dir: Option<&Path>,
+) {
+    use crate::features::invocation::TargetDirLocator;
+    let located = match target_dir {
+        Some(dir) => Some(dir.to_path_buf()),
+        None => FsTargetDirLocator.locate(&parsed.out_dir),
+    };
+    let consumer = located.unwrap_or_else(|| parsed.out_dir.clone());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let explain = FsExplainStore::new(BundleStoreFs::default_root());
+    ExplainStore::touch_consumer(&explain, key, &consumer, now);
+}
+
+/// The readable ingredients of a key (PROP-2026-0006 TYPE-01): the normalized
+/// tokens split into features, codegen, edition, target and the rest; the
+/// compiler; extern names with their content-digest prefixes; and the folded
+/// environment as keyed (names with value digests, never values).
+fn explanation_for(
+    parsed: &crate::domain::ParsedInvocation,
+    normalized: &crate::domain::NormalizedInvocation,
+    compiler: &crate::domain::CompilerIdentity,
+    env: &[crate::domain::EnvEntry],
+) -> crate::domain::Explanation {
+    use crate::domain::{EnvDigest, Explanation, ExternDigest};
+    let mut features = Vec::new();
+    let mut codegen = Vec::new();
+    let mut edition = None;
+    let mut target = None;
+    let mut other = Vec::new();
+    for token in &normalized.tokens {
+        let cfg = token
+            .strip_prefix("--cfg ")
+            .or_else(|| token.strip_prefix("--cfg="));
+        if let Some(feature) = cfg.and_then(|cfg| cfg.strip_prefix("feature=")) {
+            let feature = feature.trim_matches('"');
+            if feature.len() <= 128 {
+                features.push(feature.to_string());
+            }
+            continue;
+        }
+        if let Some(rest) = token.strip_prefix("-C") {
+            let option = rest.trim_start();
+            if !["metadata=", "extra-filename=", "incremental="]
+                .iter()
+                .any(|skip| option.starts_with(skip))
+            {
+                codegen.push(token.clone());
+            }
+            continue;
+        }
+        if let Some(value) = flag_value(token, "--edition") {
+            edition = Some(value);
+            continue;
+        }
+        if let Some(value) = flag_value(token, "--target") {
+            target = Some(value);
+            continue;
+        }
+        other.push(token.clone());
+    }
+    features.sort();
+    features.dedup();
+    let mut externs: Vec<ExternDigest> = normalized
+        .inputs
+        .iter()
+        .filter_map(|input| {
+            let name = input.role.strip_prefix("extern:")?;
+            Some(ExternDigest {
+                name: name.to_string(),
+                digest: input.hash.hex.chars().take(16).collect(),
+            })
+        })
+        .collect();
+    externs.sort();
+    let env = env
+        .iter()
+        .map(|entry| EnvDigest {
+            name: entry.name.clone(),
+            value_digest: entry
+                .value
+                .as_ref()
+                .map(|value| blake3::hash(value.as_bytes()).to_hex()[..16].to_string()),
+        })
+        .collect();
+    Explanation {
+        schema: Explanation::SCHEMA,
+        crate_name: parsed.crate_name.clone(),
+        package: std::env::var("CARGO_PKG_NAME")
+            .ok()
+            .filter(|package| !package.is_empty() && package.len() <= 64),
+        crate_version: std::env::var("CARGO_PKG_VERSION")
+            .ok()
+            .filter(|version| version.len() <= 64),
+        features,
+        codegen,
+        edition,
+        target,
+        compiler: compiler.version.chars().take(256).collect(),
+        externs,
+        env,
+        other,
+        recorded_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0),
+    }
+}
+
+/// The value of `--flag=value` or `--flag value`.
+fn flag_value(token: &str, flag: &str) -> Option<String> {
+    let rest = token.strip_prefix(flag)?;
+    rest.strip_prefix('=')
+        .or_else(|| rest.strip_prefix(' '))
+        .map(str::to_string)
 }
 
 #[cfg(test)]

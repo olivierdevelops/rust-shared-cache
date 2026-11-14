@@ -1087,6 +1087,298 @@
           "type": "String"
         }
       ]
+    },
+    {
+      "name": "Explanation",
+      "fields": [
+        {
+          "name": "schema",
+          "type": "u32"
+        },
+        {
+          "name": "crate_name",
+          "type": "String"
+        },
+        {
+          "name": "package",
+          "type": "Option<String>"
+        },
+        {
+          "name": "crate_version",
+          "type": "Option<String>"
+        },
+        {
+          "name": "features",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "codegen",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "edition",
+          "type": "Option<String>"
+        },
+        {
+          "name": "target",
+          "type": "Option<String>"
+        },
+        {
+          "name": "compiler",
+          "type": "String"
+        },
+        {
+          "name": "externs",
+          "type": "Vec<ExternDigest>"
+        },
+        {
+          "name": "env",
+          "type": "Vec<EnvDigest>"
+        },
+        {
+          "name": "other",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "recorded_at",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "ExternDigest",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "digest",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "EnvDigest",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "value_digest",
+          "type": "Option<String>"
+        }
+      ]
+    },
+    {
+      "name": "Consumer",
+      "fields": [
+        {
+          "name": "target_dir",
+          "type": "String"
+        },
+        {
+          "name": "last_used",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "ExplainedEntry",
+      "fields": [
+        {
+          "name": "key",
+          "type": "String"
+        },
+        {
+          "name": "crate_name",
+          "type": "String"
+        },
+        {
+          "name": "allocated_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "explanation",
+          "type": "Option<Explanation>"
+        },
+        {
+          "name": "consumers",
+          "type": "Vec<Consumer>"
+        },
+        {
+          "name": "output_digests",
+          "type": "Vec<String>"
+        }
+      ]
+    },
+    {
+      "name": "Difference",
+      "fields": [
+        {
+          "name": "field",
+          "type": "String"
+        },
+        {
+          "name": "added",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "removed",
+          "type": "Vec<String>"
+        }
+      ]
+    },
+    {
+      "name": "Variant",
+      "fields": [
+        {
+          "name": "index",
+          "type": "u32"
+        },
+        {
+          "name": "keys",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "allocated_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "explanation",
+          "type": "Explanation"
+        },
+        {
+          "name": "consumers",
+          "type": "Vec<Consumer>"
+        },
+        {
+          "name": "last_used",
+          "type": "Option<i64>"
+        },
+        {
+          "name": "differs",
+          "type": "Vec<Difference>"
+        }
+      ]
+    },
+    {
+      "name": "VariantReport",
+      "fields": [
+        {
+          "name": "crate",
+          "type": "String"
+        },
+        {
+          "name": "label",
+          "type": "String"
+        },
+        {
+          "name": "package",
+          "type": "Option<String>"
+        },
+        {
+          "name": "version",
+          "type": "Option<String>"
+        },
+        {
+          "name": "entries",
+          "type": "u32"
+        },
+        {
+          "name": "allocated_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "variants",
+          "type": "Vec<Variant>"
+        },
+        {
+          "name": "unexplained",
+          "type": "Unexplained"
+        }
+      ]
+    },
+    {
+      "name": "Unexplained",
+      "fields": [
+        {
+          "name": "entries",
+          "type": "u32"
+        },
+        {
+          "name": "allocated_bytes",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "AlignedCrate",
+      "fields": [
+        {
+          "name": "crate",
+          "type": "String"
+        },
+        {
+          "name": "variants",
+          "type": "u32"
+        },
+        {
+          "name": "reclaimable_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "fields",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "follows_from",
+          "type": "Vec<String>"
+        }
+      ]
+    },
+    {
+      "name": "Root",
+      "fields": [
+        {
+          "name": "crate",
+          "type": "String"
+        },
+        {
+          "name": "fields",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "differences",
+          "type": "Vec<Difference>"
+        },
+        {
+          "name": "dependents",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "attributed_bytes",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "AlignmentReport",
+      "fields": [
+        {
+          "name": "roots",
+          "type": "Vec<Root>"
+        },
+        {
+          "name": "crates",
+          "type": "Vec<AlignedCrate>"
+        },
+        {
+          "name": "total_reclaimable_bytes",
+          "type": "u64"
+        }
+      ]
     }
   ],
   "definition": {
@@ -2586,6 +2878,81 @@
             ]
           }
         ]
+      },
+      {
+        "name": "explain",
+        "label": "Explain sharing",
+        "about": "Why a crate is stored more than once, and which single difference is behind a chain of duplicates (PROP-2026-0006 r4).",
+        "use_cases": [
+          {
+            "name": "compare_variants",
+            "label": "Explain the variants of one crate, per package version",
+            "in": [
+              {
+                "name": "crate_name",
+                "type": "String"
+              },
+              {
+                "name": "entries",
+                "type": "Vec<ExplainedEntry>"
+              }
+            ],
+            "out": "Vec<VariantReport>",
+            "needs": [],
+            "todos": [
+              {
+                "id": "select-the-crate",
+                "todo": "keep entries whose crate name, or package name with '-' read as '_', matches; entries without an explanation record are counted in one extra unexplained report labelled <name>@?, never guessed"
+              },
+              {
+                "id": "split-into-units",
+                "todo": "a unit is one package (else the crate name) at one version and crate name; coexisting versions and different packages' build scripts are never compared with each other (R19). One report per unit, sorted by label <crate>@<version> or <package>/<crate>@<version>"
+              },
+              {
+                "id": "group-identical-explanations",
+                "todo": "within a unit, entries whose explanations are equal ignoring recorded_at form one variant; its consumers are the union by target dir (latest last_used), its bytes the sum"
+              },
+              {
+                "id": "order-reference-first",
+                "todo": "the reference variant has the most consumers, then the latest last_used, then the smallest key; the rest follow in the same order, indexed from 1"
+              },
+              {
+                "id": "diff-against-reference",
+                "todo": "each non-reference variant lists exactly the fields that differ from the reference, in the order version, features, codegen, edition, target, compiler, externs, env, other; list fields carry added/removed members, scalar fields the single values"
+              }
+            ]
+          },
+          {
+            "name": "plan_alignment",
+            "label": "Rank what to unify and trace root causes",
+            "in": [
+              {
+                "name": "entries",
+                "type": "Vec<ExplainedEntry>"
+              },
+              {
+                "name": "min_variants",
+                "type": "u32"
+              }
+            ],
+            "out": "AlignmentReport",
+            "needs": [],
+            "todos": [
+              {
+                "id": "rank-multi-variant-crates",
+                "todo": "for every unit with at least min_variants variants, reclaimable bytes are those of all non-reference variants; units sort by reclaimable desc, then label"
+              },
+              {
+                "id": "attribute-extern-only-variants",
+                "todo": "a non-reference variant whose only differing field is externs follows the variants of the dependencies whose digests changed: the digest is looked up in every entry's output digests; a match on a non-reference variant of a multi-variant crate follows that variant's attribution transitively (R18)"
+              },
+              {
+                "id": "declare-roots",
+                "todo": "a variant that differs in any other field, whose changed extern matches no entry or a reference variant, or that sits on a cycle, is a root; each root crate reports its differences, its dependents and the bytes of itself plus everything attributed to it, sorted by those bytes desc"
+              }
+            ]
+          }
+        ]
       }
     ],
     "surfaces": [
@@ -2595,6 +2962,8 @@
         "calls": [
           "cache.resolve_policy",
           "doctor.diagnose_cache",
+          "explain.compare_variants",
+          "explain.plan_alignment",
           "gc.mark_reachable",
           "gc.plan_eviction",
           "invocation.plan_remap",
@@ -2789,6 +3158,12 @@
       },
       {
         "name": "FsByteSearch"
+      },
+      {
+        "name": "explain_store_fs"
+      },
+      {
+        "name": "FsExplainStore"
       }
     ]
   },

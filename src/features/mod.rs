@@ -1,6 +1,7 @@
 pub mod cache;
 pub mod closure;
 pub mod doctor;
+pub mod explain;
 pub mod gc;
 pub mod invocation;
 pub mod lock;
