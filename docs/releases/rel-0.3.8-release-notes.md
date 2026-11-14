@@ -2,10 +2,10 @@
 document_id: REL-0.3.8
 title: Release Notes — rust-shared-cache v0.3.8
 document_type: release
-status: draft
+status: released
 created_date: 2026-11-14
 last_updated: 2026-11-14
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -21,9 +21,9 @@ affected_versions:
   from: "0.3.7"
   to: "0.3.8"
 version: "0.3.8"
-git_tag: "v0.3.8 — NOT CREATED (tag only when the owner asks)"
-commit_sha: "pending — recorded when the release commit exists"
-release_date: pending
+git_tag: v0.3.8
+commit_sha: b05c9c4b4225aa5fae39ae8c17a24f5547767ab9
+release_date: 2026-11-14
 source_branch: master
 previous_version: "0.3.7 (tag v0.3.7)"
 applicable_environments:
@@ -71,7 +71,7 @@ next_review_date: 2026-12-14
 
 # Release Notes — v0.3.8
 
-> **Status:** Draft — **not tagged**
+> **Status:** Released — annotated tag `v0.3.8` on `b05c9c4`
 > **Previous:** [REL-0.3.7](rel-0.3.7-release-notes.md) · **Plan:** PLAN-2026-0009
 > **Owner:** Oliver Luo
 
@@ -80,8 +80,8 @@ next_review_date: 2026-12-14
 | Field | Value |
 |---|---|
 | Version | 0.3.8 (`Cargo.toml`, `Cargo.lock` updated) |
-| Git tag | **not created** — awaits the owner |
-| Commit | pending; phases 1–4 are `3dfaf67`, `d6dbd36`, `e5f0633`, `7b4cd4f` on `master` |
+| Git tag | `v0.3.8` (annotated: "Fix cache reuse freshness and guard unsafe input transitions") |
+| Commit | `b05c9c4` (phase 5); phases 1–4 are `3dfaf67`, `d6dbd36`, `e5f0633`, `7b4cd4f` on `master` |
 | Owner approval | PROP-2026-0005 r2, ROADMAP r4 (RM-002), USECASE-2026-0001 r3 — 2026-11-13 |
 | Key schema | **6** (was 5) |
 
@@ -254,4 +254,5 @@ INC-2026-0004 ·
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-11-14 | Oliver Luo | Released: annotated tag `v0.3.8` on `b05c9c4` at the owner's request |
 | 1 | 2026-11-14 | Claude | Draft release note, phases 1–5 |
