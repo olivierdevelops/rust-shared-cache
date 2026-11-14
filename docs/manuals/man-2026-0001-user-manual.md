@@ -1,6 +1,6 @@
 # Manual — rust-shared-cache v0.3.7
 
-**Version:** 0.3.7 (observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.3.8 (observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -116,7 +116,9 @@ links, which is what `gc` can return.
 
 | Kind | Cached | Why |
 |---|---|---|
-| Registry and git dependencies | **Yes** | Stable, expensive, shared between projects |
+| Registry and git dependencies | **Yes** | Stable, expensive, shared between projects. A crate counts as a dependency only when **every** crate root lies under `<CARGO_HOME>/registry/src` or `<CARGO_HOME>/git/checkouts` of the Cargo home Cargo reports (it exports `CARGO_HOME` to rustc even when you never set it) |
+| Path dependencies, including ones in a directory merely *named* like a registry | No | They are your own editable code. Before v0.3.8 a path-name fallback cached them (C-06) |
+| Crates where both `foo.rs` and `foo/mod.rs` exist beside a recorded module, or either cannot be inspected | No (`module-layout-unverified`) | rustc rejects the ambiguity (E0761) but a remembered closure cannot see a newly added file; the guard checks both spellings before reuse. It is conservative: a valid `#[path]` layout with the other spelling present compiles but is not cached |
 | Workspace-local crates | No | They change constantly; Cargo's incremental mode already covers them |
 | Units built with `-C incremental` | No | Mutable per-project compiler state |
 | Capability probes (`-vV`, `--print`) | No | Not compilations |
@@ -124,14 +126,41 @@ links, which is what `gc` can return.
 | Compilations faster than `RUST_CACHE_MIN_COMPILE_MS` | No (default threshold 0, so none are refused) | Before v0.3.6 the threshold was a fixed 250 ms; it was the reason fast crates were never shared. Storing is now a hard link plus a hash, so the default stores everything |
 | `.d` dependency-info files | No | They record absolute paths; regenerated per project on restore |
 
-Every refusal is reported with a typed reason under `RUST_CACHE_VERBOSE=1`.
+Every refusal is reported with a typed reason under `RUST_CACHE_VERBOSE=1`. v0.3.8 adds two labels
+(`rust-cache-rustc: uncacheable (<label>)`, no values or paths in the message):
+
+| Label | Meaning |
+|---|---|
+| `dep-info-unavailable` | this project's `.d` file could not be rendered or written (for example the output path contains `:`, `#`, `$`, a tab or a backslash, which dep-info cannot express); the wrapper compiled for real instead of restoring |
+| `module-layout-unverified` | see the table above |
+
+### Upgrading to v0.3.8 — run `cargo clean` once per project
+
+v0.3.8 fixes three wrong-reuse bugs found after v0.3.7 (RES-2026-0001). The cache key schema is now 6,
+so v0.3.5–v0.3.7 entries are never reused and the first build is a cold miss. **Each project also
+needs one `cargo clean`:** Cargo decides freshness from the `.d` files already in `target/`, and the
+ones written by earlier wrappers lack the environment records, so Cargo keeps considering them fresh
+and never asks the wrapper. After one clean, a changed `env!`/`option_env!` value rebuilds the crate as
+expected. If correctness is in doubt, unset `RUSTC_WRAPPER`, `cargo clean` and rebuild with stock rustc;
+do not roll back to v0.3.7 caching as a recovery.
+
+What the three fixes mean in practice:
+
+- **Environment changes** (F-01): after a restored hit, changing a variable a dependency reads with
+  `env!`/`option_env!` rebuilds that dependency. The wrapper writes rustc's `# env-dep:` records into
+  the restored `.d` file, before any artifact is placed.
+- **Caller remaps** (F-02): see *Cross-project sharing and path remapping*.
+- **Module layout** (F-03): see the table above.
+
+A proc macro that reads an environment variable while expanding is still not keyed (rustc reports
+nothing about it); declare such variables in `RUST_CACHE_EXTRA_ENV_KEYS`.
 
 ### Cross-project sharing and path remapping (automatic since v0.3.7)
 
 With debug information enabled, rustc embeds the Cargo **target directory** into some compiled
 artifacts, so two projects compiling identical source produce **different bytes** (see
 INC-2026-0001) and could never share a cache entry. Before v0.3.7 you had to avoid that yourself with
-`RUSTFLAGS="--remap-path-prefix=$PWD=/build"`, and without it nothing was shared across projects.
+`RUSTFLAGS="--remap-path-prefix=$PWD=/build"`, and without it nothing was shared across projects. (From v0.3.8 that hand-written remap no longer shares across projects either; leave remapping to the wrapper.)
 
 **Now the wrapper does it.** For every compilation it would cache (a dependency from the registry or
 git), it finds the Cargo target directory (the nearest directory above `--out-dir` that holds Cargo's
@@ -151,7 +180,7 @@ What it does **not** touch:
   keeps your real paths);
 - dependency **source** paths — a dependency is compiled from its own source directory, which is the
   same for every project, so debuggers still find dependency sources;
-- a remap you supplied yourself (through `RUSTFLAGS` or otherwise): it is used as is and nothing is added.
+- a remap you supplied yourself (through `RUSTFLAGS` or otherwise): nothing is added, and since v0.3.8 your remap is **keyed exactly as written** (source side included). Your builds therefore reuse entries within one project, but two projects with different remap sources no longer share — that sharing was a wrong-reuse bug (F-02). Cross-project sharing comes only from the wrapper's own remap.
 
 **What changes for you.** A dependency artifact path that points *into the target directory* (for
 example a build script's `OUT_DIR`) reads `/__rust_cache_target__/...` in debug information. To make a

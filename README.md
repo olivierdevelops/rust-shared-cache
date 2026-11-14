@@ -11,9 +11,9 @@ increment ships only what has been demonstrated.
 
 ---
 
-## Status: v0.3.7 — sharing is the default
+## Status: v0.3.8 (untagged; awaiting the owner) — sharing is the default, and now correct in three more cases
 
-**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy; v0.3.5–v0.3.7 stop the cache costing disk, share more, and need no configuration.**
+**v0.2 makes builds faster; v0.3 makes the bytes exist once; v0.3.1–v0.3.4 make the key trustworthy; v0.3.5–v0.3.7 stop the cache costing disk, share more, and need no configuration; v0.3.8 closes three wrong-reuse bugs found afterwards.** The latest tag is `v0.3.7`; upgrading to v0.3.8 needs one `cargo clean` per project (see below).
 v0.1's observer is still present and still measures duplication.
 
 | Measured on release | Result | Measured at |
@@ -31,6 +31,10 @@ v0.1's observer is still present and still measures duplication.
 | Cache hits recompiled and byte-compared | **2,064 verified, 0 divergences** (344 hits × 6 passes — re-verification of the same entries, not 2,064 distinct ones) | v0.3.7 |
 | Union disk, 16 generated corpora (N=4,8; overlap 0–100%), **default configuration, no `RUSTFLAGS`** | **+1.2% to +1.4% at 0% overlap, −46% to −76% at 25–100% overlap** — identical to a hand-written remap in every cell (v0.3.4 default: +22% to +78%) | v0.3.7 |
 | Dependency artifacts byte-identical across two project locations | **56 of 56** (50 of 56 without the remap) | v0.3.7 |
+| Union disk, same 8 cells re-run on the correctness build, default configuration | **+1.2% / +1.3% at 0% overlap, −46% to −76% at 25–100%**; the two 50% cells read −52.6% / −63.1% for v0.3.7 and v0.3.8 alike (RPT-2026-0013 had −54.6% / −64.1%) | v0.3.8 |
+| Union disk with a **hand-written** `--remap-path-prefix` | **+0.5% to +0.7%, 0 cross-project hits** — such builds now reuse within one project only | v0.3.8 |
+| All-hit rebuild vs v0.3.7, same session | **+0.4%** (n=30 interleaved); rebuild ≈ 10× stock; miss overhead +2.4%; cross-project warm **6.88×** stock | v0.3.8 |
+| Cache hits recompiled and byte-compared | **2,064 verified, 0 divergences** (again 344 entries × 6 passes) | v0.3.8 |
 
 ```bash
 export RUSTC_WRAPPER=/path/to/rust-cache-rustc
@@ -91,13 +95,36 @@ per project in that corpus). The wrapper now adds the remap itself (v0.3.7) and 
 default (v0.3.6). The v0.3.4 measurements are in
 RPT-2026-0008.
 
+### What v0.3.8 changed — three wrong-reuse bugs closed
+
+Found after v0.3.7 by research (RES-2026-0001), reproduced, fixed, and each guarded by a test that
+**failed on the previous code** (TEST-2026-0004,
+INC-2026-0004):
+
+- **Environment changes now reach restored dependencies.** A restored hit writes rustc's `# env-dep:`
+  records into the project's `.d` file before it places any artifact, so changing a variable a dependency
+  reads with `env!`/`option_env!` rebuilds it.
+- **A remap you write yourself is keyed exactly.** It reuses within one project and no longer shares
+  across projects; the wrapper's own remap still does. Only the wrapper's own, proven-owned remap removes
+  `--out-dir` from the key.
+- **Newly ambiguous modules are not served from the cache.** `foo.rs` plus `foo/mod.rs` makes rustc fail
+  with E0761; a guard now checks both spellings before reuse (conservative: a valid `#[path]` layout with
+  the other spelling present is compiled, not cached).
+- **Only real registry/git dependencies are cached.** Classification uses the Cargo home Cargo reports;
+  a path dependency in a directory merely *named* like a registry is your own code.
+
+**Upgrade:** the cache key schema is now 6 and **each project needs one `cargo clean`**, because Cargo
+judges freshness from the `.d` files already in `target/`. See the manual's *Upgrading to v0.3.8*. The
+measured cost of all this is within noise (RPT-2026-0014).
+The release record is [REL-0.3.8](docs/releases/rel-0.3.8-release-notes.md) (draft until tagged).
+
 ### What v0.3.7 changed — no configuration
 
 The wrapper now appends `--remap-path-prefix=<target dir>=/__rust_cache_target__` to every compilation
 it would cache, so a dependency compiled in any project has the same bytes and the same key. You no
 longer set `RUSTFLAGS`. It touches only cacheable dependency compiles; your own crates keep real paths,
 and dependency *source* paths are unchanged (a dependency compiles from its own source directory).
-A remap you supply yourself is used as is. `RUST_CACHE_NO_AUTO_REMAP=1` turns it off, and
+A remap you supply yourself is not touched; since v0.3.8 it is keyed exactly and reused within one project only. `RUST_CACHE_NO_AUTO_REMAP=1` turns it off, and
 `cargo shared-cache doctor` prints the active remap with the exact `gdb` / `lldb` setting that maps
 the placeholder back.
 
@@ -226,21 +253,11 @@ being trusted — see `tests/invocation_ordering.rs`.
 
 ### Known correctness gaps
 
-**Three reuse gaps found after v0.3.7 was built** (RES-2026-0001;
-fix proposed for v0.3.8 in PROP-2026-0005, not yet approved):
-
-- **F-01 — after a cache hit, Cargo misses environment changes.** The restored dep-info omits rustc's
-  `# env-dep:` lines. Run `cargo clean -p <crate>` after changing a variable a crate reads with `env!`.
-  This gap also exists in v0.3.4 and earlier. **Fixed on `master` for v0.3.8 (unreleased)**; upgrading
-  will need one `cargo clean` per project.
-- **F-02 — compilations that differ only in a caller-written `--remap-path-prefix` source can share
-  an entry.** Leave remapping to the wrapper, or set `RUST_CACHE_DISABLE=1` for such builds.
-  **Fixed on `master` for v0.3.8 (unreleased):** a caller's remap is keyed exactly, so it is reused
-  within one project and no longer shared across projects; cross-project sharing comes from the
-  wrapper's automatic remap.
-- **F-03 — `foo.rs` alongside `foo/mod.rs` (rustc E0761) is hidden by an earlier hit.** Keep only one
-  of the two files. **Fixed on `master` for v0.3.8 (unreleased):** a guard checks both module
-  spellings before reuse; it is conservative and may decline to cache a valid `#[path]` layout.
+**Three wrong-reuse bugs found after v0.3.7 are fixed in v0.3.8** (see above and
+INC-2026-0004). If you are still on
+`v0.3.7` they remain: after a restored hit Cargo misses `env!` value changes (run `cargo clean -p <crate>`),
+a caller-written remap can collide with another (leave remapping to the wrapper), and `foo.rs` beside
+`foo/mod.rs` can be hidden by an earlier hit (keep one). The first also exists in v0.3.4 and earlier.
 
 **A proc macro that reads `std::env::var` while expanding is not keyed.** That read happens in the
 macro's own process, so rustc never reports it and the wrapper cannot see it. Declare such variables
@@ -339,7 +356,7 @@ Each milestone is gated on a measured result, not on green tests:
 | **v0.3.5** | **Link ingest, integrity checking, honest GC accounting** | **Union disk ≤ stock + 5% at every measured overlap; planted corruption detected — passed** |
 | **v0.3.6** | **Store threshold 250 → 0 ms, `RUST_CACHE_MIN_COMPILE_MS`** | **Miss overhead ≤ +5% — passed (+1.5%)** |
 | **v0.3.7** | **Automatic path remapping** | **Artifacts byte-identical from two locations — passed (56 of 56)** |
-| v0.3.8 | Reuse correctness (F-01–F-03, PROP-2026-0005, proposed) | Each fix's test fails on v0.3.7, passes there |
+| **v0.3.8** | **Reuse correctness (F-01–F-03, C-06; PROP-2026-0005)** | **Each fix's test fails on the code before it, passes after; union ≤ stock + 5% in every cell; 0 divergences — passed (untagged)** |
 | v0.4.0 | Head-to-head against `sccache` | Published either way |
 
 Full design: PROPOSAL-2026-0001
@@ -347,7 +364,8 @@ and PROPOSAL-2026-0002.
 
 ## Documentation
 
-- Corrective proposal — proposed fixes, migration, typed contracts and tests; not approved
+- PROP-2026-0005 — the approved correctness design behind v0.3.8 · [REL-0.3.8](docs/releases/rel-0.3.8-release-notes.md) · [Demo](docs/demos/demo-2026-0005-cache-reuse-correctness.md)
+- PROP-2026-0006 — approved, not started: `why`/`align`, `scan`/`sweep`, reflink `dedupe`
 - Documentation index · Correctness and upstream research — reproduced v0.3.7 gaps and candidate improvements
 - [Manual](docs/manuals/man-2026-0001-user-manual.md) — commands and configuration
 - Architecture — layers and the VHCO structure

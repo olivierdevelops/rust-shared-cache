@@ -6,6 +6,10 @@
 #
 #   compare-versions.sh <old-wrapper> <new-wrapper> [n] [old-label] [new-label]
 #
+# Both runs use the DEFAULT configuration (no RUSTFLAGS): since v0.3.8 a hand-written remap is keyed per
+# project, and cross-project sharing comes from the wrapper's automatic remap (v0.3.7+). Versions before
+# v0.3.7 share nothing in this configuration, so a v0.3.4-or-older baseline measures all misses.
+#
 # Build an older baseline with:  git worktree add --detach <dir> <tag> && cargo build --release
 set -u
 OLD="${1:?old wrapper path}"
@@ -22,12 +26,12 @@ run() { # $1=wrapper $2=label
     printf 'fn main(){println!("ok");}\n' > "$R/$p/src/main.rs"
   done
   # cold: populate from project a
-  ( cd "$R/a" && RUSTFLAGS="--remap-path-prefix=$R/a=/build" RUSTC_WRAPPER=$W \
+  ( cd "$R/a" && RUSTC_WRAPPER=$W \
       XDG_CACHE_HOME=$R/cache cargo build >/dev/null 2>&1 )
   # warm: project b reuses a's entries — this is what we time
   local t0 t1
   t0=$(date +%s%N)
-  ( cd "$R/b" && RUSTFLAGS="--remap-path-prefix=$R/b=/build" RUSTC_WRAPPER=$W \
+  ( cd "$R/b" && RUSTC_WRAPPER=$W \
       XDG_CACHE_HOME=$R/cache RUST_CACHE_VERBOSE=1 cargo build >/dev/null 2>"$R/b.log" )
   t1=$(date +%s%N)
   local hits misses

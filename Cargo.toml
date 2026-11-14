@@ -1,6 +1,6 @@
 [package]
 name = "rust-shared-cache"
-version = "0.3.7"
+version = "0.3.8"
 edition = "2021"
 description = "Global compilation caching and content deduplication for Cargo — exact rustc invocation cache with link materialization"
 license = "MIT OR Apache-2.0"
