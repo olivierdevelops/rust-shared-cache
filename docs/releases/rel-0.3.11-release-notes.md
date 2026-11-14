@@ -2,10 +2,10 @@
 document_id: REL-0.3.11
 title: Release Notes — rust-shared-cache v0.3.11
 document_type: release
-status: draft
+status: released
 created_date: 2026-11-14
 last_updated: 2026-11-14
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -21,9 +21,9 @@ affected_versions:
   from: "0.3.10"
   to: "0.3.11"
 version: "0.3.11"
-git_tag: "v0.3.11 — not yet created"
-commit_sha: "pending"
-release_date: pending
+git_tag: v0.3.11
+commit_sha: ea105fdb05df592bd299f0c2db12efd9011e9bd4
+release_date: 2026-11-14
 source_branch: master
 previous_version: "0.3.10 (tag v0.3.10)"
 applicable_environments:
@@ -75,7 +75,7 @@ next_review_date: 2026-12-14
 
 # Release Notes — v0.3.11
 
-> **Status:** Draft — tag pending
+> **Status:** Released — annotated tag `v0.3.11` on `ea105fd`
 > **Previous:** [REL-0.3.10](rel-0.3.10-release-notes.md) · **Plan:** PLAN-2026-0012
 > **Owner:** Oliver Luo
 
@@ -84,8 +84,8 @@ next_review_date: 2026-12-14
 | Field | Value |
 |---|---|
 | Version | 0.3.11 |
-| Git tag | pending |
-| Commit | pending |
+| Git tag | `v0.3.11` (annotated: "Closure records keep environment variable names only; gc scrubs older records") |
+| Commit | `ea105fd` |
 | Owner approval | PROP-2026-0008 r1, ROADMAP r12 (RM-006), USECASE-2026-0002 r2, USECASE-2026-0003 r3 — 2026-11-14 |
 | Key schema | 7 (unchanged; the cache stays warm) |
 
@@ -205,4 +205,5 @@ RPT-2026-0018
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-11-14 | Oliver Luo | Released: tag `v0.3.11` on `ea105fd` (owner: "approved") |
 | 1 | 2026-11-14 | Claude | Draft release note |
