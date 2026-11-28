@@ -17,9 +17,15 @@ const MAX_ATTEMPTS: usize = 16;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// `<entry>/cost.json` (PROP-2026-0010 IO-01). Unknown fields are ignored.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Cost {
+    compile_ms: u64,
+}
+
 // vhco:infra FsExplainStore -- reads and writes explain.json and consumers/<t>.json beside each cache entry, and lists every current-schema entry for why/align
 // vhco:about Every write is a create-new scratch file renamed into place, so a reader sees a whole record or none. Every failure is swallowed into `false`: these records explain the cache, they never decide what it serves.
-// vhco:file write `<entry>/explain.json` and `<entry>/consumers/<t>.json` via `.explain-<pid>-<n>.tmp` / `consumers/.<t>-<pid>-<n>.tmp`; read every `<cache>/invocations/<hh>/<key>/manifest.json`
+// vhco:file write `<entry>/explain.json`, `<entry>/consumers/<t>.json` and `<entry>/cost.json` via `.explain-<pid>-<n>.tmp` / `consumers/.<t>-<pid>-<n>.tmp` / `.cost-<pid>-<n>.tmp`; read every `<cache>/invocations/<hh>/<key>/manifest.json`
 pub struct FsExplainStore {
     root: PathBuf,
 }
@@ -79,6 +85,10 @@ impl FsExplainStore {
             .collect();
         output_digests.sort();
         output_digests.dedup();
+        let compile_ms = std::fs::read_to_string(dir.join("cost.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Cost>(&text).ok())
+            .map(|cost| cost.compile_ms);
         Some(ExplainedEntry {
             key: manifest.build_key.hex,
             crate_name: manifest.crate_name,
@@ -86,6 +96,7 @@ impl FsExplainStore {
             explanation,
             consumers,
             output_digests,
+            compile_ms,
         })
     }
 }
@@ -126,6 +137,14 @@ impl ExplainStore for FsExplainStore {
             return false;
         };
         publish(&dir, &format!(".{name}"), &destination, &text)
+    }
+
+    fn record_cost(&self, key: &BuildKey, compile_ms: u64) -> bool {
+        let dir = self.entry_dir(key);
+        let Ok(text) = serde_json::to_string(&Cost { compile_ms }) else {
+            return false;
+        };
+        publish(&dir, ".cost", &dir.join("cost.json"), &text)
     }
 
     fn load_all(&self) -> Vec<ExplainedEntry> {

@@ -6,7 +6,7 @@ use crate::infra::{
 use crate::io::cli::{render_machine_summary, render_report, Cli, Command};
 use std::path::{Path, PathBuf};
 
-// vhco:surface cli kind cli calls observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment, setup.plan_enable, setup.plan_disable
+// vhco:surface cli kind cli calls observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment, explain.summarize_reuse, setup.plan_enable, setup.plan_disable
 // vhco:about The Cargo subcommand. Composition happens here and only here: adapters are built and passed into the pure use cases as ports.
 
 // vhco:trigger cli observe/collect_artifacts = cargo shared-cache observe
@@ -21,10 +21,17 @@ use std::path::{Path, PathBuf};
 // vhco:trigger cli doctor/diagnose_cache = cargo shared-cache doctor
 // vhco:trigger cli explain/compare_variants = cargo shared-cache why serde
 // vhco:trigger cli explain/plan_alignment = cargo shared-cache align
+// vhco:trigger cli explain/summarize_reuse = cargo shared-cache stats
 pub fn run(cli: Cli) -> Result<i32, ObserveError> {
     match cli.command {
         Command::Observe { path, cargo_args } => observe_project(Path::new(&path), &cargo_args),
         Command::Stats => {
+            // Read from the cache itself first (PROP-2026-0010 C-04), so the
+            // figure is there even when the observation store fails below.
+            let explain = crate::infra::FsExplainStore::new(BundleStoreFs::default_root());
+            let entries = crate::features::explain::ExplainStore::load_all(&explain);
+            let reuse = crate::features::explain::summarize_reuse(&entries);
+            print!("{}", crate::io::cli::render_reuse_summary(&reuse));
             let store =
                 ObservationDb::open(&ObservationDb::default_path()).map_err(ObserveError::Store)?;
             let summary = observe::summarize_machine(&store).map_err(ObserveError::Store)?;

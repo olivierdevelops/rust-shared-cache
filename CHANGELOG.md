@@ -3,7 +3,21 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
-## v0.4.0 — ready for other users (unreleased)
+## v0.5.0 — reuse you can see
+
+- **Fixed:** a target directory that existed before Cargo's first build in it (`mkdir target`, a CI step
+  that restores `target/`, a container volume, a pre-made `CARGO_TARGET_DIR`) shared nothing: every
+  dependency missed, silently. Since v0.3.7. It now shares like any other
+  (INC-2026-0006).
+- With `RUST_CACHE_VERBOSE=1`, a dependency that cannot be shared because no target directory was found
+  says so: `remap unavailable <crate> (…)`.
+- `cargo shared-cache stats` starts with **Cache reuse**, read from the cache itself: entries reused by
+  other target directories, restores, bytes restored instead of compiled, and compile time avoided. Each
+  figure is a lower bound. Compile time is recorded for entries stored from this version on.
+
+Details: PROP-2026-0010.
+
+## v0.4.0 — ready for other users (2026-11-28)
 
 - `cargo shared-cache enable` / `disable` turn the cache on and off by editing `build.rustc-wrapper` in
   `~/.cargo/config.toml` (comments kept, backup written, another wrapper never replaced without

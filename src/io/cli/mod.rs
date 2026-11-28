@@ -80,5 +80,6 @@ pub enum Command {
 
 pub use report_render::{
     human_bytes, parse_size, render_align, render_closure_deletion, render_disable, render_doctor,
-    render_enable, render_gc, render_machine_summary, render_report, render_scrub, render_why,
+    render_enable, render_gc, render_machine_summary, render_report, render_reuse_summary,
+    render_scrub, render_why,
 };

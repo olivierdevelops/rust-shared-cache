@@ -126,6 +126,11 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
         call.args.extend(remap.arguments());
         parsed = invocation::parse_invocation(&call.args, &registry);
     }
+    // PROP-2026-0010 C-02 (R4): without a located target directory the key holds
+    // this project's absolute path, so nothing is shared. Say so, once per crate.
+    if remap.status == crate::domain::RemapStatus::Unavailable {
+        report_remap_unavailable(&parsed.crate_name);
+    }
 
     let digester = Blake3SourceDigester;
     // Only a rule the wrapper injected itself may take the output directory out
@@ -386,6 +391,9 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
             let explain = FsExplainStore::new(BundleStoreFs::default_root());
             ExplainStore::save_explanation(&explain, &key, &record);
             touch_consumer(&key, &parsed, target_dir);
+            // How long this compilation took, so `stats` can say what later
+            // restores saved (PROP-2026-0010 C-03). A failure is ignored.
+            ExplainStore::record_cost(&explain, &key, elapsed_ms);
         }
     }
     locks.release_token(&token.key);
@@ -790,6 +798,14 @@ fn normalize_env_value(value: &str) -> String {
 fn report(kind: &str, crate_name: &str) {
     if std::env::var_os("RUST_CACHE_VERBOSE").is_some() {
         eprintln!("rust-cache-rustc: {kind} {crate_name}");
+    }
+}
+
+fn report_remap_unavailable(crate_name: &str) {
+    if std::env::var_os("RUST_CACHE_VERBOSE").is_some() {
+        eprintln!(
+            "rust-cache-rustc: remap unavailable {crate_name} (no Cargo target directory found above --out-dir)"
+        );
     }
 }
 

@@ -64,7 +64,8 @@ To see what is happening, run any build with `RUST_CACHE_VERBOSE=1`. Each depend
 | `cargo shared-cache gc [--dry-run] [--max-size 30GB] [--older-than-days 90]` | Shrink the cache now (it also runs automatically) |
 | `cargo shared-cache why <crate>` | Why a crate is stored in more than one variant |
 | `cargo shared-cache align` | Which differences between projects cost the most duplicate disk |
-| `cargo shared-cache stats` / `observe` | Measure duplication across projects without changing any build |
+| `cargo shared-cache stats` | What the cache has saved: entries reused by other projects, bytes restored instead of compiled, compile time avoided. Below that, duplication measured by `observe` |
+| `cargo shared-cache observe` | Measure duplication in one project without changing its build |
 
 ## Configuration
 

@@ -1,4 +1,4 @@
-use crate::domain::{DuplicationReport, MachineSummary};
+use crate::domain::{DuplicationReport, MachineSummary, ReuseSummary};
 
 /// Human-readable byte sizes. The report is read by people deciding whether a
 /// cache is worth building, so raw byte counts would be the wrong output.
@@ -85,6 +85,60 @@ pub fn render_report(project: &str, report: &DuplicationReport) -> String {
     }
 
     out
+}
+
+/// The Cache reuse section of `stats` (PROP-2026-0010 API-03, CMD-01). Every
+/// figure is a lower bound and says so.
+pub fn render_reuse_summary(summary: &ReuseSummary) -> String {
+    let mut out = String::from("Cache reuse (from the cache; all projects):\n");
+    if summary.entries == 0 {
+        out.push_str("  no entries yet — build a project with the cache enabled\n");
+        return out;
+    }
+    out.push_str(&format!(
+        "  entries                  {}  ({})\n",
+        summary.entries,
+        human_bytes(summary.entry_bytes)
+    ));
+    out.push_str(&format!(
+        "  used by ≥ 2 target dirs  {}  ({})\n",
+        summary.reused_entries,
+        human_bytes(summary.reused_bytes)
+    ));
+    out.push_str(&format!(
+        "  restores elsewhere       {}  (at least; counted once per target directory)\n",
+        summary.restores
+    ));
+    out.push_str(&format!(
+        "  restored, not compiled   {}\n",
+        human_bytes(summary.restored_bytes)
+    ));
+    if summary.timed_reused_entries == 0 {
+        out.push_str(
+            "  compile time avoided     unknown (recorded for entries stored by v0.5.0 or later)\n",
+        );
+    } else {
+        out.push_str(&format!(
+            "  compile time avoided     at least {}  (known for {} of {} reused entries)\n",
+            human_duration(summary.avoided_ms),
+            summary.timed_reused_entries,
+            summary.reused_entries
+        ));
+    }
+    out
+}
+
+/// `<h>h <m>m <s>s`, leading zero units dropped; `0s` for under a second.
+fn human_duration(ms: u64) -> String {
+    let seconds = ms / 1000;
+    let (h, m, s) = (seconds / 3600, (seconds / 60) % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}h {m}m {s}s")
+    } else if m > 0 {
+        format!("{m}m {s}s")
+    } else {
+        format!("{s}s")
+    }
 }
 
 pub fn render_machine_summary(summary: &MachineSummary) -> String {

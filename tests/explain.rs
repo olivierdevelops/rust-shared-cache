@@ -47,6 +47,7 @@ fn entry(
             })
             .collect(),
         output_digests: vec![format!("{key:0<16}")[..16].to_string()],
+        compile_ms: None,
     }
 }
 
@@ -642,4 +643,88 @@ fn units_separate_versions_and_packages() {
     assert_eq!(rows, ["bitflags@2.13.0"]);
     assert_eq!(align.roots[0].fields, ["features"]);
     assert_eq!(align.roots[0].differences[0].added, ["std"]);
+}
+
+// vhco:test explain.summarize_reuse -- T-04 (PROP-2026-0010 R6, R7): exact figures over synthetic entries: the storing target dir is not a restore, restores and bytes multiply by the other target dirs, time sums only entries that recorded compile_ms, sums saturate; the rendered section has the exact CMD-01 lines, and an empty cache renders one line
+#[test]
+fn summarize_reuse_counts_other_target_dirs_only() {
+    use rust_shared_cache::domain::ReuseSummary;
+    use rust_shared_cache::features::explain::summarize_reuse;
+    use rust_shared_cache::io::cli::render_reuse_summary;
+
+    let timed = |e: ExplainedEntry, ms: u64| ExplainedEntry {
+        compile_ms: Some(ms),
+        ..e
+    };
+    let entries = [
+        // stored once, never reused
+        entry("a", None, 100, &[("/p/target", 1)]),
+        // reused by two other target dirs, time known: 3 consumers -> 2 restores
+        timed(
+            entry(
+                "b",
+                None,
+                1000,
+                &[("/p/target", 1), ("/q/target", 2), ("/r/target", 3)],
+            ),
+            1500,
+        ),
+        // reused by one other, time unknown (stored before v0.5.0)
+        entry("c", None, 10, &[("/p/target", 1), ("/q/target", 2)]),
+        // no consumer record at all: not a restore, never below zero
+        entry("d", None, 7, &[]),
+    ];
+    let summary = summarize_reuse(&entries);
+    assert_eq!(
+        summary,
+        ReuseSummary {
+            entries: 4,
+            entry_bytes: 1117,
+            reused_entries: 2,
+            reused_bytes: 1010,
+            restores: 3,
+            restored_bytes: 2010,
+            avoided_ms: 3000,
+            timed_reused_entries: 1,
+        }
+    );
+
+    let text = render_reuse_summary(&summary);
+    assert_eq!(
+        text,
+        "Cache reuse (from the cache; all projects):\n\
+         \x20 entries                  4  (1.1 KiB)\n\
+         \x20 used by ≥ 2 target dirs  2  (1010 B)\n\
+         \x20 restores elsewhere       3  (at least; counted once per target directory)\n\
+         \x20 restored, not compiled   2.0 KiB\n\
+         \x20 compile time avoided     at least 3s  (known for 1 of 2 reused entries)\n"
+    );
+
+    let untimed = summarize_reuse(&entries[2..3]);
+    assert!(render_reuse_summary(&untimed).contains(
+        "  compile time avoided     unknown (recorded for entries stored by v0.5.0 or later)\n"
+    ));
+    let long = ReuseSummary {
+        entries: 1,
+        reused_entries: 1,
+        timed_reused_entries: 1,
+        avoided_ms: 3_723_000,
+        ..Default::default()
+    };
+    assert!(render_reuse_summary(&long).contains("at least 1h 2m 3s"));
+    assert_eq!(
+        render_reuse_summary(&ReuseSummary::default()),
+        "Cache reuse (from the cache; all projects):\n  no entries yet — build a project with the cache enabled\n"
+    );
+
+    let huge = [timed(
+        entry("h", None, u64::MAX, &[("/a", 1), ("/b", 2), ("/c", 3)]),
+        u64::MAX,
+    )];
+    let s = summarize_reuse(&huge);
+    assert_eq!(
+        (s.restored_bytes, s.avoided_ms),
+        (u64::MAX, u64::MAX),
+        "saturates"
+    );
 }

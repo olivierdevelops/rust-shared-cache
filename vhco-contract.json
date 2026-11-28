@@ -1230,6 +1230,47 @@
         {
           "name": "output_digests",
           "type": "Vec<String>"
+        },
+        {
+          "name": "compile_ms",
+          "type": "Option<u64>"
+        }
+      ]
+    },
+    {
+      "name": "ReuseSummary",
+      "fields": [
+        {
+          "name": "entries",
+          "type": "u64"
+        },
+        {
+          "name": "entry_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "reused_entries",
+          "type": "u64"
+        },
+        {
+          "name": "reused_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "restores",
+          "type": "u64"
+        },
+        {
+          "name": "restored_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "avoided_ms",
+          "type": "u64"
+        },
+        {
+          "name": "timed_reused_entries",
+          "type": "u64"
         }
       ]
     },
@@ -1701,7 +1742,18 @@
               {
                 "name": "ByteSearch",
                 "functions": [
-                  "contains"
+                  {
+                    "name": "contains",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      },
+                      {
+                        "type": "Vec<u8>"
+                      }
+                    ],
+                    "out": "Result<bool, String>"
+                  }
                 ]
               }
             ],
@@ -1877,7 +1929,15 @@
               {
                 "name": "PathProbe",
                 "functions": [
-                  "presence"
+                  {
+                    "name": "presence",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "PathPresence"
+                  }
                 ]
               }
             ],
@@ -3102,6 +3162,40 @@
                 "todo": "a variant that differs in any other field, whose changed extern matches no entry or a reference variant, or that sits on a cycle, is a root; each root crate reports its differences, its dependents and the bytes of itself plus everything attributed to it, sorted by those bytes desc"
               }
             ]
+          },
+          {
+            "name": "summarize_reuse",
+            "label": "Summarize what the cache has served",
+            "in": [
+              {
+                "name": "entries",
+                "type": "Vec<ExplainedEntry>"
+              }
+            ],
+            "out": "ReuseSummary",
+            "needs": [],
+            "todos": [
+              {
+                "id": "other-target-dirs",
+                "todo": "each entry counts c = consumers - 1 restores (never below 0): the target directory that stored it is itself a consumer, so only other target directories are restores"
+              },
+              {
+                "id": "lower-bound-only",
+                "todo": "consumer records are one per target directory per entry and capped, so restores, restored_bytes and avoided_ms are lower bounds, never per-rebuild counts"
+              },
+              {
+                "id": "bytes-by-allocation",
+                "todo": "entry_bytes, reused_bytes and restored_bytes use allocated_bytes, the figure why/align already report; restored_bytes is allocated_bytes * c"
+              },
+              {
+                "id": "time-only-when-known",
+                "todo": "avoided_ms sums compile_ms * c over entries that have compile_ms; timed_reused_entries counts the reused entries that do, so the report can say how many are known"
+              },
+              {
+                "id": "saturate",
+                "todo": "every sum saturates instead of overflowing"
+              }
+            ]
           }
         ]
       },
@@ -3174,6 +3268,7 @@
           "doctor.diagnose_cache",
           "explain.compare_variants",
           "explain.plan_alignment",
+          "explain.summarize_reuse",
           "gc.mark_reachable",
           "gc.plan_eviction",
           "invocation.plan_remap",
@@ -4819,6 +4914,57 @@
           "layer": "respond",
           "ref": "ModuleLayoutVerdict",
           "role": "Reusable, or the first candidate that blocks reuse; a refusal compiles for real and stores nothing."
+        }
+      ]
+    },
+    {
+      "action": "explain.summarize_reuse",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache stats"
+        }
+      ],
+      "input": [
+        {
+          "name": "entries",
+          "type": "Vec<ExplainedEntry>"
+        }
+      ],
+      "output": "ReuseSummary",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "cli",
+          "role": "Your request arrives at the cli."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/cli handler",
+          "role": "The cli reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/cli controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "SummarizeReuse()",
+          "role": "The exact call for “Summarize what the cache has served” — so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "explain.summarize_reuse",
+          "role": "The real work for “Summarize what the cache has served” happens here — it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "ReuseSummary",
+          "role": "The result travels back up and is shown to you."
         }
       ]
     }

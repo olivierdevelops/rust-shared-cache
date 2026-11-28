@@ -1994,3 +1994,181 @@ fn gc_limits_follow_flag_env_default_precedence() {
         "{stderr}"
     );
 }
+
+// vhco:test invocation.plan_remap -- T-01 (PROP-2026-0010, USECASE-2026-0001 SC-17, INC-2026-0006): a target directory that existed before Cargo's first build in it (so Cargo never wrote CACHEDIR.TAG there) still shares: after one project stored its dependencies, a project with a mkdir-made ./target and one with a mkdir-made CARGO_TARGET_DIR both hit
+#[test]
+fn pre_existing_target_dir_shares() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (a, b) = two_projects(dir.path(), "regex = \"=1.13.0\"");
+    let c = dir.path().join("third/app");
+    project(&c, "app", "regex = \"=1.13.0\"");
+
+    let first = build(&a, &cache, &[]);
+    assert!(first.success, "{}", first.stderr);
+    assert!(count(&first.stderr, ": miss regex") > 0, "{}", first.stderr);
+
+    std::fs::create_dir_all(b.join("target")).unwrap();
+    let second = build(&b, &cache, &[]);
+    assert!(second.success, "{}", second.stderr);
+    assert!(
+        !b.join("target/CACHEDIR.TAG").exists(),
+        "precondition: Cargo does not tag a directory it did not create"
+    );
+    assert!(
+        count(&second.stderr, ": hit regex") > 0 && count(&second.stderr, ": miss regex") == 0,
+        "a mkdir-made ./target must hit what the first project stored:\n{}",
+        second.stderr
+    );
+
+    let external = dir.path().join("premade-target-dir");
+    std::fs::create_dir_all(&external).unwrap();
+    let third = build(
+        &c,
+        &cache,
+        &[("CARGO_TARGET_DIR", external.to_str().unwrap())],
+    );
+    assert!(third.success, "{}", third.stderr);
+    assert!(
+        count(&third.stderr, ": hit regex") > 0 && count(&third.stderr, ": miss regex") == 0,
+        "a mkdir-made CARGO_TARGET_DIR must hit what the first project stored:\n{}",
+        third.stderr
+    );
+}
+
+// vhco:test invocation.plan_remap -- T-02 (PROP-2026-0010 R4, USECASE-2026-0001 SC-04): a cacheable dependency compiled where no ancestor of --out-dir holds CACHEDIR.TAG or .rustc_info.json gets exactly one `remap unavailable` line under RUST_CACHE_VERBOSE, none without it, and the compile still succeeds
+#[test]
+fn remap_unavailable_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let cargo_home = dir.path().join("cargo-home");
+    let src = cargo_home.join("registry/src/index.example-0000/demo-0.1.0/src");
+    std::fs::create_dir_all(&src).unwrap();
+    let lib = src.join("lib.rs");
+    std::fs::write(&lib, "pub fn answer() -> u32 { 42 }\n").unwrap();
+
+    let run = |verbose: bool, out: &Path| {
+        std::fs::create_dir_all(out).unwrap();
+        let mut command = Command::new(wrapper());
+        command
+            .env("RUST_CACHE_NO_AUTO_GC", "1")
+            .arg("rustc")
+            .args([
+                "--crate-name",
+                "demo",
+                "--edition=2021",
+                "--crate-type",
+                "lib",
+            ])
+            .arg(&lib)
+            .args(["--emit=dep-info,metadata,link", "-C", "extra-filename=-abc"])
+            .arg("--out-dir")
+            .arg(out)
+            .env("CARGO_HOME", &cargo_home)
+            .env("XDG_CACHE_HOME", &cache);
+        if verbose {
+            command.env("RUST_CACHE_VERBOSE", "1");
+        } else {
+            command.env_remove("RUST_CACHE_VERBOSE");
+        }
+        let output = command.output().unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        )
+    };
+
+    let (code, stderr) = run(true, &dir.path().join("loose/debug/deps"));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        count(
+            &stderr,
+            "rust-cache-rustc: remap unavailable demo (no Cargo target directory found above --out-dir)"
+        ),
+        1,
+        "{stderr}"
+    );
+    let (code, stderr) = run(false, &dir.path().join("quiet/debug/deps"));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(count(&stderr, "remap unavailable"), 0, "{stderr}");
+}
+
+// vhco:test explain.summarize_reuse -- T-05 (PROP-2026-0010 R5, IO-01): every entry a build stores gets <entry>/cost.json holding the compilation's compile_ms, and a cost record that cannot be written returns false without failing anything
+#[test]
+fn cost_is_recorded() {
+    use rust_shared_cache::domain::BuildKey;
+    use rust_shared_cache::features::explain::ExplainStore;
+    use rust_shared_cache::infra::FsExplainStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let app = dir.path().join("app");
+    project(&app, "app", "regex = \"=1.13.0\"");
+    let first = build(&app, &cache, &[]);
+    assert!(first.success, "{}", first.stderr);
+
+    let mut entries = 0;
+    for shard in std::fs::read_dir(cache.join("rust-cache/invocations")).unwrap() {
+        for entry in std::fs::read_dir(shard.unwrap().path()).unwrap() {
+            let entry = entry.unwrap().path();
+            entries += 1;
+            let text = std::fs::read_to_string(entry.join("cost.json"))
+                .unwrap_or_else(|_| panic!("no cost.json in {}", entry.display()));
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert!(value["compile_ms"].is_u64(), "{text}");
+            assert_eq!(value.as_object().unwrap().len(), 1, "{text}");
+        }
+    }
+    assert!(entries > 0, "the build stored nothing");
+
+    // A root that is a regular file: nothing can be written, nothing panics.
+    let not_a_dir = dir.path().join("file");
+    std::fs::write(&not_a_dir, "x").unwrap();
+    let key = BuildKey {
+        hex: "ab".repeat(32),
+    };
+    assert!(!FsExplainStore::new(not_a_dir).record_cost(&key, 5));
+}
+
+// vhco:test explain.summarize_reuse -- T-06 (PROP-2026-0010 R6, USECASE-2026-0003 SC-08): on an empty cache `stats` prints the single no-entries line; after two projects share dependencies it reports entries used by at least two target directories and a known compile time, and the Machine-wide section follows unchanged; exit 0 both times
+#[test]
+fn stats_reports_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let stats = || {
+        let output = Command::new(cli())
+            .arg("shared-cache")
+            .arg("stats")
+            .env("XDG_CACHE_HOME", &cache)
+            .env("RUST_CACHE_NO_AUTO_GC", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).to_string()
+    };
+
+    let empty = stats();
+    assert!(
+        empty.starts_with(
+            "Cache reuse (from the cache; all projects):\n  no entries yet — build a project with the cache enabled\n\nMachine-wide ("
+        ),
+        "{empty}"
+    );
+
+    let (a, b) = two_projects(dir.path(), "regex = \"=1.13.0\"");
+    assert!(build(&a, &cache, &[]).success);
+    assert!(build(&b, &cache, &[]).success);
+    let shared = stats();
+    let reused: u64 = shared
+        .lines()
+        .find(|line| line.starts_with("  used by ≥ 2 target dirs"))
+        .and_then(|line| line.split_whitespace().nth(6))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no reuse line:\n{shared}"));
+    assert!(reused > 0, "{shared}");
+    assert!(
+        shared.contains("  compile time avoided     at least "),
+        "{shared}"
+    );
+    assert!(shared.contains("\n\nMachine-wide ("), "{shared}");
+}

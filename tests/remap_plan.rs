@@ -118,3 +118,46 @@ fn the_locator_finds_the_cachedir_tag() {
     assert_eq!(FsTargetDirLocator.locate(&deps), Some(target.clone()));
     assert_eq!(FsTargetDirLocator.locate(&target), Some(target));
 }
+
+// vhco:test invocation.plan_remap -- T-03 (PROP-2026-0010 R1..R3): with no CACHEDIR.TAG above --out-dir the locator falls back to the nearest ancestor holding Cargo's .rustc_info.json; CACHEDIR.TAG wins wherever it is; a tagged triple directory is found before an untagged target root; nothing is found with neither marker
+#[test]
+fn the_locator_falls_back_to_rustc_info() {
+    let tag = |dir: &std::path::Path| {
+        std::fs::write(
+            dir.join("CACHEDIR.TAG"),
+            "Signature: 8a477f597d28d172789f06886806bc55\n",
+        )
+        .unwrap()
+    };
+    let info = |dir: &std::path::Path| std::fs::write(dir.join(".rustc_info.json"), "{}").unwrap();
+
+    // info only: a target directory Cargo did not create
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    let deps = target.join("debug/deps");
+    std::fs::create_dir_all(&deps).unwrap();
+    info(&target);
+    assert_eq!(FsTargetDirLocator.locate(&deps), Some(target.clone()));
+
+    // both, at different depths: CACHEDIR.TAG wins even when it is further up
+    let outer = dir.path().to_path_buf();
+    tag(&outer);
+    assert_eq!(FsTargetDirLocator.locate(&deps), Some(outer));
+
+    // --target layout: Cargo tagged <target>/<triple>; the untagged root holds .rustc_info.json
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    let triple = target.join("x86_64-unknown-linux-gnu");
+    let deps = triple.join("debug/deps");
+    std::fs::create_dir_all(&deps).unwrap();
+    info(&target);
+    tag(&triple);
+    assert_eq!(FsTargetDirLocator.locate(&deps), Some(triple));
+
+    // a directory named .rustc_info.json is not a marker; neither marker → None
+    let dir = tempfile::tempdir().unwrap();
+    let deps = dir.path().join("t/debug/deps");
+    std::fs::create_dir_all(&deps).unwrap();
+    std::fs::create_dir_all(dir.path().join("t/.rustc_info.json")).unwrap();
+    assert_eq!(FsTargetDirLocator.locate(&deps), None);
+}

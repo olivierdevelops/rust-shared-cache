@@ -31,7 +31,7 @@ pub use duplication::{
 pub use error::ObserveError;
 pub use explain::{
     AlignedCrate, AlignmentReport, Consumer, Difference, EnvDigest, ExplainedEntry, Explanation,
-    ExternDigest, Root, Unexplained, Variant, VariantReport,
+    ExternDigest, ReuseSummary, Root, Unexplained, Variant, VariantReport,
 };
 pub use gc::{DoctorReport, EntryUsage, EvictionPlan, GcReport, ReachabilitySet};
 pub use invocation::{

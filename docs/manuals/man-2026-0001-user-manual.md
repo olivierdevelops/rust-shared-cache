@@ -1,6 +1,6 @@
-# Manual — rust-shared-cache v0.4.0
+# Manual — rust-shared-cache v0.5.0
 
-**Version:** 0.4.0 (one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.5.0 (target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -44,7 +44,7 @@ switch: the wrapper then performs no cache I/O at all.
 
 | Environment variable | Effect |
 |---|---|
-| `RUST_CACHE_VERBOSE=1` | Report each `hit`, `miss` and `uncacheable` decision |
+| `RUST_CACHE_VERBOSE=1` | Report each `hit`, `miss` and `uncacheable` decision, and (v0.5.0) `remap unavailable <crate>` when no target directory was found, so nothing can be shared |
 | `RUST_CACHE_VERIFY=1` | Recompile every hit and byte-compare it; fail loudly on divergence |
 | `RUST_CACHE_READ_ONLY=1` | Consume the cache but never write to it (for CI) |
 | `RUST_CACHE_DISABLE=1` | **Kill switch.** Bypass the cache entirely; behave as bare rustc. `doctor` shows `cache  DISABLED` |
@@ -274,6 +274,12 @@ and v0.3.9 one more
 | `module-layout-unverified` | see the table above |
 | `embeds-target-path` | (v0.3.9) the crate read a value naming the target directory (normally `OUT_DIR`) and a file to be stored contains the absolute target path, or could not be read; storing it would carry this project's path into another, so nothing is stored |
 
+### Upgrading to v0.5.0 — nothing to do
+
+The key is unchanged, so the cache stays warm. Projects whose target directory existed before Cargo ran
+start sharing. The entries they stored under per-project keys age out through automatic gc. `stats`
+reports compile time only for entries stored by v0.5.0 or later, and says how many those are.
+
 ### Upgrading to v0.4.0 — nothing to do
 
 The key is unchanged, so the cache stays warm. Run `cargo shared-cache enable` if you set
@@ -324,12 +330,18 @@ INC-2026-0001) and could never share a cache entry. Before v0.3.7 you had to avo
 `RUSTFLAGS="--remap-path-prefix=$PWD=/build"`, and without it nothing was shared across projects. (From v0.3.8 that hand-written remap no longer shares across projects either; leave remapping to the wrapper.)
 
 **Now the wrapper does it.** For every compilation it would cache (a dependency from the registry or
-git), it finds the Cargo target directory (the nearest directory above `--out-dir` that holds Cargo's
-`CACHEDIR.TAG`) and appends
+git), it finds the Cargo target directory and appends
 
 ```
 --remap-path-prefix=<target dir>=/__rust_cache_target__
 ```
+
+The target directory is the nearest directory above `--out-dir` that holds Cargo's `CACHEDIR.TAG`.
+If there is none, it is the nearest one that holds Cargo's `.rustc_info.json` (since v0.5.0). Cargo writes
+`CACHEDIR.TAG` only into a directory it creates. A target directory that already existed has no tag: one
+made with `mkdir target`, restored by a CI cache step, or mounted as a container volume. Up to v0.4.0 such a
+project therefore shared nothing (INC-2026-0006). Cargo writes `.rustc_info.json` into every target
+directory it uses before it compiles the first crate, so these projects now share like any other.
 
 so the same dependency compiled in any project yields the same bytes and the same cache key. Measured:
 all 56 dependency artifacts of a five-crate project were byte-identical between two different project
@@ -355,7 +367,17 @@ debugger            gdb: set substitute-path /__rust_cache_target__ /home/you/p/
 
 **Opting out.** `RUST_CACHE_NO_AUTO_REMAP=1` restores per-project keys exactly. `doctor` then shows
 `auto-remap          off (RUST_CACHE_NO_AUTO_REMAP is set)`. If no target directory can be found the
-wrapper adds nothing, the build is unaffected, and the dependency simply keeps its per-project key.
+wrapper adds nothing, the build is unaffected, and the dependency simply keeps its per-project key. With
+`RUST_CACHE_VERBOSE=1` it says so, once per crate, before the crate's `hit`/`miss` line:
+
+```
+rust-cache-rustc: remap unavailable itoa (no Cargo target directory found above --out-dir)
+```
+
+One case still shares less. With `--target <triple>`, Cargo tags `<target>/<triple>` when it creates that
+subdirectory. If both `<target>` and `<target>/<triple>` existed before Cargo ran, the wrapper finds
+`<target>` instead, and those builds miss against projects whose triple directory Cargo created. They are
+never wrong, only unshared.
 `doctor` looks in `<working directory>/target`; run it from a project that has been built.
 
 ### Verifying correctness
@@ -394,14 +416,42 @@ nothing and returns the failing exit code — it never masks a build error.
 
 ### `cargo shared-cache stats`
 
-Duplication aggregated across every project observed on this machine. Content identical in several
-projects is counted once, which is what makes this the cross-project figure.
+Two sections. Since v0.5.0 the first is read from the cache itself and needs no setup:
 
 ```bash
 cargo shared-cache stats
 ```
 
-Re-observing a project replaces its earlier entry rather than double-counting it.
+```
+Cache reuse (from the cache; all projects):
+  entries                  1173  (9.4 GiB)
+  used by ≥ 2 target dirs   812  (6.1 GiB)
+  restores elsewhere       2431  (at least; counted once per target directory)
+  restored, not compiled   18.2 GiB
+  compile time avoided     at least 41m 12s  (known for 640 of 812 reused entries)
+
+Machine-wide (0 observed project(s)):
+  total artifact bytes             0 B
+  unique content bytes             0 B
+  potential saving                 0 B  (0.0%)
+```
+
+(Figures illustrative.)
+
+| Line | Meaning |
+|---|---|
+| `entries` | Cache entries, and the disk they hold (allocated blocks, as `why`/`align` report) |
+| `used by ≥ 2 target dirs` | Entries some other target directory restored, and their size |
+| `restores elsewhere` | For each entry, the target directories other than the one that stored it. A target directory counts once per entry, however often it rebuilt, so this is a lower bound |
+| `restored, not compiled` | Size of each reused entry times its other target directories: bytes those projects got from the cache instead of compiling. With hard links or reflinks they also took no extra disk |
+| `compile time avoided` | The stored compilation's time times its other target directories. Recorded since v0.5.0, so older entries are left out and the line says how many are known; `unknown` when none are |
+
+An empty or missing cache prints `no entries yet — build a project with the cache enabled`.
+
+The second section, `Machine-wide`, is unchanged: duplication aggregated across every project measured
+with `cargo shared-cache observe`. Content identical in several projects is counted once. Re-observing a
+project replaces its earlier entry rather than double-counting it. It stays at `0 observed project(s)`
+until you run `observe`; that does not mean the cache is unused.
 
 ### `cargo shared-cache doctor`
 
