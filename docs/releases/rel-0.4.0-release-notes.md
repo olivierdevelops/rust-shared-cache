@@ -2,10 +2,10 @@
 document_id: REL-0.4.0
 title: Release Notes — rust-shared-cache v0.4.0
 document_type: release
-status: draft
+status: released
 created_date: 2026-11-14
-last_updated: 2026-11-14
-document_revision: 1
+last_updated: 2026-11-28
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -24,9 +24,9 @@ affected_versions:
   from: "0.3.11"
   to: "0.4.0"
 version: "0.4.0"
-git_tag: null
-commit_sha: null
-release_date: null
+git_tag: v0.4.0
+commit_sha: 4d4084e0f9f0d50582b8f16bde35035f21efcd86
+release_date: 2026-11-28
 source_branch: master
 previous_version: "0.3.11 (tag v0.3.11)"
 applicable_environments:
@@ -103,7 +103,7 @@ next_review_date: 2026-12-14
 
 # Release Notes — v0.4.0
 
-> **Status:** Draft — version bumped in `Cargo.toml`; not committed, not tagged, not pushed, not published
+> **Status:** Released — annotated tag `v0.4.0` on `4d4084e`; not pushed, not published
 > **Previous:** [REL-0.3.11](rel-0.3.11-release-notes.md) · **Plan:** PLAN-2026-0013
 > **Owner:** Oliver Luo
 
@@ -112,8 +112,8 @@ next_review_date: 2026-12-14
 | Field | Value |
 |---|---|
 | Version | 0.4.0 (`Cargo.toml`, `Cargo.lock`) |
-| Git tag | not yet created (on the owner's request) |
-| Commit | not yet created |
+| Git tag | `v0.4.0` (annotated: "Ready for other users: one-command enable/disable, panic fallback, automatic gc") |
+| Commit | `4d4084e` |
 | Owner approval | PROP-2026-0009 r1, ROADMAP r14 (RM-007), USECASE-2026-0005 r1, -0002 r3, -0003 r4 — 2026-11-14 |
 | Key schema | 7 (unchanged) |
 | Minimum rustc | 1.85 (`rust-version`) |
@@ -299,4 +299,5 @@ TEST-2026-0008
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-11-28 | Oliver Luo | Released: tag `v0.4.0` on `4d4084e` (owner: "approved, tag 0.4.0 then do 0.5.0") |
 | 1 | 2026-11-14 | Claude | Draft release note |
