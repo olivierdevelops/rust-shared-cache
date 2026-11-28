@@ -2,10 +2,10 @@
 document_id: REL-0.5.0
 title: Release Notes — rust-shared-cache v0.5.0
 document_type: release
-status: draft
+status: released
 created_date: 2026-11-28
 last_updated: 2026-11-28
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -22,9 +22,9 @@ affected_versions:
   from: "0.4.0"
   to: "0.5.0"
 version: "0.5.0"
-git_tag: null
-commit_sha: null
-release_date: null
+git_tag: v0.5.0
+commit_sha: 296baaf18cac2fc7ac4e53de4a3675c716e8766f
+release_date: 2026-11-28
 source_branch: master
 previous_version: "0.4.0 (tag v0.4.0)"
 applicable_environments:
@@ -78,7 +78,7 @@ next_review_date: 2026-12-28
 
 # Release Notes — v0.5.0
 
-> **Status:** Draft — tag pending
+> **Status:** Released — annotated tag `v0.5.0` on `296baaf`; not pushed, not published
 > **Previous:** [REL-0.4.0](rel-0.4.0-release-notes.md) · **Plan:** PLAN-2026-0014
 > **Owner:** Oliver Luo
 
@@ -87,8 +87,8 @@ next_review_date: 2026-12-28
 | Field | Value |
 |---|---|
 | Version | 0.5.0 (`Cargo.toml`, `Cargo.lock`) |
-| Git tag | pending |
-| Commit | pending |
+| Git tag | `v0.5.0` (annotated: "Pre-existing target directories share again; stats reports what the cache saved") |
+| Commit | `296baaf` |
 | Owner approval | PROP-2026-0010 r1, ROADMAP r16 (RM-008), USECASE-2026-0001 r5, USECASE-2026-0003 r5 — 2026-11-28 |
 | Key schema | 7 (unchanged; the cache stays warm) |
 
@@ -157,11 +157,11 @@ TEST-2026-0010.
 
 ## Validation
 
-See TEST-2026-0010 T-09.
+fmt and clippy clean; `cargo test --release` 289 passed, 0 failed; `vhco validate .` no violations; `vhco sync .` 41 items, the v0.4.0 baseline, none from this release (TEST-2026-0010 T-09).
 
 ## Measured Results
 
-See RPT-2026-0020 (T-07) and TEST-2026-0010 (T-08).
+RPT-2026-0020: cost against v0.4.0 all-hit +0.60% (n=30), cold −0.57% (n=20); xllm in a `mkdir`-made target directory 0/270 → 270/270 hits.
 
 ## Incidents
 
@@ -227,4 +227,5 @@ INC-2026-0006
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-11-28 | Oliver Luo | Released: tag `v0.5.0` on `296baaf` (owner: "approved, tag 0.4.0 then do 0.5.0") |
 | 1 | 2026-11-28 | Claude | Draft release note |

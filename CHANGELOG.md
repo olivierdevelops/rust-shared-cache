@@ -3,7 +3,7 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
-## v0.5.0 — reuse you can see
+## v0.5.0 — reuse you can see (2026-11-28)
 
 - **Fixed:** a target directory that existed before Cargo's first build in it (`mkdir target`, a CI step
   that restores `target/`, a container volume, a pre-made `CARGO_TARGET_DIR`) shared nothing: every
