@@ -2,10 +2,10 @@
 document_id: REL-0.5.1
 title: Release Notes — rust-shared-cache v0.5.1
 document_type: release
-status: draft
+status: released
 created_date: 2026-11-28
 last_updated: 2026-11-28
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -21,9 +21,9 @@ affected_versions:
   from: "0.5.0"
   to: "0.5.1"
 version: "0.5.1"
-git_tag: null
-commit_sha: null
-release_date: null
+git_tag: v0.5.1
+commit_sha: ad90110dd0bd510a5e961c0ae4b615d6c18736af
+release_date: 2026-11-28
 source_branch: master
 previous_version: "0.5.0 (tag v0.5.0)"
 applicable_environments:
@@ -55,7 +55,7 @@ next_review_date: 2026-12-28
 
 # Release Notes — v0.5.1
 
-> **Status:** Draft — tag pending
+> **Status:** Released — annotated tag `v0.5.1` on `ad90110`; not pushed, not published
 > **Previous:** [REL-0.5.0](rel-0.5.0-release-notes.md) · **Plan:** PLAN-2026-0015
 > **Owner:** Oliver Luo
 
@@ -64,8 +64,8 @@ next_review_date: 2026-12-28
 | Field | Value |
 |---|---|
 | Version | 0.5.1 |
-| Git tag | pending |
-| Commit | pending |
+| Git tag | `v0.5.1` (annotated: "The design contract matches the code; CI enforces vhco validate and sync") |
+| Commit | `ad90110` |
 | Owner approval | PROP-2026-0011 r1 (+ C-07 per r3), ROADMAP r17 (RM-009) — 2026-11-28 |
 | Key schema | 7 (unchanged) |
 
@@ -141,4 +141,5 @@ TEST-2026-0013
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-11-28 | Oliver Luo | Released: tag `v0.5.1` on `ad90110` (owner: "approved, and yes add vhco sync to CI") |
 | 1 | 2026-11-28 | Claude | Draft release note |
