@@ -5,7 +5,7 @@ document_type: release
 status: released
 created_date: 2026-11-14
 last_updated: 2026-11-28
-document_revision: 2
+document_revision: 3
 authors:
   - Claude
 owner: Oliver Luo
@@ -239,7 +239,7 @@ INC-2026-0006, found 2026-11-28, not introduced by this release (present since v
 
 ## Release Verification Guide and Demo
 
-T-18 in TEST-2026-0009 is the demo: the README quick start run verbatim in an empty `HOME`.
+[DEMO-2026-0006](../demos/demo-2026-0006-turning-the-cache-on-and-off.md) walks through every v0.4.0 feature with real output (added 2026-11-28, run against v0.5.1). T-18 in TEST-2026-0009 also runs the README quick start verbatim in an empty `HOME`.
 
 ## Manual
 
@@ -299,5 +299,6 @@ TEST-2026-0008
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 3 | 2026-11-28 | Claude | Linked DEMO-2026-0006, written after release (AGENTS.md release rule); release content unchanged |
 | 2 | 2026-11-28 | Oliver Luo | Released: tag `v0.4.0` on `4d4084e` (owner: "approved, tag 0.4.0 then do 0.5.0") |
 | 1 | 2026-11-14 | Claude | Draft release note |

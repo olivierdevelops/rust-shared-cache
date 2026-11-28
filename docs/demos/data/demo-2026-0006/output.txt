@@ -1,0 +1,78 @@
+### W1 enable / disable
+$ env CARGO_HOME=<tmp>/home cargo shared-cache enable
+enabled: build.rustc-wrapper = "~/.cargo/bin/rust-cache-rustc" in <tmp>/home/config.toml
+undo with: cargo shared-cache disable
+[exit 0]
+
+$ cat home/config.toml
+[build]
+rustc-wrapper = "~/.cargo/bin/rust-cache-rustc"
+[exit 0]
+
+$ env CARGO_HOME=<tmp>/home cargo shared-cache enable
+already enabled in <tmp>/home/config.toml
+[exit 0]
+
+$ env CARGO_HOME=<tmp>/home cargo shared-cache enable
+error: build.rustc-wrapper is already set to "sccache" in <tmp>/home/config.toml; rerun with --force to replace it
+[exit 1]
+
+$ env CARGO_HOME=<tmp>/home cargo shared-cache enable --force
+enabled: build.rustc-wrapper = "~/.cargo/bin/rust-cache-rustc" in <tmp>/home/config.toml
+replaced previous value "sccache"
+undo with: cargo shared-cache disable
+[exit 0]
+
+$ env CARGO_HOME=<tmp>/home cargo shared-cache disable
+disabled: removed build.rustc-wrapper from <tmp>/home/config.toml
+the cache in ~/.cache/rust-cache was kept; remove it with: rm -rf ~/.cache/rust-cache
+[exit 0]
+
+$ cat home/config.toml
+[exit 0]
+
+### W2 an internal failure never fails the build
+$ env RUSTC_WRAPPER=~/.cargo/bin/rust-cache-rustc XDG_CACHE_HOME=<tmp>/cache RUST_CACHE_FAULT_INJECT=panic cargo build -q
+rust-cache-rustc: internal error (fault injected (RUST_CACHE_FAULT_INJECT=panic)); compiling without the cache
+rust-cache-rustc: internal error (fault injected (RUST_CACHE_FAULT_INJECT=panic)); compiling without the cache
+[exit 0]
+
+$ ./target/debug/app
+Hello, world!
+[exit 0]
+
+### W3 doctor: version, wrapper, automatic gc
+$ env -u RUST_CACHE_NO_AUTO_GC XDG_CACHE_HOME=<tmp>/cache cargo shared-cache doctor
+version             rust-shared-cache 0.5.1
+wrapper             enabled in ~/.cargo/config.toml
+auto gc             never run, limits 27.9 GiB / 90 days
+cache directory     <tmp>/cache/rust-cache
+filesystem          same-device=true hardlink=true reflink=false
+materialization     hardlink
+entries             0 (0 B apparent, 0 B only in the cache)
+closure records     0 (none hold environment values)
+store policy        min-compile-ms=0 (default)
+auto-remap          unavailable (no Cargo target directory found under the working directory)
+
+warning: hard-linked artifacts share an inode with the cache: a tool that rewrites one in place changes the cached copy too. Restore checks every file's digest and refuses a changed entry, so the change is detected, never served. Set RUST_CACHE_MATERIALIZE=copy if your pipeline rewrites artifacts
+
+warning: compile-time environment is keyed from what rustc reports (env!, option_env!, and build-script cargo:rustc-env). A proc macro that calls std::env::var while expanding is NOT reported and therefore not keyed: add such variables to extra_env_keys
+observation store   <tmp>/cache/rust-cache/observations.sqlite
+store               ok (0 project(s) observed)
+cargo               ~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo
+[exit 0]
+
+### W4 gc limits from the environment
+$ env XDG_CACHE_HOME=<tmp>/cache RUST_CACHE_MAX_SIZE=1MB cargo shared-cache gc --dry-run
+garbage collection: scanned 0 entries, would remove 0 (0 B apparent, 0 B freed on disk) — dry run, nothing was deleted
+closure records: scanned 0, would scrub environment values from 0
+closure records: would delete 0 unused for more than 90 days
+[exit 0]
+
+$ env XDG_CACHE_HOME=<tmp>/cache RUST_CACHE_MAX_SIZE=lots cargo shared-cache gc --dry-run
+warning: ignoring invalid RUST_CACHE_MAX_SIZE "lots"
+garbage collection: scanned 0 entries, would remove 0 (0 B apparent, 0 B freed on disk) — dry run, nothing was deleted
+closure records: scanned 0, would scrub environment values from 0
+closure records: would delete 0 unused for more than 90 days
+[exit 0]
+

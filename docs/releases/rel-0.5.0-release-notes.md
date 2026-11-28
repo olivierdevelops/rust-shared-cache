@@ -5,7 +5,7 @@ document_type: release
 status: released
 created_date: 2026-11-28
 last_updated: 2026-11-28
-document_revision: 2
+document_revision: 3
 authors:
   - Claude
 owner: Oliver Luo
@@ -173,6 +173,8 @@ None new.
 
 ## Release Verification Guide and Demo
 
+[DEMO-2026-0007](../demos/demo-2026-0007-pre-existing-target-dirs-and-stats.md) shows each v0.5.0 feature with real output, with a v0.4.0 contrast run (added 2026-11-28, run against v0.5.1). Quick check:
+
 ```bash
 mkdir -p /tmp/premade && CARGO_TARGET_DIR=/tmp/premade RUST_CACHE_VERBOSE=1 cargo build   # hits, not misses
 cargo shared-cache stats
@@ -227,5 +229,6 @@ INC-2026-0006
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 3 | 2026-11-28 | Claude | Linked DEMO-2026-0007, written after release (AGENTS.md release rule); release content unchanged |
 | 2 | 2026-11-28 | Oliver Luo | Released: tag `v0.5.0` on `296baaf` (owner: "approved, tag 0.4.0 then do 0.5.0") |
 | 1 | 2026-11-28 | Claude | Draft release note |

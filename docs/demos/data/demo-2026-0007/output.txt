@@ -1,0 +1,38 @@
+### W1 a target directory that already existed shares (INC-2026-0006)
+$ (cd first && cargo build)                 # stores the dependencies
+      2 rust-cache-rustc: miss
+      1 rust-cache-rustc: uncacheable
+
+$ mkdir second/target && (cd second && cargo build)   # v0.4.0 wrapper
+      2 rust-cache-rustc: miss
+      1 rust-cache-rustc: uncacheable
+
+$ rm -rf second/target && mkdir second/target && (cd second && cargo build)   # v0.5.x wrapper
+      2 rust-cache-rustc: hit
+      1 rust-cache-rustc: uncacheable
+
+$ ls second/target/CACHEDIR.TAG second/target/.rustc_info.json
+ls: cannot access 'second/target/CACHEDIR.TAG': No such file or directory
+second/target/.rustc_info.json
+
+### W2 when no target directory can be found, verbose output says why
+$ env CARGO_HOME=<tmp>/ch XDG_CACHE_HOME=<tmp>/cache RUST_CACHE_VERBOSE=1 ~/.cargo/bin/rust-cache-rustc rustc --crate-name demo --edition=2021 --crate-type lib <tmp>/ch/registry/src/index.example-0000/demo-0.1.0/src/lib.rs --emit=dep-info,metadata,link --out-dir <tmp>/loose
+rust-cache-rustc: remap unavailable demo (no Cargo target directory found above --out-dir)
+rust-cache-rustc: miss demo
+[exit 0]
+
+### W3 what the cache saved
+$ env XDG_CACHE_HOME=<tmp>/cache cargo shared-cache stats
+Cache reuse (from the cache; all projects):
+  entries                  3  (4.0 MiB)
+  used by ≥ 2 target dirs  2  (4.0 MiB)
+  restores elsewhere       4  (at least; counted once per target directory)
+  restored, not compiled   8.0 MiB
+  compile time avoided     at least 1s  (known for 2 of 2 reused entries)
+
+Machine-wide (0 observed project(s)):
+  total artifact bytes             0 B
+  unique content bytes             0 B
+  potential saving                 0 B  (0.0%)
+[exit 0]
+
