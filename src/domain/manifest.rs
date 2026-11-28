@@ -15,6 +15,11 @@ pub struct OutputFile {
     pub digest: String,
 }
 
+/// (file name relative to the entry, its BLAKE3 now or `None` when missing or
+/// unreadable), as `check_integrity` compares them. A named alias because
+/// vhco 1.1.0 cannot parse a tuple type in a use-case signature (PROP-2026-0011 TYPE-01).
+pub type ObservedDigests = Vec<(String, Option<String>)>;
+
 // vhco:domain Manifest { schema_version: u32; build_key: BuildKey; crate_name: String; outputs: Vec<OutputFile> }
 // vhco:about The record of one cached compilation. Written last when storing, so its presence implies its files exist.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

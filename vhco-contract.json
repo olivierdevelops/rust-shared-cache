@@ -1563,14 +1563,6 @@
               {
                 "id": "exclude-dep-info",
                 "todo": "never cache a .d dependency-info file: it records absolute paths into the producing project's target directory, so restoring it into another project would hand Cargo dependency data naming a directory that project does not own. Cargo regenerates it cheaply."
-              },
-              {
-                "id": "link-ingest",
-                "todo": "store an output by the same strategy ladder a restore uses (hardlink, reflink, copy), so on one device the cache entry is the producer's own file and the bytes exist once instead of twice"
-              },
-              {
-                "id": "record-digest",
-                "todo": "hash each staged output and keep the digest in the manifest, so a restore can tell whether the file still holds what was stored"
               }
             ]
           },
@@ -1678,7 +1670,7 @@
               },
               {
                 "name": "actual",
-                "type": "Vec<(String, Option<String>)>"
+                "type": "ObservedDigests"
               }
             ],
             "out": "IntegrityVerdict",
@@ -1874,7 +1866,7 @@
                 "type": "Vec<EnvEntry>"
               }
             ],
-            "out": "Result<String, DepInfoError>",
+            "out": "Result<String,DepInfoError>",
             "needs": [],
             "todos": [
               {
@@ -1977,7 +1969,7 @@
                 "type": "Option<PathBuf>"
               }
             ],
-            "out": "Result<SourceClosure, AnchorError>",
+            "out": "Result<SourceClosure,AnchorError>",
             "needs": [],
             "todos": [
               {
@@ -2122,10 +2114,6 @@
               {
                 "id": "report-rejected-overrides",
                 "todo": "a tuning variable that was refused is the reason the cache behaves differently from what its owner asked for, so each is reported with its raw value and why it was refused"
-              },
-              {
-                "id": "report-remap",
-                "todo": "automatic remapping changes what a dependency's artifacts contain, so the report states whether it is active and, when it is, the exact debugger setting that maps the placeholder back to the real target directory"
               }
             ]
           }
@@ -2229,10 +2217,6 @@
               {
                 "id": "skip-zero-reclaimable",
                 "todo": "the size pass never chooses an entry that returns no bytes, because the cache would lose a hit for nothing"
-              },
-              {
-                "id": "block-accounting",
-                "todo": "account in allocated blocks (st_blocks * 512), not file length, because that is what the disk holds; bytes of files with a single hard link are reclaimable, because a file also linked from a project survives the cache unlinking it"
               }
             ]
           },
@@ -2745,10 +2729,6 @@
               {
                 "id": "always-fall-back-to-copy",
                 "todo": "fall back to a plain copy whenever neither is available, so materialization can never fail for want of a filesystem feature"
-              },
-              {
-                "id": "unique-probe-names",
-                "todo": "capability probes run in every wrapper process, in parallel, against the same cache and target, so their scratch files carry the process id and a per-call counter; with fixed names one probe deleted another's file and a filesystem that supports hard links intermittently reported that it does not, silently turning links into copies"
               }
             ]
           },
@@ -3308,6 +3288,12 @@
       }
     ],
     "infra": [
+      {
+        "name": "FsAutoGcState"
+      },
+      {
+        "name": "TomlCargoConfig"
+      },
       {
         "name": "blake3_hasher"
       },
@@ -4680,7 +4666,7 @@
         },
         {
           "name": "actual",
-          "type": "Vec<(String, Option<String>)>"
+          "type": "ObservedDigests"
         }
       ],
       "output": "IntegrityVerdict",
@@ -4702,7 +4688,7 @@
         },
         {
           "layer": "io.protocol",
-          "ref": "DecideCacheability()",
+          "ref": "CheckIntegrity()",
           "role": "The exact call for \u201cCheck a cache entry against its recorded digests\u201d \u2014 so several actions sharing one surface never get mixed up."
         },
         {
@@ -4720,6 +4706,7 @@
     {
       "action": "cache.resolve_policy",
       "surfaces": [
+        "cli",
         "wrapper"
       ],
       "triggers": [
@@ -4738,22 +4725,22 @@
       "handling": [
         {
           "layer": "receive",
-          "ref": "wrapper",
-          "role": "Your request arrives at the wrapper."
+          "ref": "cli, wrapper",
+          "role": "Your request arrives at the cli, wrapper."
         },
         {
           "layer": "io.handler",
-          "ref": "io/wrapper handler",
-          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+          "ref": "io/cli handler",
+          "role": "The cli reads what you asked for, sends it on to be done, then shows you the result."
         },
         {
           "layer": "io.controller",
-          "ref": "io/wrapper controller",
+          "ref": "io/cli controller",
           "role": "Checks your request makes sense and turns the result into something to show."
         },
         {
           "layer": "io.protocol",
-          "ref": "DecideCacheability()",
+          "ref": "ResolvePolicy()",
           "role": "The exact call for \u201cResolve the effective cache policy\u201d \u2014 so several actions sharing one surface never get mixed up."
         },
         {
@@ -4771,6 +4758,7 @@
     {
       "action": "invocation.plan_remap",
       "surfaces": [
+        "cli",
         "wrapper"
       ],
       "triggers": [
@@ -4789,22 +4777,22 @@
       "handling": [
         {
           "layer": "receive",
-          "ref": "wrapper",
-          "role": "Your request arrives at the wrapper."
+          "ref": "cli, wrapper",
+          "role": "Your request arrives at the cli, wrapper."
         },
         {
           "layer": "io.handler",
-          "ref": "io/wrapper handler",
-          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+          "ref": "io/cli handler",
+          "role": "The cli reads what you asked for, sends it on to be done, then shows you the result."
         },
         {
           "layer": "io.controller",
-          "ref": "io/wrapper controller",
+          "ref": "io/cli controller",
           "role": "Checks your request makes sense and turns the result into something to show."
         },
         {
           "layer": "io.protocol",
-          "ref": "DecideCacheability()",
+          "ref": "PlanRemap()",
           "role": "The exact call for \u201cDecide whether to remap the target directory\u201d \u2014 so several actions sharing one surface never get mixed up."
         },
         {
@@ -4844,7 +4832,7 @@
           "type": "Vec<EnvEntry>"
         }
       ],
-      "output": "Result<String, DepInfoError>",
+      "output": "Result<String,DepInfoError>",
       "handling": [
         {
           "layer": "receive",
@@ -4857,19 +4845,24 @@
           "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
         },
         {
-          "layer": "feature.use_case",
-          "ref": "closure.render_dep_info",
-          "role": "Renders the outputs, sources and environment records of a restored hit into the dep-info text Cargo reads, or refuses."
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
         },
         {
-          "layer": "port",
-          "ref": "DepInfoWriter.write",
-          "role": "Publishes the text atomically before any artifact is restored; on failure the wrapper compiles for real."
+          "layer": "io.protocol",
+          "ref": "RenderDepInfo()",
+          "role": "The exact call for \u201cRender this project's dep-info for a restored hit\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "closure.render_dep_info",
+          "role": "The real work for \u201cRender this project's dep-info for a restored hit\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
-          "ref": "Result<String, DepInfoError>",
-          "role": "The text, or a typed refusal that turns the hit into a real compile."
+          "ref": "Result<String,DepInfoError>",
+          "role": "The result travels back up and is shown to you."
         }
       ]
     },
@@ -4901,19 +4894,34 @@
           "role": "Your request arrives at the wrapper."
         },
         {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "GuardModuleLayout()",
+          "role": "The exact call for \u201cProve no alternative module file exists\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
           "layer": "feature.use_case",
           "ref": "closure.guard_module_layout",
-          "role": "Derives the alternative module spellings of every recorded source and requires each to be missing."
+          "role": "The real work for \u201cProve no alternative module file exists\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "port",
-          "ref": "PathProbe.presence",
-          "role": "One metadata lookup per candidate; no directory scan, no file read."
+          "ref": "PathProbe",
+          "role": "It uses PathProbe (a plug-in chosen in the orchestrator) to reach the outside world."
         },
         {
           "layer": "respond",
           "ref": "ModuleLayoutVerdict",
-          "role": "Reusable, or the first candidate that blocks reuse; a refusal compiles for real and stores nothing."
+          "role": "The result travels back up and is shown to you."
         }
       ]
     },
@@ -4954,17 +4962,441 @@
         {
           "layer": "io.protocol",
           "ref": "SummarizeReuse()",
-          "role": "The exact call for “Summarize what the cache has served” — so several actions sharing one surface never get mixed up."
+          "role": "The exact call for \u201cSummarize what the cache has served\u201d \u2014 so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "explain.summarize_reuse",
-          "role": "The real work for “Summarize what the cache has served” happens here — it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for \u201cSummarize what the cache has served\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
           "ref": "ReuseSummary",
           "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "cache.check_path_free",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "files",
+          "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "needle",
+          "type": "PathBuf"
+        }
+      ],
+      "through": [
+        "ByteSearch"
+      ],
+      "output": "PathFreeVerdict",
+      "handling": [
+        {
+          "layer": "search",
+          "ref": "search.contains",
+          "role": "one streaming pass per file",
+          "lane": "search"
+        }
+      ]
+    },
+    {
+      "action": "closure.anchor_closure",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "closure",
+          "type": "SourceClosure"
+        },
+        {
+          "name": "target",
+          "type": "Option<PathBuf>"
+        }
+      ],
+      "output": "Result<SourceClosure,AnchorError>",
+      "handling": [
+        {
+          "layer": "anchor",
+          "ref": "strip_prefix",
+          "role": "Path::strip_prefix compares whole components"
+        }
+      ]
+    },
+    {
+      "action": "closure.redact_closure",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "closure",
+          "type": "SourceClosure"
+        }
+      ],
+      "output": "SourceClosure",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "RedactClosure()",
+          "role": "The exact call for \u201cKeep only variable names in a saved closure\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "closure.redact_closure",
+          "role": "The real work for \u201cKeep only variable names in a saved closure\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "SourceClosure",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "closure.relocate_env",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "env",
+          "type": "Vec<EnvEntry>"
+        },
+        {
+          "name": "target",
+          "type": "Option<PathBuf>"
+        }
+      ],
+      "output": "RelocatedEnv",
+      "handling": [
+        {
+          "layer": "match",
+          "ref": "strip_prefix",
+          "role": "`/p/target2` is not inside `/p/target`: the remainder must be empty or start with '/'"
+        }
+      ]
+    },
+    {
+      "action": "closure.resolve_closure",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "recorded",
+          "type": "SourceClosure"
+        },
+        {
+          "name": "target",
+          "type": "Option<PathBuf>"
+        }
+      ],
+      "output": "Option<SourceClosure>",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "ResolveClosure()",
+          "role": "The exact call for \u201cResolve anchored members against this project's target\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "closure.resolve_closure",
+          "role": "The real work for \u201cResolve anchored members against this project's target\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "Option<SourceClosure>",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "explain.compare_variants",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache why serde"
+        }
+      ],
+      "input": [
+        {
+          "name": "crate_name",
+          "type": "String"
+        },
+        {
+          "name": "entries",
+          "type": "Vec<ExplainedEntry>"
+        }
+      ],
+      "output": "Vec<VariantReport>",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "cli",
+          "role": "Your request arrives at the cli."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/cli handler",
+          "role": "The cli reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/cli controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "CompareVariants()",
+          "role": "The exact call for \u201cExplain the variants of one crate, per package version\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "explain.compare_variants",
+          "role": "The real work for \u201cExplain the variants of one crate, per package version\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "Vec<VariantReport>",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "explain.plan_alignment",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache align"
+        }
+      ],
+      "input": [
+        {
+          "name": "entries",
+          "type": "Vec<ExplainedEntry>"
+        },
+        {
+          "name": "min_variants",
+          "type": "u32"
+        }
+      ],
+      "output": "AlignmentReport",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "cli",
+          "role": "Your request arrives at the cli."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/cli handler",
+          "role": "The cli reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/cli controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "PlanAlignment()",
+          "role": "The exact call for \u201cRank what to unify and trace root causes\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "explain.plan_alignment",
+          "role": "The real work for \u201cRank what to unify and trace root causes\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "AlignmentReport",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "gc.due_for_auto_gc",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "last_run",
+          "type": "Option<i64>"
+        },
+        {
+          "name": "now",
+          "type": "i64"
+        },
+        {
+          "name": "disabled",
+          "type": "bool"
+        }
+      ],
+      "output": "bool",
+      "handling": [
+        {
+          "layer": "disabled",
+          "ref": "",
+          "role": "RUST_CACHE_NO_AUTO_GC is set => false"
+        },
+        {
+          "layer": "interval",
+          "ref": "",
+          "role": "never run, or started more than a day ago => true"
+        }
+      ]
+    },
+    {
+      "action": "setup.plan_disable",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache disable"
+        }
+      ],
+      "input": [
+        {
+          "name": "current",
+          "type": "Option<String>"
+        }
+      ],
+      "output": "DisableDecision",
+      "handling": [
+        {
+          "layer": "absent",
+          "ref": "",
+          "role": "nothing configured => NotEnabled"
+        },
+        {
+          "layer": "ours",
+          "ref": "",
+          "role": "the file name is this tool's wrapper => Remove"
+        }
+      ]
+    },
+    {
+      "action": "setup.plan_enable",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache enable"
+        }
+      ],
+      "input": [
+        {
+          "name": "current",
+          "type": "Option<String>"
+        },
+        {
+          "name": "wrapper",
+          "type": "PathBuf"
+        },
+        {
+          "name": "force",
+          "type": "bool"
+        }
+      ],
+      "output": "EnableDecision",
+      "handling": [
+        {
+          "layer": "absent",
+          "ref": "",
+          "role": "nothing configured => Set"
+        },
+        {
+          "layer": "same",
+          "ref": "",
+          "role": "already this wrapper => AlreadyEnabled, nothing written"
+        },
+        {
+          "layer": "ours-elsewhere",
+          "ref": "",
+          "role": "an older install of this tool => Replace without --force"
         }
       ]
     }

@@ -1,4 +1,6 @@
-use crate::domain::{BuildKey, Manifest, OutputFile, RestorePlan, StorePlan, Strategy};
+use crate::domain::{
+    BuildKey, Manifest, ObservedDigests, OutputFile, RestorePlan, StorePlan, Strategy,
+};
 use crate::features::cache::BundleStore;
 use crate::features::materialize::materialize_file;
 use std::path::{Path, PathBuf};
@@ -74,7 +76,7 @@ impl BundleStore for BundleStoreFs {
         for file in &plan.files {
             let source = plan.source_dir.join(&file.relative_name);
             let destination = staging.join("files").join(&file.relative_name);
-            // vhco:todo link-ingest -- store an output by the same strategy ladder a restore uses (hardlink, reflink, copy). Copying here wrote every artifact to disk twice: once in the producing project's target/ and once in the cache. On one device a hard link makes the cache entry the producer's own file, so the bytes exist once
+            // invariant link-ingest (PROP-2026-0011) -- store an output by the same strategy ladder a restore uses (hardlink, reflink, copy). Copying here wrote every artifact to disk twice: once in the producing project's target/ and once in the cache. On one device a hard link makes the cache entry the producer's own file, so the bytes exist once
             if materialize_file(self.strategy, &source, &destination, &linker).is_none() {
                 let _ = std::fs::remove_dir_all(&staging);
                 return Err(format!(
@@ -82,7 +84,7 @@ impl BundleStore for BundleStoreFs {
                     file.relative_name
                 ));
             }
-            // vhco:todo record-digest -- hash the staged file and keep the digest in the manifest, so a restore can tell whether the file still holds what was stored. Without it a hard-linked object rewritten in place would be served silently
+            // invariant record-digest (PROP-2026-0011) -- hash the staged file and keep the digest in the manifest, so a restore can tell whether the file still holds what was stored. Without it a hard-linked object rewritten in place would be served silently
             let digest = match hash_file(&destination) {
                 Some(digest) => digest,
                 None => {
@@ -118,7 +120,7 @@ impl BundleStore for BundleStoreFs {
         Ok(())
     }
 
-    fn digest_outputs(&self, key: &BuildKey, names: &[String]) -> Vec<(String, Option<String>)> {
+    fn digest_outputs(&self, key: &BuildKey, names: &[String]) -> ObservedDigests {
         let files_dir = self.entry_dir(key).join("files");
         names
             .iter()

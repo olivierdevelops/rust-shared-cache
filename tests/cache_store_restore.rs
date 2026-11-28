@@ -404,7 +404,7 @@ fn expected(name: &str, digest: &str) -> OutputFile {
 fn matching_digests_are_intact() {
     let verdict = check_integrity(
         &[expected("a", "11"), expected("b", "22")],
-        &[
+        &vec![
             ("a".into(), Some("11".into())),
             ("b".into(), Some("22".into())),
         ],
@@ -419,7 +419,7 @@ fn any_disagreement_is_a_mismatch() {
     // one differs: names the first failing file in manifest order
     let changed = check_integrity(
         &[expected("a", "11"), expected("b", "22")],
-        &[
+        &vec![
             ("a".into(), Some("11".into())),
             ("b".into(), Some("XX".into())),
         ],
@@ -430,20 +430,20 @@ fn any_disagreement_is_a_mismatch() {
     );
 
     // unreadable (None digest)
-    let unreadable = check_integrity(&[expected("a", "11")], &[("a".into(), None)]);
+    let unreadable = check_integrity(&[expected("a", "11")], &vec![("a".into(), None)]);
     assert_eq!(unreadable.first_mismatch.as_deref(), Some("a"));
 
     // expected file never hashed
     let missing = check_integrity(
         &[expected("a", "11"), expected("b", "22")],
-        &[("a".into(), Some("11".into()))],
+        &vec![("a".into(), Some("11".into()))],
     );
     assert_eq!(missing.first_mismatch.as_deref(), Some("b"));
 
     // a hashed file the manifest does not name
     let extra = check_integrity(
         &[expected("a", "11")],
-        &[
+        &vec![
             ("a".into(), Some("11".into())),
             ("z".into(), Some("99".into())),
         ],
@@ -451,7 +451,7 @@ fn any_disagreement_is_a_mismatch() {
     assert_eq!(extra.first_mismatch.as_deref(), Some("z"));
 
     // a manifest with no recorded digest can never verify
-    let blank = check_integrity(&[expected("a", "")], &[("a".into(), Some("".into()))]);
+    let blank = check_integrity(&[expected("a", "")], &vec![("a".into(), Some("".into()))]);
     assert!(!blank.intact);
 }
 

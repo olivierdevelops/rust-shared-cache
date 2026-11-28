@@ -1,4 +1,4 @@
-use crate::domain::{BuildKey, Manifest, OutputFile, RestorePlan, StorePlan};
+use crate::domain::{BuildKey, Manifest, ObservedDigests, OutputFile, RestorePlan, StorePlan};
 use std::path::Path;
 
 // vhco:port BundleStore { load_manifest(BuildKey) -> Option<Manifest>; store(StorePlan) -> bool; restore(RestorePlan) -> bool; digest_outputs(BuildKey, Vec<String>) -> Vec<String>; discard(BuildKey) -> bool }
@@ -9,7 +9,7 @@ pub trait BundleStore {
     fn restore(&self, plan: &RestorePlan) -> Result<(), String>;
     /// BLAKE3 (lowercase hex) of each named file of the entry as it is on disk
     /// now; `None` for a file that is missing or unreadable.
-    fn digest_outputs(&self, key: &BuildKey, names: &[String]) -> Vec<(String, Option<String>)>;
+    fn digest_outputs(&self, key: &BuildKey, names: &[String]) -> ObservedDigests;
     /// Remove one entry. Returns whether it is gone.
     fn discard(&self, key: &BuildKey) -> bool;
 }

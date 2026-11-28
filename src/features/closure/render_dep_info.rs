@@ -1,7 +1,7 @@
 use crate::domain::{DepInfoError, EnvEntry};
 use std::path::PathBuf;
 
-// vhco:usecase closure.render_dep_info(outputs: Vec<PathBuf>, sources: Vec<PathBuf>, env: Vec<EnvEntry>) -> Result<String, DepInfoError>
+// vhco:usecase closure.render_dep_info(outputs: Vec<PathBuf>, sources: Vec<PathBuf>, env: Vec<EnvEntry>) -> Result<String,DepInfoError>
 // vhco:label Render this project's dep-info for a restored hit
 // vhco:about A restored hit never ran rustc, so the wrapper must write the `.d` file Cargo reads to decide freshness. Cargo rebuilds a crate when a source in it changes AND when a recorded `env-dep` value differs from the current environment, so the file must carry both halves. v0.3.7 wrote only the sources, which is how a changed `env!` value went unnoticed (F-01).
 // vhco:example outputs=["out/libdemo.rlib","out/demo.d"], sources=["src/lib.rs"], env=[MODE=alpha] => "out/libdemo.rlib: src/lib.rs\nout/demo.d: src/lib.rs\n\nsrc/lib.rs:\n\n# env-dep:MODE=alpha\n"

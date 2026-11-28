@@ -6,7 +6,7 @@ use crate::infra::{
 use crate::io::cli::{render_machine_summary, render_report, Cli, Command};
 use std::path::{Path, PathBuf};
 
-// vhco:surface cli kind cli calls observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment, explain.summarize_reuse, setup.plan_enable, setup.plan_disable
+// vhco:surface cli kind cli calls cache.resolve_policy, observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, invocation.plan_remap, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment, explain.summarize_reuse, setup.plan_enable, setup.plan_disable
 // vhco:about The Cargo subcommand. Composition happens here and only here: adapters are built and passed into the pure use cases as ports.
 
 // vhco:trigger cli observe/collect_artifacts = cargo shared-cache observe

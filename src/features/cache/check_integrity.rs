@@ -1,12 +1,9 @@
-use crate::domain::{IntegrityVerdict, OutputFile};
+use crate::domain::{IntegrityVerdict, ObservedDigests, OutputFile};
 
-// vhco:usecase cache.check_integrity(expected: Vec<OutputFile>, actual: Vec<(String, Option<String>)>) -> IntegrityVerdict
+// vhco:usecase cache.check_integrity(expected: Vec<OutputFile>, actual: ObservedDigests) -> IntegrityVerdict
 // vhco:label Check a cache entry against its recorded digests
 // vhco:about Decides whether every file of an entry still matches the digest recorded when it was stored. `actual` holds (file name, digest now) for the files that were hashed; None means the file was missing or unreadable.
-pub fn check_integrity(
-    expected: &[OutputFile],
-    actual: &[(String, Option<String>)],
-) -> IntegrityVerdict {
+pub fn check_integrity(expected: &[OutputFile], actual: &ObservedDigests) -> IntegrityVerdict {
     // vhco:todo digests-must-match -- a file whose current digest differs from the one recorded at store time was changed after storing (a tool rewrote a hard-linked artifact in place, or the entry was damaged), so the entry must not be restored
     // vhco:todo missing-is-mismatch -- an expected file that is absent or unreadable fails the check exactly as a changed one does, because a restore missing a file would hand Cargo an incomplete output set
     for file in expected {

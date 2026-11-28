@@ -3,6 +3,18 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
+## v0.5.1 — maintenance: the design contract matches the code (2026-11-28)
+
+No behaviour change. The cache, its keys and every command's output are identical to v0.5.0.
+
+- `vhco sync` reported 41 drift items between `vhco-contract.json` and the code, all older than v0.5.0
+  and none of them missing behaviour. It now reports none. Most came from shapes vhco's scanner misreads;
+  they are listed in `AGENTS.md`.
+- CI now runs the architecture gate for real (`vhco validate`, `vhco sync`). It uses a vhco 1.7.1 binary
+  committed under `tools/` with a pinned SHA-256, and fails on any finding.
+
+Details: PROP-2026-0011.
+
 ## v0.5.0 — reuse you can see (2026-11-28)
 
 - **Fixed:** a target directory that existed before Cargo's first build in it (`mkdir target`, a CI step

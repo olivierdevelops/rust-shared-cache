@@ -301,7 +301,7 @@ pub fn render_doctor(report: &DoctorReport) -> String {
         "store policy        min-compile-ms={} ({source})\n",
         report.policy.policy.minimum_compile_time_ms
     ));
-    // vhco:todo report-remap -- automatic remapping changes what a dependency's artifacts contain, so the report states whether it is active and, when it is, the exact debugger setting that maps the placeholder back to the real target directory
+    // invariant report-remap (PROP-2026-0011) -- automatic remapping changes what a dependency's artifacts contain, so the report states whether it is active and, when it is, the exact debugger setting that maps the placeholder back to the real target directory
     match (report.remap.status, report.remap.rules.first()) {
         (crate::domain::RemapStatus::Injected, Some(rule)) => {
             out.push_str(&format!(

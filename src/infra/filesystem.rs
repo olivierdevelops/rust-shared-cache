@@ -86,7 +86,7 @@ impl FsProbe for FsCapabilityProbe {
         // Probe by doing: write a scratch file in the cache and try each
         // operation into the target.
         //
-        // vhco:todo unique-probe-names -- Cargo runs one wrapper process per crate, in parallel, all probing the same cache and target. The scratch files used to have fixed names, so one process deleted or replaced another's mid-probe and a filesystem that supports hard links intermittently reported that it does not; the wrapper then silently copied. Names carry the process id and a per-call counter so no two probes can touch the same file
+        // invariant unique-probe-names (PROP-2026-0011) -- Cargo runs one wrapper process per crate, in parallel, all probing the same cache and target. The scratch files used to have fixed names, so one process deleted or replaced another's mid-probe and a filesystem that supports hard links intermittently reported that it does not; the wrapper then silently copied. Names carry the process id and a per-call counter so no two probes can touch the same file
         let unique = probe_suffix();
         let probe_source = cache.join(format!(".probe-source-{unique}"));
         if std::fs::write(&probe_source, b"probe").is_err() {

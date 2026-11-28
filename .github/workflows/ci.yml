@@ -33,13 +33,17 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
-      # The architecture gate. Both must stay green: `validate` proves the
-      # structure is legal, `sync` proves the code matches the approved design.
+      # The architecture gate (PROP-2026-0011 C-07). Both must stay green:
+      # `validate` proves the structure is legal, `sync` proves the code matches
+      # the approved design. vhco 1.7.1 is committed under tools/ with a pinned
+      # SHA-256; a mismatch or any finding fails the job. Toolchain-independent,
+      # so it runs once, on the pinned entry.
       - name: Architecture gate
+        if: matrix.toolchain == '1.96.0'
         run: |
-          if command -v vhco >/dev/null; then
-            vhco validate .
-            vhco sync .
-          else
-            echo "::warning::vhco not installed; architecture gate skipped"
-          fi
+          sha256sum -c tools/vhco-1.7.1-linux-amd64.sha256
+          install -D -m 0755 tools/vhco-1.7.1-linux-amd64 "$HOME/.local/bin/vhco"
+          export PATH="$HOME/.local/bin:$PATH"
+          vhco version
+          vhco validate .
+          vhco sync .

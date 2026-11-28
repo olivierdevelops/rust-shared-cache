@@ -39,7 +39,7 @@ pub use invocation::{
     OutputRole, ParsedInvocation,
 };
 pub use lock::{CompilerMemo, GcRoot, LockDecision, LockRecord};
-pub use manifest::{Manifest, OutputFile, Placement, RestorePlan, StorePlan};
+pub use manifest::{Manifest, ObservedDigests, OutputFile, Placement, RestorePlan, StorePlan};
 pub use materialization::{FsCapabilities, Strategy};
 pub use module_layout::{ModuleLayoutReason, ModuleLayoutVerdict, PathPresence};
 pub use observation::{Observation, ObservationId};

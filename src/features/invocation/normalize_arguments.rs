@@ -27,7 +27,6 @@ fn owned_token(
     argv: &[String],
     owned: Option<&RemapRule>,
 ) -> Option<String> {
-    // vhco:todo validate-owned-remap -- treat the injected rule as owned only if it is absolute, maps onto /__rust_cache_target__, contains the output directory, and is the ONLY remap in argv, written exactly as injected; only then is its source side replaced by the destination identity. Any other shape keeps full path identity
     let rule = owned?;
     let from = Path::new(&rule.from);
     if !from.is_absolute()
@@ -69,6 +68,7 @@ pub fn normalize_arguments(
     registry: &dyn FlagRegistry,
     owned_remap: Option<&RemapRule>,
 ) -> NormalizedInvocation {
+    // vhco:todo validate-owned-remap -- treat the injected rule as owned only if it is absolute, maps onto /__rust_cache_target__, contains the output directory, and is the ONLY remap in argv, written exactly as injected; only then is its source side replaced by the destination identity. Any other shape keeps full path identity
     let owned = owned_token(parsed, argv, owned_remap);
     let mut classified: Vec<ClassifiedToken> = Vec::with_capacity(argv.len());
     let mut index = 0usize;
