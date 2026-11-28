@@ -161,13 +161,16 @@ impl BundleStore for BundleStoreFs {
             if used != Strategy::Hardlink {
                 set_mode(&placement.destination, placement.mode);
             }
-            // Cargo decides freshness by comparing an artifact's mtime against
-            // its fingerprint. A hard link carries the cache object's original
-            // mtime, which predates the fingerprint Cargo is about to write, so
-            // without this the unit is judged stale and rebuilt -- silently
-            // discarding the hit. Touching the shared inode updates the cache
-            // object too, which is harmless: mtime is not part of any build key.
-            touch(&placement.destination);
+            // Cargo rebuilds a unit whose outputs are older than a direct
+            // dependency's rlib/rmeta or than its own build-script run. A hard
+            // link carries the cache object's mtime, so it must be raised to the
+            // newest of those inputs. It is raised only that far, and never
+            // lowered: the inode is shared with the cache and with every other
+            // target directory holding this entry, and moving it to "now" made
+            // their next builds recompile (INC-2026-0007, PROP-2026-0013).
+            if let Some(not_before) = plan.not_before_ns {
+                raise_mtime(&placement.destination, not_before);
+            }
         }
         Ok(())
     }
@@ -190,16 +193,26 @@ fn hash_file(path: &Path) -> Option<String> {
     Some(hasher.finalize().to_hex().to_string())
 }
 
-/// Set a file's modification time to now.
-fn touch(path: &Path) {
-    let now = std::time::SystemTime::now();
-    let _ = std::fs::File::open(path).and_then(|file| {
-        file.set_times(
-            std::fs::FileTimes::new()
-                .set_accessed(now)
-                .set_modified(now),
-        )
-    });
+/// Raise `path`'s mtime to `not_before_ns` (ns since the Unix epoch) if it is
+/// older; an equal or newer mtime is left alone. A failure is ignored: the
+/// next build may then recompile that unit, never use a wrong artifact.
+fn raise_mtime(path: &Path, not_before_ns: i128) {
+    let Some(not_before) = system_time_from_ns(not_before_ns) else {
+        return;
+    };
+    let Ok(current) = std::fs::metadata(path).and_then(|m| m.modified()) else {
+        return;
+    };
+    if current >= not_before {
+        return;
+    }
+    let _ = std::fs::File::open(path)
+        .and_then(|file| file.set_times(std::fs::FileTimes::new().set_modified(not_before)));
+}
+
+fn system_time_from_ns(ns: i128) -> Option<std::time::SystemTime> {
+    let ns = u64::try_from(ns).ok()?;
+    std::time::SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(ns))
 }
 
 #[cfg(unix)]

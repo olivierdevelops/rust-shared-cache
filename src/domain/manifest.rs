@@ -49,10 +49,12 @@ pub struct Placement {
     pub mode: u32,
 }
 
-// vhco:domain RestorePlan { build_key: BuildKey; placements: Vec<Placement> }
-// vhco:about Where every file of a cache hit must be written for this invocation.
+// vhco:domain RestorePlan { build_key: BuildKey; placements: Vec<Placement>; not_before_ns: Option<i128> }
+// vhco:about Where every file of a cache hit must be written for this invocation, and the oldest mtime the restored files may keep: the newest of the inputs Cargo compares them against (PROP-2026-0013). `None` when no input time is known, and then no mtime is changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestorePlan {
     pub build_key: BuildKey,
     pub placements: Vec<Placement>,
+    /// Nanoseconds since the Unix epoch.
+    pub not_before_ns: Option<i128>,
 }

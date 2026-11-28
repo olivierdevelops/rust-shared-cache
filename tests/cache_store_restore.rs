@@ -62,7 +62,7 @@ fn restore_plan_reconstructs_paths() {
         crate_name: "serde".into(),
         outputs: vec![output("libserde.rlib", OutputRole::Rlib)],
     };
-    let plan = plan_restore(&manifest, &PathBuf::from("/other/project/deps"));
+    let plan = plan_restore(&manifest, &PathBuf::from("/other/project/deps"), &[]);
     assert_eq!(
         plan.placements[0].destination,
         PathBuf::from("/other/project/deps/libserde.rlib")
@@ -84,7 +84,7 @@ fn restore_plan_preserves_mode() {
             digest: String::new(),
         }],
     };
-    let plan = plan_restore(&manifest, &PathBuf::from("/p"));
+    let plan = plan_restore(&manifest, &PathBuf::from("/p"), &[]);
     assert_eq!(plan.placements[0].mode, 0o755);
 }
 
@@ -218,7 +218,7 @@ fn store_and_restore_round_trip() {
 
     let manifest = store.load_manifest(&key).expect("manifest");
     store
-        .restore(&plan_restore(&manifest, &restore_dir))
+        .restore(&plan_restore(&manifest, &restore_dir, &[]))
         .unwrap();
 
     assert_eq!(
@@ -258,7 +258,7 @@ fn incomplete_entry_is_refused() {
         .join("cache/invocations/ab/abcdef0123456789/files/libx.rlib");
     std::fs::remove_file(&entry_file).unwrap();
 
-    let result = store.restore(&plan_restore(&manifest, &dir.path().join("dest")));
+    let result = store.restore(&plan_restore(&manifest, &dir.path().join("dest"), &[]));
     assert!(result.is_err(), "a partial entry must not be restored");
 }
 
@@ -527,4 +527,137 @@ fn failed_store_leaves_nothing_visible() {
         .path()
         .join("cache/invocations/ab/abcdef0123456789.staging")
         .exists());
+}
+
+// vhco:test cache.plan_restore -- T-03 (PROP-2026-0013): the plan's lower bound is the newest input mtime, and None when no input time is known
+#[test]
+fn not_before_is_the_newest_input() {
+    let manifest = Manifest {
+        schema_version: BuildKey::SCHEMA_VERSION,
+        build_key: BuildKey::new("k"),
+        crate_name: "x".into(),
+        outputs: vec![output("libx.rlib", OutputRole::Rlib)],
+    };
+    let p = PathBuf::from("/p");
+    assert_eq!(plan_restore(&manifest, &p, &[]).not_before_ns, None);
+    assert_eq!(
+        plan_restore(&manifest, &p, &[30, 10, 20]).not_before_ns,
+        Some(30)
+    );
+}
+
+const SECOND: i128 = 1_000_000_000;
+const YEAR_2000: i128 = 946_684_800 * SECOND;
+const YEAR_2010: i128 = 1_262_304_000 * SECOND;
+const YEAR_2020: i128 = 1_577_836_800 * SECOND;
+
+fn mtime_ns(path: &std::path::Path) -> i128 {
+    let modified = std::fs::metadata(path).unwrap().modified().unwrap();
+    modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as i128
+}
+
+fn set_mtime_ns(path: &std::path::Path, ns: i128) {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(ns as u64);
+    std::fs::File::open(path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(time))
+        .unwrap();
+}
+
+/// Store one entry by hard link, set the cache object's mtime, restore it with `not_before`
+/// and return (restored file mtime, cache object mtime).
+fn restore_with_bound(object_ns: i128, not_before: &[i128]) -> (i128, i128) {
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("deps");
+    let restore_dir = dir.path().join("other");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::create_dir_all(&restore_dir).unwrap();
+    std::fs::write(out_dir.join("libx.rlib"), b"artifact-bytes").unwrap();
+    // Hard links: the restored file IS the cache object, as for users on one filesystem.
+    let store = BundleStoreFs::with_strategy(dir.path().join("cache"), Strategy::Hardlink);
+    let key = BuildKey::new("abcdef0123456789");
+    let parsed = ParsedInvocation {
+        crate_name: "x".into(),
+        out_dir: out_dir.clone(),
+        ..Default::default()
+    };
+    store
+        .store(&plan_store(
+            &key,
+            &parsed,
+            &[OutputFile {
+                role: OutputRole::Rlib,
+                relative_name: "libx.rlib".into(),
+                size: 14,
+                mode: 0o644,
+                digest: String::new(),
+            }],
+        ))
+        .unwrap();
+    let object = dir
+        .path()
+        .join("cache/invocations/ab/abcdef0123456789/files/libx.rlib");
+    set_mtime_ns(&object, object_ns);
+    let manifest = store.load_manifest(&key).unwrap();
+    store
+        .restore(&plan_restore(&manifest, &restore_dir, not_before))
+        .unwrap();
+    (mtime_ns(&restore_dir.join("libx.rlib")), mtime_ns(&object))
+}
+
+// vhco:test cache.plan_restore -- T-03 (PROP-2026-0013 R1, R2): a restored file older than the bound is raised to exactly the bound; an equal or newer one is left alone (never lowered); with no bound nothing changes
+#[test]
+fn not_before_raises_only_older_files() {
+    let (restored, _) = restore_with_bound(YEAR_2000, &[YEAR_2010]);
+    assert_eq!(
+        restored, YEAR_2010,
+        "an older file is raised to exactly the bound"
+    );
+    let (restored, _) = restore_with_bound(YEAR_2010, &[YEAR_2010]);
+    assert_eq!(restored, YEAR_2010, "an equal file is unchanged");
+    let (restored, _) = restore_with_bound(YEAR_2020, &[YEAR_2010]);
+    assert_eq!(restored, YEAR_2020, "a newer file is never lowered");
+    let (restored, _) = restore_with_bound(YEAR_2000, &[]);
+    assert_eq!(restored, YEAR_2000, "no bound, no change");
+}
+
+// vhco:test cache.plan_restore -- T-04 (PROP-2026-0013 R2): after a restore the shared cache object carries the newest input's mtime, not "now"; up to v0.5.1 every restore set it to now, which every other target directory holding the entry then saw
+#[test]
+fn restore_raises_not_resets() {
+    let (restored, object) = restore_with_bound(YEAR_2000, &[YEAR_2010, YEAR_2000 + SECOND]);
+    assert_eq!(restored, YEAR_2010);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as i128;
+    assert!(
+        object < now - 3600 * SECOND,
+        "the cache object's mtime moved to now"
+    );
+}
+
+// vhco:test cache.plan_restore -- T-03 (PROP-2026-0013 C-03): the input times are every readable --extern file plus the build-script run's `output` and `invoked.timestamp` beside OUT_DIR; a missing path is skipped
+#[test]
+fn input_times_cover_externs_and_the_build_script_run() {
+    use rust_shared_cache::infra::input_times::input_mtimes_ns;
+    let dir = tempfile::tempdir().unwrap();
+    let dep = dir.path().join("libdep.rlib");
+    let build = dir.path().join("build/x-1234");
+    std::fs::create_dir_all(build.join("out")).unwrap();
+    for (path, ns) in [
+        (dep.clone(), YEAR_2000),
+        (build.join("output"), YEAR_2010),
+        (build.join("invoked.timestamp"), YEAR_2020),
+    ] {
+        std::fs::write(&path, b"").unwrap();
+        set_mtime_ns(&path, ns);
+    }
+    let missing = dir.path().join("libgone.rlib");
+    let mut times = input_mtimes_ns(&[dep.clone(), missing.clone()], Some(&build.join("out")));
+    times.sort();
+    assert_eq!(times, vec![YEAR_2000, YEAR_2010, YEAR_2020]);
+    assert_eq!(input_mtimes_ns(&[dep, missing], None), vec![YEAR_2000]);
 }

@@ -14,6 +14,7 @@ pub mod explain_store_fs;
 pub mod file_lock;
 pub mod filesystem;
 pub mod fs_artifact_lister;
+pub mod input_times;
 pub mod observation_db;
 pub mod output_scanner;
 pub mod path_probe;

@@ -5,7 +5,7 @@ use crate::features::materialize::{choose_strategy, FsProbe};
 use crate::features::roots::RootRegistry;
 use crate::features::{cache, closure, invocation, lock, roots};
 use crate::infra::{
-    Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsByteSearch,
+    input_times, Blake3SourceDigester, BundleStoreFs, CompilerProbe, FileLockManager, FsByteSearch,
     FsCapabilityProbe, FsClosureStore, FsCompilerMemo, FsDepInfoReader, FsDepInfoWriter,
     FsExplainStore, FsOutputScanner, FsPathProbe, FsRootRegistry, FsTargetDirLocator, RealRustc,
     RustcFlagRegistry,
@@ -271,7 +271,14 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
             if !dep_info_ready {
                 record_skip(Some(UncacheableReason::DepInfoUnavailable));
             } else {
-                let plan = cache::plan_restore(&manifest, &parsed.out_dir);
+                // How new the restored files must be for Cargo to accept them in
+                // THIS target directory, read at the edge (PROP-2026-0013 C-03).
+                let extern_paths: Vec<PathBuf> =
+                    parsed.externs.iter().map(|e| e.path.clone()).collect();
+                let out_dir_env = std::env::var_os("OUT_DIR").map(PathBuf::from);
+                let input_mtimes =
+                    input_times::input_mtimes_ns(&extern_paths, out_dir_env.as_deref());
+                let plan = cache::plan_restore(&manifest, &parsed.out_dir, &input_mtimes);
 
                 // Declare that we are reading this entry BEFORE reading it.
                 // Collection reads these declarations and spares what a live

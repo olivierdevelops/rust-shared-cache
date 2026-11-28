@@ -3,6 +3,20 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
+## v0.5.2 — switching checkouts no longer rebuilds dependencies (unreleased)
+
+- **Fixed:** a cache hit set the restored file's modification time to "now". The file is hard-linked
+  into every checkout that uses it, so the next build in each other checkout recompiled the dependencies
+  that use it, and the original checkout then rebuilt again. On fd this re-ran jemalloc's build script:
+  a no-change build took 42 s instead of 0.1 s. Since v0.3.0. A restored file's time is now raised only
+  to the newest of its inputs, and never lowered
+  (INC-2026-0007).
+- What remains with hard links: after building checkout B, checkout A's next build recompiles A's own
+  crates that depend on updated files, once. The manual explains why, and how
+  `RUST_CACHE_MATERIALIZE=copy` avoids it.
+
+Details: PROP-2026-0013.
+
 ## v0.5.1 — maintenance: the design contract matches the code (2026-11-28)
 
 No behaviour change. The cache, its keys and every command's output are identical to v0.5.0.

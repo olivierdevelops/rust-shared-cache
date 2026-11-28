@@ -836,6 +836,10 @@
         {
           "name": "placements",
           "type": "Vec<Placement>"
+        },
+        {
+          "name": "not_before_ns",
+          "type": "Option<i128>"
         }
       ]
     },
@@ -1577,11 +1581,19 @@
               {
                 "name": "out_dir",
                 "type": "PathBuf"
+              },
+              {
+                "name": "input_mtimes_ns",
+                "type": "Vec<i128>"
               }
             ],
             "out": "RestorePlan",
             "needs": [],
             "todos": [
+              {
+                "id": "raise-not-reset",
+                "todo": "carry the newest mtime among this compilation's inputs as the plan's lower bound, so the restore raises each shared file only as far as Cargo's freshness check in THIS target directory needs, never to now, and never disturbs another checkout more than that"
+              },
               {
                 "id": "reconstruct-paths",
                 "todo": "rebuild each output's destination by joining the current out directory with the stored relative name, so cached artifacts land exactly where this invocation expects them"
@@ -3433,6 +3445,10 @@
         "name": "FsTargetDirLocator"
       },
       {
+        "name": "input_times",
+        "about": "Reads the modification times of a compilation's inputs that Cargo compares a unit's outputs against: every --extern file, and the build-script run's output and invoked.timestamp beside OUT_DIR."
+      },
+      {
         "name": "dep_info_writer",
         "about": "Publishes a rendered dep-info file atomically: a fresh scratch file in the same directory, then a rename."
       },
@@ -3547,6 +3563,10 @@
         {
           "name": "out_dir",
           "type": "PathBuf"
+        },
+        {
+          "name": "input_mtimes_ns",
+          "type": "Vec<i128>"
         }
       ],
       "output": "RestorePlan",

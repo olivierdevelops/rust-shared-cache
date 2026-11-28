@@ -2172,3 +2172,104 @@ fn stats_reports_reuse() {
     );
     assert!(shared.contains("\n\nMachine-wide ("), "{shared}");
 }
+
+/// Units Cargo compiled in one build (its own `Compiling` lines). The wrapper's
+/// verbose lines are not counted: Cargo replays them for fresh units.
+fn compiled_units(stderr: &str) -> usize {
+    stderr
+        .lines()
+        .filter(|line| line.trim_start().starts_with("Compiling "))
+        .count()
+}
+
+/// PROP-2026-0013 fixture: build scripts (serde, libc, serde_json), a proc
+/// macro (serde_derive) and a chain of dependents, as in prototype E-1.
+const SHARED_MTIME_DEPS: &str = "serde = { version = \"=1.0.229\", features = [\"derive\"] }\nserde_json = \"=1.0.154\"\nlibc = \"0.2\"";
+
+// vhco:test cache.plan_restore -- T-01 (PROP-2026-0013, INC-2026-0007): after checkout B restores entries checkout A also holds, A's next build compiles only A's own crate and B's following build compiles nothing. v0.5.1 set every restored shared inode to "now", so A recompiled 10 units (re-restoring dependencies) and B then bounced back with 1. The restored rlibs are still shared with the cache (T-07)
+#[test]
+fn returning_to_a_checkout_rebuilds_only_its_own_crates() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (a, b) = two_projects(dir.path(), SHARED_MTIME_DEPS);
+
+    let first = build(&a, &cache, &[]);
+    assert!(first.success, "{}", first.stderr);
+    let again = build(&a, &cache, &[]);
+    assert_eq!(compiled_units(&again.stderr), 0, "{}", again.stderr);
+    let other = build(&b, &cache, &[]);
+    assert!(other.success, "{}", other.stderr);
+    assert!(count(&other.stderr, ": hit") > 0, "{}", other.stderr);
+
+    let back = build(&a, &cache, &[]);
+    assert!(back.success, "{}", back.stderr);
+    assert!(
+        compiled_units(&back.stderr) <= 1,
+        "returning to A should rebuild only A's own crate, got {}:\n{}",
+        compiled_units(&back.stderr),
+        back.stderr
+    );
+    let bounce = build(&b, &cache, &[]);
+    assert_eq!(
+        compiled_units(&bounce.stderr),
+        0,
+        "B should not bounce back:\n{}",
+        bounce.stderr
+    );
+
+    let shared = files_under(&b.join("target/debug/deps"))
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "rlib"))
+        .filter(|p| std::fs::metadata(p).unwrap().nlink() >= 2)
+        .count();
+    assert!(
+        shared > 0,
+        "restored rlibs are no longer shared with the cache"
+    );
+}
+
+// vhco:test cache.plan_restore -- T-02 (PROP-2026-0013 R4): a no-change build after any restoring build compiles 0 units, with build scripts, a proc macro, and dependencies compiled in the same build as restored ones (B adds serde_json, so its chain misses while serde and libc are restored)
+#[test]
+fn no_rebuild_loop_after_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let a = dir.path().join("a/app");
+    let b = dir.path().join("b/somewhere/else/app");
+    project(
+        &a,
+        "app",
+        "serde = { version = \"=1.0.229\", features = [\"derive\"] }\nlibc = \"0.2\"",
+    );
+    project(&b, "app", SHARED_MTIME_DEPS);
+
+    for (name, path) in [("a", &a), ("b", &b), ("a", &a), ("b", &b)] {
+        let built = build(path, &cache, &[]);
+        assert!(built.success, "{name}: {}", built.stderr);
+        let quiet = build(path, &cache, &[]);
+        assert_eq!(
+            compiled_units(&quiet.stderr),
+            0,
+            "{name}: a no-change build after a restoring build recompiled:\n{}",
+            quiet.stderr
+        );
+    }
+}
+
+// vhco:test cache.verify_hit -- T-06 (PROP-2026-0013 R5): the A, B, A, B alternation under RUST_CACHE_VERIFY=1 reports no divergence; raising mtimes never changes what is served
+#[test]
+fn alternation_verifies() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (a, b) = two_projects(dir.path(), SHARED_MTIME_DEPS);
+    for path in [&a, &b, &a, &b] {
+        let built = build(path, &cache, &[("RUST_CACHE_VERIFY", "1")]);
+        assert!(built.success, "{}", built.stderr);
+        assert_eq!(
+            count(&built.stderr, "CACHE DIVERGENCE"),
+            0,
+            "{}",
+            built.stderr
+        );
+    }
+}

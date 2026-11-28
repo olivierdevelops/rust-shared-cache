@@ -1,6 +1,6 @@
-# Manual — rust-shared-cache v0.5.0
+# Manual — rust-shared-cache v0.5.2
 
-**Version:** 0.5.0 (target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.5.2 (a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -91,6 +91,39 @@ active. (Versions before 0.3.5 documented the objects as read-only; that was nev
 
 **Upgrade note.** v0.3.5 changes the manifest format (schema 5). Entries written by earlier versions
 are ignored and rebuilt on first use — expect one cold build.
+
+### Several checkouts and worktrees (v0.5.2)
+
+Cargo decides whether a crate is up to date by comparing file modification times. A crate is rebuilt
+when one of its dependencies' compiled files is newer than its own, or when its build script ran more
+recently than it was compiled. A hard-linked file has **one** modification time, shared by the cache and
+by every target directory that holds it.
+
+So a restored file must be at least as new as this build's inputs. Since v0.5.2 the wrapper raises it
+exactly that far, and only if it is older. Up to v0.5.1 it set every restored file to "now". That moved
+the file in every other checkout too, and their next build recompiled the dependencies that use it. On
+fd, that could re-run jemalloc's build script, close to a full rebuild.
+
+What still happens with hard links: after building checkout B, the next build of checkout A recompiles
+**A's own crates** that depend on files B's build had to make newer. Usually that is one or a few
+crates, and dependencies are not recompiled. B's next build then compiles nothing. One shared file
+cannot have two modification times, so this rebuild cannot be avoided while the files are shared.
+
+To remove it, give each target directory its own files:
+
+```bash
+export RUST_CACHE_MATERIALIZE=copy
+```
+
+This costs the disk sharing: every target directory holds its own copy of each restored file. On btrfs
+or XFS, reflinks would give each target directory its own file with shared blocks, avoiding both the
+rebuild and the disk cost. The wrapper does not prefer them over hard links yet (PROP-2026-0013,
+alternative A1).
+
+**Reading `RUST_CACHE_VERBOSE` output.** When Cargo finds a crate up to date, it replays the messages
+the compiler printed last time, including the wrapper's `rust-cache-rustc: hit …` lines. A build that
+compiled nothing can therefore still show hit lines. Count Cargo's `Compiling` lines to see what a build
+actually did.
 
 ### Bounding the cache
 
@@ -273,6 +306,11 @@ and v0.3.9 one more
 | `dep-info-unavailable` | this project's `.d` file could not be rendered or written (for example the output path contains `:`, `#`, `$`, a tab or a backslash, which dep-info cannot express); the wrapper compiled for real instead of restoring |
 | `module-layout-unverified` | see the table above |
 | `embeds-target-path` | (v0.3.9) the crate read a value naming the target directory (normally `OUT_DIR`) and a file to be stored contains the absolute target path, or could not be read; storing it would carry this project's path into another, so nothing is stored |
+
+### Upgrading to v0.5.2 — nothing to do
+
+The key and the entry format are unchanged, so the cache stays warm. Checkouts restored by an older
+version keep their file times until their next restoring build.
 
 ### Upgrading to v0.5.0 — nothing to do
 
