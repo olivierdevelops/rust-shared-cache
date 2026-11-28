@@ -11,8 +11,12 @@ Every release of rust-shared-cache, newest first. Each version has a full releas
   a no-change build took 42 s instead of 0.1 s. Since v0.3.0. A restored file's time is now raised only
   to the newest of its inputs, and never lowered
   (INC-2026-0007).
+- Measured, no-change rebuild of checkout A after checkout B built: fd 28–37 s → 0.6 s, xllm 6–11 s →
+  3.5–6.7 s (1 crate instead of 129), mini-redis 25 crates → 1. bat improves less (84 crates → 7,
+  3.4–6.1 s → 3.3–4.9 s), because three of its C build scripts still re-run.
 - What remains with hard links: after building checkout B, checkout A's next build recompiles A's own
-  crates that depend on updated files, once. The manual explains why, and how
+  crates that depend on updated files, once, and re-runs build scripts whose dependencies have build
+  scripts. The manual explains why, and how
   `RUST_CACHE_MATERIALIZE=copy` avoids it.
 
 Details: PROP-2026-0013.

@@ -130,7 +130,8 @@ once a day.
   keyed. rustc does not report that read.
 - **Switching between checkouts recompiles a few crates once.** With hard links (the default on one
   disk), building checkout B makes A's next build recompile A's own crates that depend on files B's
-  build had to update. Dependencies are not recompiled. `RUST_CACHE_MATERIALIZE=copy` avoids it, at the
+  build had to update. Projects whose build scripts depend on crates with build scripts (bat, through
+  `cc` → `libc`) also re-run those scripts once. `RUST_CACHE_MATERIALIZE=copy` avoids it, at the
   cost of disk sharing. See the manual, "Several checkouts and worktrees".
 
 ## Troubleshooting and bug reports

@@ -61,7 +61,7 @@ next_review_date: 2026-12-29
 
 # Release Notes — v0.5.2
 
-> **Status:** Draft. Phase 1 complete; phase 2 (real-project figures, cost A/B, demo) pending. Not tagged.
+> **Status:** Draft. Phase 1 PASS; phase 2: T-05 PARTIAL (bat), T-08 PASS. Demo pending. Not tagged.
 > **Previous:** [REL-0.5.1](rel-0.5.1-release-notes.md) · **Plan:** PLAN-2026-0016
 > **Owner:** Oliver Luo
 
@@ -135,9 +135,16 @@ TEST-2026-0014 phase 1: PASS. Phase 2 pending.
 
 ## Measured Results
 
-Pending (TEST-2026-0014 T-05, T-08). The defect's cost on v0.5.1, from TEST-2026-0012 S5 (a no-change
-build of the first target directory after a second was built): fd 42 s (stock 0.09 s), runcluster 55 s,
-xllm 9–11 s, bat 5–6 s.
+TEST-2026-0014 T-05, no-change rebuild of checkout A after checkout B built (two rounds):
+
+| Project | v0.5.1 | v0.5.2 |
+|---|---|---|
+| fd | 24 units, 36.8 / 28.3 s | 3 units, 0.56 / 0.57 s |
+| xllm | 129 units, 5.9 / 11.3 s | 1 unit, 3.5 / 6.7 s |
+| mini-redis | 25 units, 0.77 / 1.57 s | 1 unit, 0.58 / 1.28 s |
+| bat | 84 units, 3.37 / 6.09 s | 7 units, 3.31 / 4.94 s (three C build scripts still re-run) |
+
+No rebuild loop on any project. T-08: hit −0.42%, cold +0.42% against v0.5.1 (≤ +1% required).
 
 ## Incidents
 
@@ -181,7 +188,9 @@ INC-2026-0007 (resolution), PLAN-2026-0016, TEST-2026-0014, this document.
 ## Known Issues
 
 With hard links, returning to a checkout after building another still recompiles that checkout's own
-crates that depend on raised files, once. `RUST_CACHE_MATERIALIZE=copy` avoids it at the cost of disk
+crates that depend on raised files, once. A build script whose dependencies have build scripts (bat:
+`cc` → `jobserver` → `libc`) re-runs once, with its C, and the other checkout then rebuilds the few
+crates that depend on it (TEST-2026-0014 T-05). `RUST_CACHE_MATERIALIZE=copy` avoids it at the cost of disk
 sharing.
 
 ## Limitations

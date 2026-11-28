@@ -105,9 +105,14 @@ the file in every other checkout too, and their next build recompiled the depend
 fd, that could re-run jemalloc's build script, close to a full rebuild.
 
 What still happens with hard links: after building checkout B, the next build of checkout A recompiles
-**A's own crates** that depend on files B's build had to make newer. Usually that is one or a few
-crates, and dependencies are not recompiled. B's next build then compiles nothing. One shared file
-cannot have two modification times, so this rebuild cannot be avoided while the files are shared.
+**A's own crates** that depend on files B's build had to make newer, and crates that are never cached
+(for example `tikv-jemalloc-sys`). On fd that is 3 crates in about half a second, against 28–37 s with
+v0.5.1.
+
+There is one larger case. If a build script's own dependencies include a crate with a build script
+(bat: `libz-sys` → `cc` → `jobserver` → `libc`), A re-runs that build script once, including any C it
+compiles, and B's next build then recompiles the few crates that depend on it. One shared file cannot
+have two modification times, so these rebuilds cannot be avoided while the files are shared.
 
 To remove it, give each target directory its own files:
 
