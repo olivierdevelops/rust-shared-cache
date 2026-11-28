@@ -16,13 +16,14 @@ pub mod observation;
 pub mod policy;
 pub mod relocation;
 pub mod remap;
+pub mod setup;
 
 pub use artifact::{
     ArtifactKind, ArtifactRef, ContentHash, FileIdentity, HashedArtifact, HashedFile,
 };
 pub use cache_key::{BuildKey, CompilerIdentity, KeyDecision, UncacheableReason};
 pub use cargo_message::CargoMessage;
-pub use closure::{ClosureDecision, EnvEntry, ScrubReport, SourceClosure};
+pub use closure::{ClosureDecision, DeleteReport, EnvEntry, ScrubReport, SourceClosure};
 pub use dep_info::DepInfoError;
 pub use duplication::{
     ContentFingerprint, DuplicationReport, KindBreakdown, MachineSummary, PackageDuplication,
@@ -48,3 +49,6 @@ pub use policy::{
 };
 pub use relocation::{AnchorError, PathFreeVerdict, RelocatedEnv};
 pub use remap::{RemapInput, RemapPlan, RemapRule, RemapStatus};
+pub use setup::{
+    AutoGcStatus, ConfigError, DisableDecision, EnableDecision, WrapperStatus, WRAPPER_FILE_NAME,
+};

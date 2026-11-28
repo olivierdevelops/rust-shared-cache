@@ -223,6 +223,22 @@
         {
           "name": "closures",
           "type": "ScrubReport"
+        },
+        {
+          "name": "version",
+          "type": "String"
+        },
+        {
+          "name": "wrapper",
+          "type": "WrapperStatus"
+        },
+        {
+          "name": "auto_gc",
+          "type": "AutoGcStatus"
+        },
+        {
+          "name": "disabled",
+          "type": "bool"
         }
       ]
     },
@@ -1404,6 +1420,68 @@
           "type": "u64"
         }
       ]
+    },
+    {
+      "name": "DeleteReport",
+      "fields": [
+        {
+          "name": "scanned",
+          "type": "usize"
+        },
+        {
+          "name": "deleted",
+          "type": "usize"
+        },
+        {
+          "name": "failed",
+          "type": "usize"
+        }
+      ]
+    },
+    {
+      "name": "EnableDecision",
+      "fields": [
+        {
+          "name": "decision",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "DisableDecision",
+      "fields": [
+        {
+          "name": "decision",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "ConfigError",
+      "fields": [
+        {
+          "name": "message",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "WrapperStatus",
+      "fields": [
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "AutoGcStatus",
+      "fields": [
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ]
     }
   ],
   "definition": {
@@ -2095,6 +2173,36 @@
               {
                 "id": "block-accounting",
                 "todo": "account in allocated blocks (st_blocks * 512), not file length, because that is what the disk holds; bytes of files with a single hard link are reclaimable, because a file also linked from a project survives the cache unlinking it"
+              }
+            ]
+          },
+          {
+            "name": "due_for_auto_gc",
+            "label": "Decide whether automatic gc is due",
+            "in": [
+              {
+                "name": "last_run",
+                "type": "Option<i64>"
+              },
+              {
+                "name": "now",
+                "type": "i64"
+              },
+              {
+                "name": "disabled",
+                "type": "bool"
+              }
+            ],
+            "out": "bool",
+            "needs": [],
+            "todos": [
+              {
+                "id": "at-most-daily",
+                "todo": "after a store the wrapper may start gc in the background, but at most once per 24 hours, so a build that stores hundreds of entries starts at most one gc"
+              },
+              {
+                "id": "respect-opt-out",
+                "todo": "RUST_CACHE_NO_AUTO_GC turns automatic gc off entirely"
               }
             ]
           }
@@ -2996,6 +3104,65 @@
             ]
           }
         ]
+      },
+      {
+        "name": "setup",
+        "label": "Turn the cache on and off",
+        "about": "Decide what enable and disable do to build.rustc-wrapper in the user's Cargo config, never touching another program's setting (PROP-2026-0009).",
+        "use_cases": [
+          {
+            "name": "plan_enable",
+            "label": "Decide what enable does",
+            "in": [
+              {
+                "name": "current",
+                "type": "Option<String>"
+              },
+              {
+                "name": "wrapper",
+                "type": "PathBuf"
+              },
+              {
+                "name": "force",
+                "type": "bool"
+              }
+            ],
+            "out": "EnableDecision",
+            "needs": [],
+            "todos": [
+              {
+                "id": "never-replace-a-foreign-wrapper",
+                "todo": "another program in build.rustc-wrapper (sccache, a custom script) is the user's choice; replacing it silently would change every build on the machine, so it is refused unless --force is given"
+              },
+              {
+                "id": "idempotent",
+                "todo": "a second enable with the same wrapper must write nothing, so running it twice or from a script is harmless"
+              },
+              {
+                "id": "upgrade-own-install",
+                "todo": "a value whose file name is rust-cache-rustc is this tool installed elsewhere; pointing it at the current install needs no --force"
+              }
+            ]
+          },
+          {
+            "name": "plan_disable",
+            "label": "Decide what disable does",
+            "in": [
+              {
+                "name": "current",
+                "type": "Option<String>"
+              }
+            ],
+            "out": "DisableDecision",
+            "needs": [],
+            "todos": [
+              {
+                "id": "remove-only-own-value",
+                "todo": "disable removes the key only when it names this tool's wrapper; any other value is someone else's setting and is left unchanged with an error"
+              }
+            ]
+          }
+        ]
       }
     ],
     "surfaces": [
@@ -3014,7 +3181,9 @@
           "observe.collect_artifacts",
           "observe.hash_artifacts",
           "observe.record_observation",
-          "observe.summarize_machine"
+          "observe.summarize_machine",
+          "setup.plan_disable",
+          "setup.plan_enable"
         ]
       },
       {
@@ -3033,6 +3202,7 @@
           "closure.relocate_env",
           "closure.render_dep_info",
           "closure.resolve_closure",
+          "gc.due_for_auto_gc",
           "invocation.classify_invocation",
           "invocation.compute_key",
           "invocation.normalize_arguments",
@@ -3208,6 +3378,12 @@
       },
       {
         "name": "FsExplainStore"
+      },
+      {
+        "name": "auto_gc_state_fs"
+      },
+      {
+        "name": "cargo_config_toml"
       }
     ]
   },

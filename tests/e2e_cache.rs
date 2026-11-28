@@ -41,6 +41,8 @@ fn build(dir: &Path, cache: &Path, extra_env: &[(&str, &str)]) -> Build {
         .arg("build")
         .current_dir(dir)
         .env("RUSTC_WRAPPER", wrapper())
+        // Automatic gc is tested on its own (PROP-2026-0009 T-10, T-11).
+        .env("RUST_CACHE_NO_AUTO_GC", "1")
         .env("XDG_CACHE_HOME", cache)
         .env("RUST_CACHE_VERBOSE", "1");
     for (key, value) in extra_env {
@@ -142,6 +144,8 @@ fn cargo_accepts_restored_artifacts_as_fresh() {
         .args(["build", "-v"])
         .current_dir(&app)
         .env("RUSTC_WRAPPER", wrapper())
+        // Automatic gc is tested on its own (PROP-2026-0009 T-10, T-11).
+        .env("RUST_CACHE_NO_AUTO_GC", "1")
         .env("XDG_CACHE_HOME", &cache)
         .output()
         .unwrap();
@@ -677,6 +681,8 @@ fn cargo_with_env(
         .env("CARGO_NET_OFFLINE", "true")
         .env("CARGO_INCREMENTAL", "0")
         .env("RUSTC_WRAPPER", wrapper())
+        // Automatic gc is tested on its own (PROP-2026-0009 T-10, T-11).
+        .env("RUST_CACHE_NO_AUTO_GC", "1")
         .env("XDG_CACHE_HOME", cache)
         .env("RUST_CACHE_VERBOSE", "1")
         .env("RESEARCH_SETTING", setting);
@@ -766,6 +772,7 @@ fn wrapper_compile_with(
     .unwrap();
     let mut command = if through_wrapper {
         let mut command = Command::new(wrapper());
+        command.env("RUST_CACHE_NO_AUTO_GC", "1");
         command.arg("rustc");
         command
     } else {
@@ -876,6 +883,7 @@ fn legacy_dep_info_migration() {
         .env("CARGO_NET_OFFLINE", "true")
         .env("CARGO_INCREMENTAL", "0")
         .env("RUSTC_WRAPPER", &legacy)
+        .env("RUST_CACHE_NO_AUTO_GC", "1")
         .env("RESEARCH_SETTING", "alpha")
         .env_remove("RESEARCH_MAYBE")
         .status()
@@ -1109,6 +1117,7 @@ fn refusal_diagnostics() {
         let lib = src.join("lib.rs");
         let run = |target: &str, env: &[(&str, &str)]| {
             let mut command = Command::new(wrapper());
+            command.env("RUST_CACHE_NO_AUTO_GC", "1");
             command
                 .arg("rustc")
                 .args([
@@ -1242,6 +1251,8 @@ fn run_generated(
         .env("CARGO_NET_OFFLINE", "true")
         .env("CARGO_INCREMENTAL", "0")
         .env("RUSTC_WRAPPER", wrapper())
+        // Automatic gc is tested on its own (PROP-2026-0009 T-10, T-11).
+        .env("RUST_CACHE_NO_AUTO_GC", "1")
         .env("XDG_CACHE_HOME", cache)
         .env("RUST_CACHE_VERBOSE", "1")
         .env("GEN_VALUE", value);
@@ -1596,5 +1607,390 @@ fn doctor_reports_closure_values() {
     assert!(
         after.contains("closure records     2 (none hold environment values)\n"),
         "{after}"
+    );
+}
+
+// ---- PROP-2026-0009: never break a build ------------------------------------------------------
+
+// vhco:test invocation.parse_invocation -- PROP-2026-0009 T-07: a panic inside the wrapper falls back to the plain compiler with one stderr line; the build succeeds, nothing is stored, and the binary equals a stock build's
+#[test]
+fn internal_panic_falls_back_to_rustc() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let app = dir.path().join("app");
+    project(&app, "app", "anyhow = \"1\"");
+
+    let result = build(&app, &cache, &[("RUST_CACHE_FAULT_INJECT", "panic")]);
+    assert!(
+        result.success,
+        "a wrapper panic failed the build:\n{}",
+        result.stderr
+    );
+    let fallbacks = count(&result.stderr, "rust-cache-rustc: internal error (");
+    assert!(
+        fallbacks >= 2,
+        "expected one fallback line per compiled crate:\n{}",
+        result.stderr
+    );
+    assert_eq!(
+        count(
+            &result.stderr,
+            "internal error (fault injected (RUST_CACHE_FAULT_INJECT=panic)); compiling without the cache"
+        ),
+        fallbacks,
+        "every fallback line has the exact one-line form:\n{}",
+        result.stderr
+    );
+    assert!(
+        !result.stderr.contains("panicked at"),
+        "the default panic report must be suppressed:\n{}",
+        result.stderr
+    );
+    assert_eq!(count(&result.stderr, ": hit"), 0);
+    assert_eq!(
+        walk_manifests(&cache),
+        0,
+        "a fallback compile must not be stored"
+    );
+    let fallback_binary = std::fs::read(app.join("target/debug/app")).unwrap();
+
+    let clean = Command::new("cargo")
+        .args(["clean", "-q"])
+        .current_dir(&app)
+        .status()
+        .unwrap();
+    assert!(clean.success());
+    let stock = Command::new("cargo")
+        .arg("build")
+        .current_dir(&app)
+        .env_remove("RUSTC_WRAPPER")
+        .output()
+        .unwrap();
+    assert!(stock.status.success());
+    assert_eq!(
+        std::fs::read(app.join("target/debug/app")).unwrap(),
+        fallback_binary,
+        "the fallback binary differs from a stock build"
+    );
+}
+
+// vhco:test cache.plan_store -- PROP-2026-0009 T-08: an unusable cache location never fails the build
+#[test]
+fn unusable_cache_location_does_not_fail_the_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let not_a_directory = dir.path().join("cache-is-a-file");
+    std::fs::write(&not_a_directory, "x").unwrap();
+    let app = dir.path().join("app");
+    project(&app, "app", "anyhow = \"1\"");
+
+    let result = build(&app, &not_a_directory, &[]);
+    assert!(
+        result.success,
+        "an unusable cache location failed the build:\n{}",
+        result.stderr
+    );
+    let run = Command::new(app.join("target/debug/app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "ok\n");
+}
+
+// vhco:test invocation.parse_invocation -- PROP-2026-0009 T-09: the kill switch performs no cache I/O at all
+#[test]
+fn kill_switch_creates_no_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let app = dir.path().join("app");
+    project(&app, "app", "anyhow = \"1\"");
+
+    let result = build(&app, &cache, &[("RUST_CACHE_DISABLE", "1")]);
+    assert!(result.success, "{}", result.stderr);
+    assert_eq!(count(&result.stderr, ": hit"), 0);
+    assert_eq!(count(&result.stderr, ": miss"), 0);
+    assert!(
+        !cache.exists(),
+        "RUST_CACHE_DISABLE must not create the cache directory"
+    );
+}
+
+// ---- PROP-2026-0009: bounded by default --------------------------------------------------------
+
+/// A build with automatic gc left on (every other helper turns it off).
+fn build_with_auto_gc(dir: &Path, cache: &Path, extra_env: &[(&str, &str)]) -> Build {
+    let mut command = Command::new("cargo");
+    command
+        .arg("build")
+        .current_dir(dir)
+        .env("RUSTC_WRAPPER", wrapper())
+        .env("XDG_CACHE_HOME", cache)
+        .env("RUST_CACHE_VERBOSE", "1")
+        .env_remove("RUST_CACHE_NO_AUTO_GC");
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    let output = command.output().expect("cargo build");
+    Build {
+        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        success: output.status.success(),
+    }
+}
+
+fn wait_for(path: &Path, seconds: u64) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while std::time::Instant::now() < deadline {
+        if path.exists() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    path.exists()
+}
+
+fn set_age(path: &Path, seconds_ago: u64) {
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds_ago);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+fn gc(cache: &Path, args: &[&str], env: &[(&str, &str)]) -> (i32, String, String) {
+    let mut command = Command::new(cli());
+    command.arg("gc").args(args).env("XDG_CACHE_HOME", cache);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let output = command.output().unwrap();
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout).to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+// vhco:test gc.due_for_auto_gc -- PROP-2026-0009 T-10: a store starts gc in the background and the report lands in gc/last-run.log; a second store within a day starts none; RUST_CACHE_NO_AUTO_GC starts none
+#[test]
+fn automatic_gc_runs_after_a_store_at_most_daily() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let gc_dir = cache.join("rust-cache/gc");
+    let (a, b) = two_projects(dir.path(), "anyhow = \"1\"");
+
+    let first = build_with_auto_gc(&a, &cache, &[]);
+    assert!(first.success, "{}", first.stderr);
+    assert!(
+        first
+            .stderr
+            .contains("rust-cache-rustc: started automatic gc"),
+        "{}",
+        first.stderr
+    );
+    assert!(
+        wait_for(&gc_dir.join("last-run.log"), 30),
+        "the background gc wrote no report"
+    );
+    let log = std::fs::read_to_string(gc_dir.join("last-run.log")).unwrap();
+    assert!(log.starts_with("garbage collection: scanned "), "{log}");
+    assert!(
+        log.contains("closure records: deleted 0 unused for more than 90 days"),
+        "{log}"
+    );
+    assert!(gc_dir.join("last-run").exists());
+    assert!(
+        wait_for_absent(&gc_dir.join("lock"), 30),
+        "the gc lock was left behind"
+    );
+
+    // Within the day: a store in another project starts nothing.
+    std::fs::remove_file(gc_dir.join("last-run.log")).unwrap();
+    std::fs::remove_dir_all(cache.join("rust-cache/invocations")).unwrap();
+    let second = build_with_auto_gc(&b, &cache, &[]);
+    assert!(second.success, "{}", second.stderr);
+    assert!(
+        !second.stderr.contains("started automatic gc"),
+        "{}",
+        second.stderr
+    );
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!gc_dir.join("last-run.log").exists());
+
+    // Turned off: nothing is started, even when due.
+    // A fresh project: Cargo replays a fresh unit's saved stderr, which would
+    // repeat the first build's "started automatic gc" line.
+    let other_cache = dir.path().join("other-cache");
+    let c = dir.path().join("c");
+    project(&c, "c", "anyhow = \"1\"");
+    let off = build_with_auto_gc(&c, &other_cache, &[("RUST_CACHE_NO_AUTO_GC", "1")]);
+    assert!(count(&off.stderr, ": miss anyhow") > 0, "{}", off.stderr);
+    assert!(off.success, "{}", off.stderr);
+    assert!(!off.stderr.contains("automatic gc"), "{}", off.stderr);
+    assert!(!other_cache.join("rust-cache/gc").exists());
+}
+
+fn wait_for_absent(path: &Path, seconds: u64) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while path.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    !path.exists()
+}
+
+// vhco:test gc.due_for_auto_gc -- PROP-2026-0009 T-11: `gc --auto` never runs while another holds the lock, takes over a lock older than an hour, and always exits 0
+#[test]
+fn automatic_gc_runs_one_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let gc_dir = cache.join("rust-cache/gc");
+    std::fs::create_dir_all(&gc_dir).unwrap();
+    std::fs::write(gc_dir.join("lock"), "1\n").unwrap();
+
+    let (code, stdout, _) = gc(&cache, &["--auto"], &[]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "", "--auto prints nothing");
+    assert!(!gc_dir.join("last-run.log").exists(), "ran while locked");
+    assert!(
+        gc_dir.join("lock").exists(),
+        "another process's lock was removed"
+    );
+
+    set_age(&gc_dir.join("lock"), 2 * 3600);
+    let (code, stdout, _) = gc(&cache, &["--auto"], &[]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "");
+    let log = std::fs::read_to_string(gc_dir.join("last-run.log")).unwrap();
+    assert!(
+        log.starts_with("garbage collection: scanned 0 entries"),
+        "{log}"
+    );
+    assert!(!gc_dir.join("lock").exists(), "the lock was not released");
+
+    // --auto with --dry-run is a usage error.
+    let (code, _, _) = gc(&cache, &["--auto", "--dry-run"], &[]);
+    assert_eq!(code, 2);
+}
+
+// vhco:test closure.redact_closure -- PROP-2026-0009 T-12: gc deletes closure records unused past the age limit (dry run only counts; 0 disables), a hit keeps its record fresh, and a deleted record costs one recompile, then hits again
+#[test]
+fn unused_closure_records_are_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let root = cache.join("rust-cache");
+    let app = dir.path().join("app");
+    project(&app, "app", "anyhow = \"1\"");
+    assert!(build(&app, &cache, &[]).success);
+    let records = closure_records(&root);
+    assert!(!records.is_empty());
+    let hundred_days = 100 * 86_400;
+
+    for record in &records {
+        set_age(record, hundred_days);
+    }
+    let (code, stdout, _) = gc(&cache, &["--dry-run", "--max-size", "0"], &[]);
+    assert_eq!(code, 0);
+    assert!(
+        stdout.contains(&format!(
+            "closure records: would delete {} unused for more than 90 days\n",
+            records.len()
+        )),
+        "{stdout}"
+    );
+    assert_eq!(closure_records(&root).len(), records.len());
+    let (_, stdout, _) = gc(&cache, &["--max-size", "0", "--older-than-days", "0"], &[]);
+    assert!(!stdout.contains("closure records: deleted"), "{stdout}");
+    assert_eq!(closure_records(&root).len(), records.len());
+
+    // A hit marks the record that served it as used.
+    for record in &records {
+        set_age(record, 2 * 86_400);
+    }
+    let clean = |dir: &Path| {
+        assert!(Command::new("cargo")
+            .args(["clean", "-q"])
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success());
+    };
+    clean(&app);
+    let hit = build(&app, &cache, &[]);
+    assert!(count(&hit.stderr, ": hit anyhow") > 0, "{}", hit.stderr);
+    let fresh = records
+        .iter()
+        .filter(|r| {
+            std::fs::metadata(r)
+                .unwrap()
+                .modified()
+                .unwrap()
+                .elapsed()
+                .unwrap()
+                < std::time::Duration::from_secs(3600)
+        })
+        .count();
+    assert!(fresh > 0, "no closure record was touched by the hit");
+
+    for record in &records {
+        set_age(record, hundred_days);
+    }
+    let (_, stdout, _) = gc(
+        &cache,
+        &["--max-size", "0"],
+        &[("RUST_CACHE_MAX_AGE_DAYS", "90")],
+    );
+    assert!(
+        stdout.contains(&format!(
+            "closure records: deleted {} unused for more than 90 days\n",
+            records.len()
+        )),
+        "{stdout}"
+    );
+    assert!(closure_records(&root).is_empty());
+
+    clean(&app);
+    let recompiled = build(&app, &cache, &[]);
+    assert!(recompiled.success);
+    assert!(
+        count(&recompiled.stderr, ": miss anyhow") > 0,
+        "{}",
+        recompiled.stderr
+    );
+    clean(&app);
+    let again = build(&app, &cache, &[]);
+    assert!(count(&again.stderr, ": hit anyhow") > 0, "{}", again.stderr);
+}
+
+// vhco:test gc.plan_eviction -- PROP-2026-0009 T-14b: gc limits come from the flag, else the environment, else the built-in default; an invalid environment value is reported and ignored
+#[test]
+fn gc_limits_follow_flag_env_default_precedence() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let (code, stdout, stderr) = gc(&cache, &["--dry-run"], &[("RUST_CACHE_MAX_AGE_DAYS", "7")]);
+    assert_eq!(code, 0);
+    assert!(stdout.contains("unused for more than 7 days"), "{stdout}");
+    assert_eq!(stderr, "");
+
+    let (_, stdout, _) = gc(
+        &cache,
+        &["--dry-run", "--older-than-days", "3"],
+        &[("RUST_CACHE_MAX_AGE_DAYS", "7")],
+    );
+    assert!(stdout.contains("unused for more than 3 days"), "{stdout}");
+
+    let (code, stdout, stderr) = gc(
+        &cache,
+        &["--dry-run"],
+        &[
+            ("RUST_CACHE_MAX_AGE_DAYS", "soon"),
+            ("RUST_CACHE_MAX_SIZE", "lots"),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(stdout.contains("unused for more than 90 days"), "{stdout}");
+    assert!(
+        stderr.contains("warning: ignoring invalid RUST_CACHE_MAX_SIZE \"lots\""),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("warning: ignoring invalid RUST_CACHE_MAX_AGE_DAYS \"soon\""),
+        "{stderr}"
     );
 }

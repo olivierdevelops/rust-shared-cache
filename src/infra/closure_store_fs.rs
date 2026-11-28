@@ -1,4 +1,4 @@
-use crate::domain::{ScrubReport, SourceClosure};
+use crate::domain::{DeleteReport, ScrubReport, SourceClosure};
 use crate::features::closure::{redact_closure, ClosureScrubber, ClosureStore};
 use std::path::PathBuf;
 
@@ -57,9 +57,80 @@ impl ClosureStore for FsClosureStore {
         }
         true
     }
+
+    fn touch(&self, fast_key: &str, now: i64) -> bool {
+        let path = self.path_for(fast_key);
+        let Some(modified) = modified_secs(&path) else {
+            return false;
+        };
+        // At most one metadata write per record per day on the hit path.
+        if now - modified < TOUCH_INTERVAL_SECS {
+            return false;
+        }
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now.max(0) as u64);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| file.set_modified(when))
+            .is_ok()
+    }
+}
+
+/// A record younger than this is not touched again (PROP-2026-0009 C-05).
+const TOUCH_INTERVAL_SECS: i64 = 86_400;
+
+fn modified_secs(path: &std::path::Path) -> Option<i64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(
+        modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs() as i64,
+    )
+}
+
+impl FsClosureStore {
+    /// Every `<fast_key>.json` record, skipping scratch files.
+    fn records(&self) -> Vec<PathBuf> {
+        let mut records = Vec::new();
+        let Ok(shards) = std::fs::read_dir(self.root.join("closures")) else {
+            return records;
+        };
+        for shard in shards.flatten() {
+            let Ok(files) = std::fs::read_dir(shard.path()) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("json") {
+                    records.push(path);
+                }
+            }
+        }
+        records
+    }
 }
 
 impl ClosureScrubber for FsClosureStore {
+    fn delete_unused(&self, older_than_secs: i64, now: i64, dry_run: bool) -> DeleteReport {
+        let mut report = DeleteReport::default();
+        for path in self.records() {
+            report.scanned += 1;
+            let Some(modified) = modified_secs(&path) else {
+                continue;
+            };
+            if older_than_secs <= 0 || now - modified <= older_than_secs {
+                continue;
+            }
+            if dry_run || std::fs::remove_file(&path).is_ok() {
+                report.deleted += 1;
+            } else {
+                report.failed += 1;
+            }
+        }
+        report
+    }
+
     fn scrub(&self, dry_run: bool) -> ScrubReport {
         let mut report = ScrubReport::default();
         let Ok(shards) = std::fs::read_dir(self.root.join("closures")) else {

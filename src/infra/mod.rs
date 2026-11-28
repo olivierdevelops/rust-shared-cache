@@ -1,6 +1,8 @@
+pub mod auto_gc_state_fs;
 pub mod blake3_hasher;
 pub mod bundle_store_fs;
 pub mod byte_search;
+pub mod cargo_config_toml;
 pub mod cargo_runner;
 pub mod closure_store_fs;
 pub mod compiler_memo_fs;
@@ -23,9 +25,11 @@ pub mod source_digester;
 pub mod system_clock;
 pub mod target_dir_locator;
 
+pub use auto_gc_state_fs::FsAutoGcState;
 pub use blake3_hasher::Blake3Hasher;
 pub use bundle_store_fs::BundleStoreFs;
 pub use byte_search::FsByteSearch;
+pub use cargo_config_toml::TomlCargoConfig;
 pub use cargo_runner::CargoRunner;
 pub use closure_store_fs::FsClosureStore;
 pub use compiler_memo_fs::FsCompilerMemo;

@@ -2,12 +2,12 @@ pub mod report_render;
 
 use clap::{Parser, Subcommand};
 
-/// `cargo shared-cache …` — at v0.1 the tool only observes; it never modifies a build.
+/// `cargo shared-cache …`: set up, inspect and maintain the shared build cache.
 #[derive(Parser, Debug)]
 #[command(
     name = "cargo-shared-cache",
     version,
-    about = "Global shared build cache for Cargo (v0.1: artifact observer)"
+    about = "A shared build cache for Cargo: compile each dependency once per machine"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -32,15 +32,29 @@ pub enum Command {
     /// Remove cache entries to bring the cache under its size and age limits.
     Gc {
         /// Report what would be removed without removing anything.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "auto")]
         dry_run: bool,
         /// Maximum total cache size, e.g. 20GB. Zero disables the size limit.
-        #[arg(long, default_value = "30GB")]
-        max_size: String,
-        /// Evict entries unused for longer than this many days. Zero disables.
-        #[arg(long, default_value_t = 90)]
-        older_than_days: i64,
+        /// Default: RUST_CACHE_MAX_SIZE, else 30GB.
+        #[arg(long)]
+        max_size: Option<String>,
+        /// Evict entries, and delete closure records, unused for longer than this
+        /// many days. Zero disables. Default: RUST_CACHE_MAX_AGE_DAYS, else 90.
+        #[arg(long)]
+        older_than_days: Option<i64>,
+        /// Run as the automatic background gc: one at a time, report written to
+        /// <cache>/gc/last-run.log instead of the terminal.
+        #[arg(long)]
+        auto: bool,
     },
+    /// Turn the cache on for every project: set build.rustc-wrapper in the user Cargo config.
+    Enable {
+        /// Replace a build.rustc-wrapper that names another program.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Turn the cache off: remove this tool's build.rustc-wrapper from the user Cargo config.
+    Disable,
     /// Explain why a crate is stored in more than one variant.
     Why {
         /// Crate name as rustc names it (`-` is read as `_`).
@@ -65,6 +79,6 @@ pub enum Command {
 }
 
 pub use report_render::{
-    human_bytes, parse_size, render_align, render_doctor, render_gc, render_machine_summary,
-    render_report, render_scrub, render_why,
+    human_bytes, parse_size, render_align, render_closure_deletion, render_disable, render_doctor,
+    render_enable, render_gc, render_machine_summary, render_report, render_scrub, render_why,
 };

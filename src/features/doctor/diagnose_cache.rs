@@ -68,5 +68,10 @@ pub fn diagnose_cache(
         warnings,
         // Filled by the surface, which owns the closure store adapter.
         closures: crate::domain::ScrubReport::default(),
+        // Filled by the surface, which owns the environment and config adapters.
+        version: String::new(),
+        wrapper: crate::domain::WrapperStatus::default(),
+        auto_gc: crate::domain::AutoGcStatus::default(),
+        disabled: false,
     }
 }

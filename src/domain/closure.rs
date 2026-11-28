@@ -57,6 +57,15 @@ pub struct ScrubReport {
     pub failed: u64,
 }
 
+// vhco:domain DeleteReport { scanned: usize; deleted: usize; failed: usize }
+// vhco:about Closure records examined by gc's age pass, how many were (or in a dry run would be) deleted as unused for longer than the age limit, and how many could not be deleted (PROP-2026-0009 C-05).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DeleteReport {
+    pub scanned: usize,
+    pub deleted: usize,
+    pub failed: usize,
+}
+
 // vhco:domain ClosureDecision { decision: String }
 // vhco:about What to do about a compilation's closure. There is no third option that keys on a subset: a partial digest is how a cache serves code it never compiled.
 #[derive(Debug, Clone, PartialEq, Eq)]

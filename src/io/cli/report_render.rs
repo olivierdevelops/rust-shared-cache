@@ -155,7 +155,61 @@ pub fn render_gc(report: &GcReport) -> String {
 }
 
 pub fn render_doctor(report: &DoctorReport) -> String {
+    use crate::domain::{AutoGcStatus, WrapperStatus};
     let mut out = String::new();
+    // PROP-2026-0009 CMD-04: what a bug report from another machine needs first.
+    out.push_str(&format!(
+        "version             rust-shared-cache {}\n",
+        report.version
+    ));
+    let wrapper = match &report.wrapper {
+        WrapperStatus::EnabledInFile { path } => format!("enabled in {}", path.display()),
+        WrapperStatus::EnabledByEnv { value } => format!("enabled by RUSTC_WRAPPER={value}"),
+        WrapperStatus::NotEnabled => {
+            "not enabled \u{2014} run `cargo shared-cache enable`".to_string()
+        }
+        WrapperStatus::Foreign { value, path } => format!(
+            "another wrapper is configured: \"{value}\" in {}",
+            path.display()
+        ),
+    };
+    out.push_str(&format!("wrapper             {wrapper}\n"));
+    let limits = |max_bytes: u64, days: i64| {
+        let size = if max_bytes == 0 {
+            "no size limit".to_string()
+        } else {
+            human_bytes(max_bytes)
+        };
+        let age = if days == 0 {
+            "no age limit".to_string()
+        } else {
+            format!("{days} days")
+        };
+        format!("limits {size} / {age}")
+    };
+    let auto_gc = match &report.auto_gc {
+        AutoGcStatus::Off => "off (RUST_CACHE_NO_AUTO_GC is set)".to_string(),
+        AutoGcStatus::NeverRun { max_bytes, days } => {
+            format!("never run, {}", limits(*max_bytes, *days))
+        }
+        AutoGcStatus::LastRun {
+            at,
+            max_bytes,
+            days,
+        } => format!(
+            "last run {} {:02}:{:02} UTC, {}",
+            civil_date(*at),
+            at.rem_euclid(86_400) / 3600,
+            at.rem_euclid(3600) / 60,
+            limits(*max_bytes, *days)
+        ),
+    };
+    out.push_str(&format!("auto gc             {auto_gc}\n"));
+    if report.disabled {
+        out.push_str(
+            "cache               DISABLED (RUST_CACHE_DISABLE is set) \u{2014} builds bypass the cache\n",
+        );
+    }
     out.push_str(&format!(
         "cache directory     {}\n",
         report.cache_dir.display()
@@ -425,4 +479,63 @@ pub fn render_scrub(report: &crate::domain::ScrubReport, dry_run: bool) -> Strin
         "closure records: scanned {}, {verb} environment values from {count}{failed}\n",
         report.scanned
     )
+}
+
+/// `gc`'s closure-record age pass (PROP-2026-0009 CMD-03).
+pub fn render_closure_deletion(
+    report: &crate::domain::DeleteReport,
+    days: i64,
+    dry_run: bool,
+) -> String {
+    let verb = if dry_run { "would delete" } else { "deleted" };
+    let failed = if report.failed > 0 {
+        format!(", {} failed", report.failed)
+    } else {
+        String::new()
+    };
+    format!(
+        "closure records: {verb} {} unused for more than {days} days{failed}\n",
+        report.deleted
+    )
+}
+
+/// `enable`'s stdout (PROP-2026-0009 CMD-01). A conflict prints nothing here;
+/// its error goes to stderr.
+pub fn render_enable(decision: &crate::domain::EnableDecision, path: &std::path::Path) -> String {
+    use crate::domain::EnableDecision;
+    let enabled = |wrapper: &str| {
+        format!(
+            "enabled: build.rustc-wrapper = \"{wrapper}\" in {}\n",
+            path.display()
+        )
+    };
+    let undo = "undo with: cargo shared-cache disable\n";
+    match decision {
+        EnableDecision::Set { wrapper } => format!("{}{undo}", enabled(wrapper)),
+        EnableDecision::Replace { previous, wrapper } => format!(
+            "{}replaced previous value \"{previous}\"\n{undo}",
+            enabled(wrapper)
+        ),
+        EnableDecision::AlreadyEnabled => format!("already enabled in {}\n", path.display()),
+        EnableDecision::Conflict { .. } => String::new(),
+    }
+}
+
+/// `disable`'s stdout (PROP-2026-0009 CMD-02). A foreign value prints nothing
+/// here; its error goes to stderr.
+pub fn render_disable(
+    decision: &crate::domain::DisableDecision,
+    path: &std::path::Path,
+    cache_dir: &std::path::Path,
+) -> String {
+    use crate::domain::DisableDecision;
+    match decision {
+        DisableDecision::NotEnabled => format!("not enabled in {}\n", path.display()),
+        DisableDecision::Remove => format!(
+            "disabled: removed build.rustc-wrapper from {}\nthe cache in {dir} was kept; remove it with: rm -rf {dir}\n",
+            path.display(),
+            dir = cache_dir.display()
+        ),
+        DisableDecision::Foreign { .. } => String::new(),
+    }
 }

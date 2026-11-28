@@ -2,27 +2,39 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
 
 jobs:
   test:
+    name: test (${{ matrix.toolchain }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The pinned toolchain (rust-toolchain.toml), the latest stable, and the
+        # declared minimum (Cargo.toml `rust-version`, PROP-2026-0009 D-1).
+        toolchain: ["1.96.0", stable, "1.85"]
+    env:
+      # Overrides rust-toolchain.toml for the matrix entry.
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain
-        run: rustup component add rustfmt clippy
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --no-self-update
+      # Lint sets differ between toolchains, so fmt and clippy run on the pinned
+      # one only; tests run on all three.
       - name: Format
+        if: matrix.toolchain == '1.96.0'
         run: cargo fmt --check
       - name: Lint
+        if: matrix.toolchain == '1.96.0'
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
       # The architecture gate. Both must stay green: `validate` proves the
       # structure is legal, `sync` proves the code matches the approved design.
-      - name: Install vhco
-        run: echo "vhco must be available on the runner; see AGENTS.md"
-        continue-on-error: true
       - name: Architecture gate
         run: |
           if command -v vhco >/dev/null; then

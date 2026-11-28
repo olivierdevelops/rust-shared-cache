@@ -6,7 +6,7 @@ use crate::infra::{
 use crate::io::cli::{render_machine_summary, render_report, Cli, Command};
 use std::path::{Path, PathBuf};
 
-// vhco:surface cli kind cli calls observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment
+// vhco:surface cli kind cli calls observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment, setup.plan_enable, setup.plan_disable
 // vhco:about The Cargo subcommand. Composition happens here and only here: adapters are built and passed into the pure use cases as ports.
 
 // vhco:trigger cli observe/collect_artifacts = cargo shared-cache observe
@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 // vhco:trigger cli observe/summarize_machine = cargo shared-cache stats
 // vhco:trigger cli gc/mark_reachable = cargo shared-cache gc
 // vhco:trigger cli gc/plan_eviction = cargo shared-cache gc --max-size 20GB
+// vhco:trigger cli setup/plan_enable = cargo shared-cache enable
+// vhco:trigger cli setup/plan_disable = cargo shared-cache disable
 // vhco:trigger cli doctor/diagnose_cache = cargo shared-cache doctor
 // vhco:trigger cli explain/compare_variants = cargo shared-cache why serde
 // vhco:trigger cli explain/plan_alignment = cargo shared-cache align
@@ -37,7 +39,10 @@ pub fn run(cli: Cli) -> Result<i32, ObserveError> {
             dry_run,
             max_size,
             older_than_days,
-        } => run_gc(dry_run, &max_size, older_than_days),
+            auto,
+        } => run_gc(dry_run, max_size.as_deref(), older_than_days, auto),
+        Command::Enable { force } => Ok(run_enable(force)),
+        Command::Disable => Ok(run_disable()),
         Command::Why {
             crate_name,
             json,
@@ -140,13 +145,99 @@ fn project_name(path: &Path) -> String {
 }
 
 /// Bring the cache under its size and age limits.
-fn run_gc(dry_run: bool, max_size: &str, older_than_days: i64) -> Result<i32, ObserveError> {
+/// Built-in gc limits, used when neither a flag nor the environment sets one.
+const DEFAULT_MAX_SIZE: &str = "30GB";
+const DEFAULT_MAX_AGE_DAYS: i64 = 90;
+
+/// gc limits with PROP-2026-0009 precedence: flag > environment (IO-08, IO-09)
+/// > built-in. An invalid environment value is reported and ignored.
+pub(crate) fn gc_limits(
+    max_size: Option<&str>,
+    older_than_days: Option<i64>,
+    warnings: &mut Vec<String>,
+) -> Result<(u64, i64), ObserveError> {
+    let size_text = match max_size {
+        Some(flag) => flag.to_string(),
+        None => match std::env::var("RUST_CACHE_MAX_SIZE") {
+            Ok(value) if crate::io::cli::parse_size(&value).is_some() => value,
+            Ok(value) => {
+                warnings.push(format!(
+                    "warning: ignoring invalid RUST_CACHE_MAX_SIZE \"{value}\""
+                ));
+                DEFAULT_MAX_SIZE.to_string()
+            }
+            Err(_) => DEFAULT_MAX_SIZE.to_string(),
+        },
+    };
+    let max_bytes = crate::io::cli::parse_size(&size_text)
+        .ok_or_else(|| ObserveError::Io(format!("could not parse size: {size_text}")))?;
+    let days = match older_than_days {
+        Some(flag) => flag,
+        None => match std::env::var("RUST_CACHE_MAX_AGE_DAYS") {
+            Ok(value) => match value.trim().parse::<i64>() {
+                Ok(days) if days >= 0 => days,
+                _ => {
+                    warnings.push(format!(
+                        "warning: ignoring invalid RUST_CACHE_MAX_AGE_DAYS \"{value}\""
+                    ));
+                    DEFAULT_MAX_AGE_DAYS
+                }
+            },
+            Err(_) => DEFAULT_MAX_AGE_DAYS,
+        },
+    };
+    Ok((max_bytes, days))
+}
+
+fn run_gc(
+    dry_run: bool,
+    max_size: Option<&str>,
+    older_than_days: Option<i64>,
+    auto: bool,
+) -> Result<i32, ObserveError> {
+    use crate::features::gc::AutoGcState;
+    if !auto {
+        let mut warnings = Vec::new();
+        let (max_bytes, days) = gc_limits(max_size, older_than_days, &mut warnings)?;
+        for warning in warnings {
+            eprintln!("{warning}");
+        }
+        print!("{}", gc_once(dry_run, max_bytes, days));
+        return Ok(0);
+    }
+
+    // `gc --auto` (PROP-2026-0009 CMD-03): one at a time, everything to IO-06,
+    // exit 0 whatever happens.
+    let state = crate::infra::FsAutoGcState::new(BundleStoreFs::default_root());
+    let now = SystemClock.now_unix_public();
+    if !state.try_lock(now) {
+        return Ok(0);
+    }
+    let mut warnings = Vec::new();
+    let log = match gc_limits(max_size, older_than_days, &mut warnings) {
+        Ok((max_bytes, days)) => {
+            let mut text = warnings.join("\n");
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&gc_once(false, max_bytes, days));
+            text
+        }
+        Err(error) => format!("error: {error}\n"),
+    };
+    state.write_log(&log);
+    state.unlock();
+    Ok(0)
+}
+
+/// One gc pass: evict, scrub closure values, delete unused closure records.
+/// Returns the report lines.
+fn gc_once(dry_run: bool, max_bytes: u64, older_than_days: i64) -> String {
+    use crate::features::closure::ClosureScrubber;
     use crate::features::gc::{mark_reachable, plan_eviction, EntryEnumerator};
     use crate::features::roots::{filter_live_roots, ProcessLiveness, RootRegistry};
     use crate::infra::{FsEntryStore, FsRootRegistry, ProcLiveness};
 
-    let max_bytes = crate::io::cli::parse_size(max_size)
-        .ok_or_else(|| ObserveError::Io(format!("could not parse size: {max_size}")))?;
     let store = FsEntryStore::new(BundleStoreFs::default_root());
     let entries = store.entries();
 
@@ -170,12 +261,13 @@ fn run_gc(dry_run: bool, max_size: &str, older_than_days: i64) -> Result<i32, Ob
             .collect();
     let reachable = mark_reachable(&entries, &pinned);
     let now = SystemClock.now_unix_public();
+    let older_than_secs = older_than_days.saturating_mul(86_400);
     let plan = plan_eviction(
         &entries,
         &reachable,
         &pinned,
         max_bytes,
-        older_than_days.saturating_mul(86_400),
+        older_than_secs,
         now,
         dry_run,
     );
@@ -191,24 +283,195 @@ fn run_gc(dry_run: bool, max_size: &str, older_than_days: i64) -> Result<i32, Ob
         evicted = plan.evict.len();
     }
 
-    print!(
-        "{}",
-        crate::io::cli::render_gc(&crate::domain::GcReport {
-            scanned: entries.len(),
-            evicted,
-            freed_bytes: plan.freed_bytes,
-            reclaimed_bytes: plan.reclaimed_bytes,
-            dry_run: plan.dry_run,
-        })
-    );
+    let mut out = crate::io::cli::render_gc(&crate::domain::GcReport {
+        scanned: entries.len(),
+        evicted,
+        freed_bytes: plan.freed_bytes,
+        reclaimed_bytes: plan.reclaimed_bytes,
+        dry_run: plan.dry_run,
+    });
     // Closure records written by v0.3.4–v0.3.10 hold plaintext environment
     // values; rewrite them with names only (PROP-2026-0008 C-02).
-    let scrub = crate::features::closure::ClosureScrubber::scrub(
-        &crate::infra::FsClosureStore::new(BundleStoreFs::default_root()),
-        plan.dry_run,
+    let closures = crate::infra::FsClosureStore::new(BundleStoreFs::default_root());
+    let scrub = ClosureScrubber::scrub(&closures, plan.dry_run);
+    out.push_str(&crate::io::cli::render_scrub(&scrub, plan.dry_run));
+    // Records no build has used within the age limit (PROP-2026-0009 C-05).
+    if older_than_days > 0 {
+        let deleted = ClosureScrubber::delete_unused(&closures, older_than_secs, now, plan.dry_run);
+        out.push_str(&crate::io::cli::render_closure_deletion(
+            &deleted,
+            older_than_days,
+            plan.dry_run,
+        ));
+    }
+    out
+}
+
+/// The wrapper binary installed beside this executable.
+fn installed_wrapper() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::current_exe()
+        .ok()?
+        .parent()?
+        .join(crate::domain::WRAPPER_FILE_NAME);
+    let metadata = std::fs::metadata(&path).ok()?;
+    (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0).then_some(path)
+}
+
+/// IO-01 precedence note: Cargo lets these override the config file.
+fn warn_env_overrides() {
+    for name in ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
+        if let Some(value) = std::env::var_os(name).filter(|v| !v.is_empty()) {
+            eprintln!(
+                "warning: {name} is set in this shell ({}) and overrides the config file",
+                value.to_string_lossy()
+            );
+        }
+    }
+}
+
+fn config_error(path: &Path, error: &crate::domain::ConfigError, verb: &str) -> i32 {
+    use crate::domain::ConfigError;
+    match error {
+        ConfigError::Io(message) => {
+            eprintln!("error: could not {verb} {}: {message}", path.display())
+        }
+        other => eprintln!(
+            "error: could not parse {}: {}; nothing was changed",
+            path.display(),
+            other.message()
+        ),
+    }
+    1
+}
+
+/// `enable` (PROP-2026-0009 CMD-01).
+fn run_enable(force: bool) -> i32 {
+    use crate::domain::EnableDecision;
+    use crate::features::setup::{plan_enable, CargoConfig};
+    warn_env_overrides();
+    let Some(wrapper) = installed_wrapper() else {
+        let dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+            .unwrap_or_default();
+        eprintln!(
+            "error: rust-cache-rustc not found next to {}; install both binaries with `cargo install rust-shared-cache`",
+            dir.display()
+        );
+        return 1;
+    };
+    let config = crate::infra::TomlCargoConfig::locate();
+    let current = match config.read() {
+        Ok(current) => current,
+        Err(error) => return config_error(config.path(), &error, "read"),
+    };
+    let decision = plan_enable(current.as_deref(), &wrapper, force);
+    match &decision {
+        EnableDecision::Conflict { previous } => {
+            eprintln!(
+                "error: build.rustc-wrapper is already set to \"{previous}\" in {}; rerun with --force to replace it",
+                config.path().display()
+            );
+            return 1;
+        }
+        EnableDecision::Set { wrapper } | EnableDecision::Replace { wrapper, .. } => {
+            if let Err(error) = config.write_wrapper(Some(wrapper)) {
+                return config_error(config.path(), &error, "write");
+            }
+        }
+        EnableDecision::AlreadyEnabled => {}
+    }
+    print!(
+        "{}",
+        crate::io::cli::render_enable(&decision, config.path())
     );
-    print!("{}", crate::io::cli::render_scrub(&scrub, plan.dry_run));
-    Ok(0)
+    0
+}
+
+/// `disable` (PROP-2026-0009 CMD-02).
+fn run_disable() -> i32 {
+    use crate::domain::DisableDecision;
+    use crate::features::setup::{plan_disable, CargoConfig};
+    warn_env_overrides();
+    let config = crate::infra::TomlCargoConfig::locate();
+    let current = match config.read() {
+        Ok(current) => current,
+        Err(error) => return config_error(config.path(), &error, "read"),
+    };
+    let decision = plan_disable(current.as_deref());
+    match &decision {
+        DisableDecision::Foreign { value } => {
+            eprintln!(
+                "error: build.rustc-wrapper is \"{value}\", not rust-shared-cache; left unchanged"
+            );
+            return 1;
+        }
+        DisableDecision::Remove => {
+            if let Err(error) = config.write_wrapper(None) {
+                return config_error(config.path(), &error, "write");
+            }
+        }
+        DisableDecision::NotEnabled => {}
+    }
+    print!(
+        "{}",
+        crate::io::cli::render_disable(&decision, config.path(), &BundleStoreFs::default_root())
+    );
+    0
+}
+
+/// `doctor`'s wrapper line: the environment wins over the file, as in Cargo.
+fn wrapper_status() -> crate::domain::WrapperStatus {
+    use crate::domain::{WrapperStatus, WRAPPER_FILE_NAME};
+    use crate::features::setup::CargoConfig;
+    let ours = |value: &str| {
+        Path::new(value)
+            .file_name()
+            .is_some_and(|n| n == WRAPPER_FILE_NAME)
+    };
+    for name in ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
+        if let Some(value) = std::env::var(name).ok().filter(|v| !v.is_empty()) {
+            return if ours(&value) {
+                WrapperStatus::EnabledByEnv { value }
+            } else {
+                WrapperStatus::Foreign {
+                    value,
+                    path: PathBuf::from(format!("the environment ({name})")),
+                }
+            };
+        }
+    }
+    let config = crate::infra::TomlCargoConfig::locate();
+    match config.read() {
+        Ok(Some(value)) if ours(&value) => WrapperStatus::EnabledInFile {
+            path: config.path().to_path_buf(),
+        },
+        Ok(Some(value)) => WrapperStatus::Foreign {
+            value,
+            path: config.path().to_path_buf(),
+        },
+        _ => WrapperStatus::NotEnabled,
+    }
+}
+
+/// `doctor`'s auto gc line.
+fn auto_gc_status() -> crate::domain::AutoGcStatus {
+    use crate::domain::AutoGcStatus;
+    use crate::features::gc::AutoGcState;
+    if std::env::var_os("RUST_CACHE_NO_AUTO_GC").is_some_and(|v| !v.is_empty()) {
+        return AutoGcStatus::Off;
+    }
+    let mut ignored = Vec::new();
+    let (max_bytes, days) = gc_limits(None, None, &mut ignored).unwrap_or((30_000_000_000, 90));
+    match crate::infra::FsAutoGcState::new(BundleStoreFs::default_root()).last_run() {
+        Some(at) => AutoGcStatus::LastRun {
+            at,
+            max_bytes,
+            days,
+        },
+        None => AutoGcStatus::NeverRun { max_bytes, days },
+    }
 }
 
 /// The remap decision for the working directory's own target directory, which
@@ -251,6 +514,10 @@ fn run_doctor() {
                 &crate::infra::FsClosureStore::new(root.clone()),
                 true,
             ),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            wrapper: wrapper_status(),
+            auto_gc: auto_gc_status(),
+            disabled: std::env::var_os("RUST_CACHE_DISABLE").is_some(),
             ..diagnose_cache(
                 &root,
                 &capabilities,

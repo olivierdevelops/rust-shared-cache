@@ -1,24 +1,57 @@
-# Manual — rust-shared-cache v0.3.7
+# Manual — rust-shared-cache v0.4.0
 
-**Version:** 0.3.11 (observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.4.0 (one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
-## Caching builds (v0.2)
+## Turning the cache on and off (v0.4.0)
 
-The cache works through Cargo's `RUSTC_WRAPPER`:
+```bash
+cargo install rust-shared-cache
+cargo shared-cache enable          # sets build.rustc-wrapper in ~/.cargo/config.toml
+cargo shared-cache disable         # removes it again; the cache is kept
+```
+
+`enable` edits `$CARGO_HOME/config.toml` (default `~/.cargo/config.toml`; the legacy `config` file if
+only that exists). It keeps every other byte, writes the previous file to
+`config.toml.rust-shared-cache.bak`, and replaces the file atomically.
+
+| Situation | `enable` | `disable` |
+|---|---|---|
+| Nothing configured | sets `build.rustc-wrapper` to the installed `rust-cache-rustc`; prints `enabled: …` and `undo with: cargo shared-cache disable` | `not enabled in <path>`, exit 0 |
+| Already this wrapper | `already enabled in <path>`, nothing written | removes the key (and `[build]` if it becomes empty) |
+| An older install of this tool (file name `rust-cache-rustc`) | replaced, `replaced previous value "…"` | removes the key |
+| Another program (e.g. `sccache`) | **refused**, exit 1, unless `--force` | **refused**, exit 1 |
+| Unparsable config, or `build` not a table | refused, exit 1, file unchanged | same |
+
+`RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` in the environment override the file, as in Cargo; both
+commands then print a `warning:` naming the variable. Project-level `.cargo/config.toml` files are never
+edited.
+
+Setting the variable yourself still works:
 
 ```bash
 export RUSTC_WRAPPER=/path/to/rust-cache-rustc
 cargo build                       # dependencies are cached and restored
 ```
 
+**The cache never fails a build (v0.4.0).** If the wrapper's own code panics, it prints one line,
+`rust-cache-rustc: internal error (<message>); compiling without the cache`, and runs plain `rustc` with
+the arguments Cargo gave. Nothing is stored for that compilation. `RUST_CACHE_DISABLE=1` is the kill
+switch: the wrapper then performs no cache I/O at all.
+
+## Caching builds (v0.2)
+
 | Environment variable | Effect |
 |---|---|
 | `RUST_CACHE_VERBOSE=1` | Report each `hit`, `miss` and `uncacheable` decision |
 | `RUST_CACHE_VERIFY=1` | Recompile every hit and byte-compare it; fail loudly on divergence |
 | `RUST_CACHE_READ_ONLY=1` | Consume the cache but never write to it (for CI) |
-| `RUST_CACHE_DISABLE=1` | Bypass the cache entirely; behave as bare rustc |
+| `RUST_CACHE_DISABLE=1` | **Kill switch.** Bypass the cache entirely; behave as bare rustc. `doctor` shows `cache  DISABLED` |
+| `RUST_CACHE_NO_AUTO_GC=1` | Never start `gc` automatically (v0.4.0). Any non-empty value |
+| `RUST_CACHE_MAX_SIZE=<size>` | Default `--max-size` for automatic and manual `gc` (v0.4.0); e.g. `20GB`, `0` disables. Default `30GB`. An invalid value is reported as a `warning:` and ignored |
+| `RUST_CACHE_MAX_AGE_DAYS=<n>` | Default `--older-than-days` (v0.4.0); whole number ≥ 0, `0` disables. Default `90`. An invalid value is reported and ignored |
+| `RUST_CACHE_FAULT_INJECT=panic` | Test hook (v0.4.0): makes the wrapper panic so the fallback above can be tested. Any other value is ignored |
 | `RUST_CACHE_NO_AUTO_REMAP=1` | Do not add the automatic `--remap-path-prefix` (see *Cross-project sharing*). Any value, including empty, disables it. Projects then stop sharing dependency entries unless you remap yourself |
 | `RUST_CACHE_MIN_COMPILE_MS=<n>` | Do not store a compilation that took fewer than `n` milliseconds. Whole number 0–600000; **default 0** (store everything cacheable). `250` restores the pre-v0.3.6 behaviour. An invalid value is ignored, reported under `RUST_CACHE_VERBOSE=1` and as a `doctor` warning, and never fails a build |
 | `RUST_CACHE_MATERIALIZE=` | Force `hardlink`, `reflink` or `copy` instead of automatic selection. Since v0.3.5 this governs **storing** as well as restoring: `copy` makes the cache keep its own separate file for every artifact |
@@ -67,6 +100,16 @@ cargo shared-cache gc --max-size 20GB
 cargo shared-cache gc --older-than-days 30
 ```
 
+**Automatic gc (v0.4.0).** After a build stores a new entry, the wrapper starts
+`cargo-shared-cache gc --auto` in the background if the last automatic run started more than 24 hours
+ago (`<cache>/gc/last-run`). The build does not wait for it. `--auto` runs one at a time (lock
+`<cache>/gc/lock`; a lock older than an hour is taken over), writes its report to
+`<cache>/gc/last-run.log` instead of the terminal, and always exits 0. Its limits are the defaults below.
+Turn it off with `RUST_CACHE_NO_AUTO_GC=1`.
+
+**Limits.** `--max-size` defaults to `RUST_CACHE_MAX_SIZE`, else `30GB`; `--older-than-days` defaults to
+`RUST_CACHE_MAX_AGE_DAYS`, else `90`. A flag always wins.
+
 Collection removes unreachable entries first, then entries older than the age limit, then the
 least-recently-used until the size cap is met — and stops as soon as it is, so nothing is discarded
 that did not have to be. `--dry-run` produces the identical plan without deleting anything.
@@ -87,6 +130,16 @@ garbage collection: scanned 812 entries, removed 140 (1.9 GiB apparent, 1.2 GiB 
 closure records: scanned 412, scrubbed environment values from 37
 ```
 
+A third line (v0.4.0) appears when the age limit is above 0:
+
+```
+closure records: deleted 5 unused for more than 90 days
+```
+
+It counts closure records no build has used within the age limit. A hit marks the record that served it
+as used (at most once a day). Deleting a record costs one recompile of that crate the next time it is
+built; then it hits again. `--dry-run` prints `would delete`.
+
 *Apparent* is what the cache stopped holding (allocated blocks); *freed on disk* is what the disk
 actually regained.
 
@@ -105,6 +158,9 @@ cargo shared-cache doctor
 ```
 
 ```
+version             rust-shared-cache 0.4.0
+wrapper             enabled in /home/you/.cargo/config.toml
+auto gc             last run 2026-11-14 08:05 UTC, limits 27.9 GiB / 90 days
 cache directory     /home/you/.cache/rust-cache
 filesystem          same-device=true hardlink=true reflink=false
 materialization     hardlink
@@ -114,6 +170,12 @@ auto-remap          on — /home/you/p/app/target => /__rust_cache_target__ (dep
 debugger            gdb: set substitute-path /__rust_cache_target__ /home/you/p/app/target
                     lldb: settings set target.source-map /__rust_cache_target__ /home/you/p/app/target
 ```
+
+The first three lines (v0.4.0) are what a bug report needs first: the version, whether Cargo will run the
+wrapper and where that is configured (`not enabled — run \`cargo shared-cache enable\``, `enabled by
+RUSTC_WRAPPER=…`, or `another wrapper is configured: "…" in …`), and the automatic gc state (`never run`,
+`last run …`, or `off (RUST_CACHE_NO_AUTO_GC is set)`). With `RUST_CACHE_DISABLE` set, a
+`cache               DISABLED …` line follows.
 
 `store policy` shows the effective store threshold and whether it is the default or came from
 `RUST_CACHE_MIN_COMPILE_MS`. A rejected override appears as a `warning:` line.
@@ -211,6 +273,12 @@ and v0.3.9 one more
 | `dep-info-unavailable` | this project's `.d` file could not be rendered or written (for example the output path contains `:`, `#`, `$`, a tab or a backslash, which dep-info cannot express); the wrapper compiled for real instead of restoring |
 | `module-layout-unverified` | see the table above |
 | `embeds-target-path` | (v0.3.9) the crate read a value naming the target directory (normally `OUT_DIR`) and a file to be stored contains the absolute target path, or could not be read; storing it would carry this project's path into another, so nothing is stored |
+
+### Upgrading to v0.4.0 — nothing to do
+
+The key is unchanged, so the cache stays warm. Run `cargo shared-cache enable` if you set
+`RUSTC_WRAPPER` by hand and prefer the config file (both work). The first automatic gc may delete closure
+records unused for more than 90 days; each costs at most one recompile.
 
 ### Upgrading to v0.3.11 — run `gc` once
 

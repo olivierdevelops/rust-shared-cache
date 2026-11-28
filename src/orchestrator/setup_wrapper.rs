@@ -14,7 +14,7 @@ use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.redact_closure, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
+// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.redact_closure, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, gc.due_for_auto_gc, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
 // vhco:about The RUSTC_WRAPPER composition root. Adapters are built here and handed to the pure use cases as ports.
 
 // vhco:trigger wrapper cache/check_integrity = RUSTC_WRAPPER=rust-cache-rustc cargo build
@@ -29,6 +29,7 @@ use std::time::Instant;
 // vhco:trigger wrapper closure/relocate_env = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/render_dep_info = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/resolve_closure = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper gc/due_for_auto_gc = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper invocation/classify_invocation = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper invocation/compute_key = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper invocation/normalize_arguments = RUSTC_WRAPPER=rust-cache-rustc cargo build
@@ -37,7 +38,7 @@ use std::time::Instant;
 // vhco:trigger wrapper lock/acquire_key_lock = RUSTC_WRAPPER=rust-cache-rustc cargo build
 
 pub fn run_wrapper(argv: &[String]) -> i32 {
-    let Some(mut call) = WrapperInvocation::from_argv(argv) else {
+    let Some(call) = WrapperInvocation::from_argv(argv) else {
         eprintln!("rust-cache-rustc: expected a rustc path");
         return 1;
     };
@@ -46,6 +47,49 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
     // Caching disabled entirely: behave exactly like the bare compiler.
     if std::env::var_os("RUST_CACHE_DISABLE").is_some() {
         return passthrough(&rustc, &call.args);
+    }
+
+    // PROP-2026-0009 C-03: the cache must never turn a build into a failure.
+    // A panic anywhere in the cache's own code is reported in one line and the
+    // crate is compiled by the plain compiler with the arguments Cargo gave.
+    let original_args = call.args.clone();
+    std::panic::set_hook(Box::new(|_| {}));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cached_build(call, rustc.clone())
+    }));
+    let _ = std::panic::take_hook();
+    match outcome {
+        Ok(code) => code,
+        Err(payload) => {
+            eprintln!(
+                "rust-cache-rustc: internal error ({}); compiling without the cache",
+                panic_summary(payload.as_ref())
+            );
+            passthrough(&rustc, &original_args)
+        }
+    }
+}
+
+/// The first line of a panic message, at most 200 characters.
+fn panic_summary(payload: &(dyn std::any::Any + Send)) -> String {
+    let text = payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".to_string());
+    text.lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(200)
+        .collect()
+}
+
+fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
+    // IO-07: a test hook that exercises the fallback above. It can only make
+    // the wrapper fall back to the plain compiler.
+    if std::env::var("RUST_CACHE_FAULT_INJECT").as_deref() == Ok("panic") {
+        panic!("fault injected (RUST_CACHE_FAULT_INJECT=panic)");
     }
 
     let registry = RustcFlagRegistry::new();
@@ -244,6 +288,9 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
                     // Which projects use this entry, for `why`/`align`; at most
                     // one small write per hour per project (PROP-2026-0006 C-02).
                     touch_consumer(&key, &parsed, target_dir);
+                    // Keep the closure record that served this hit out of
+                    // gc's age pass (PROP-2026-0009 C-05).
+                    ClosureStore::touch(&closure_store, &fast_key.hex, now_unix_secs());
                     if std::env::var_os("RUST_CACHE_VERIFY").is_some() {
                         return verify_against_real_compile(&rustc, &call, &parsed, &key, &remap);
                     }
@@ -342,6 +389,7 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
         }
     }
     locks.release_token(&token.key);
+    maybe_start_auto_gc();
 
     code
 }
@@ -409,6 +457,56 @@ fn integrity_holds(
     );
     cache::ports::BundleStore::discard(store, key);
     false
+}
+
+/// Wall-clock seconds.
+fn now_unix_secs() -> i64 {
+    now_unix_ns() / 1_000_000_000
+}
+
+/// After a store: start `cargo-shared-cache gc --auto` in the background when
+/// it is due (PROP-2026-0009 C-04, IO-11). Never waits, never fails a build.
+fn maybe_start_auto_gc() {
+    use crate::features::gc::{due_for_auto_gc, AutoGcState};
+    use std::os::unix::process::CommandExt;
+    let verbose = std::env::var_os("RUST_CACHE_VERBOSE").is_some();
+    let skip = |reason: &str| {
+        if verbose {
+            eprintln!("rust-cache-rustc: automatic gc skipped ({reason})");
+        }
+    };
+    let state = crate::infra::FsAutoGcState::new(BundleStoreFs::default_root());
+    let now = now_unix_secs();
+    let disabled = std::env::var_os("RUST_CACHE_NO_AUTO_GC").is_some_and(|v| !v.is_empty());
+    if !due_for_auto_gc(state.last_run(), now, disabled) {
+        return;
+    }
+    let Some(cli) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("cargo-shared-cache")))
+        .filter(|path| path.is_file())
+    else {
+        skip("cargo-shared-cache not found next to the wrapper");
+        return;
+    };
+    // The stamp is written before the spawn, so concurrent stores start at
+    // most a few gcs, and `gc --auto`'s lock lets only one of them run.
+    if !state.mark_started(now) {
+        skip("could not write the gc stamp");
+        return;
+    }
+    let spawned = std::process::Command::new(cli)
+        .args(["gc", "--auto"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn();
+    match spawned {
+        Ok(_) if verbose => eprintln!("rust-cache-rustc: started automatic gc"),
+        Ok(_) => {}
+        Err(error) => skip(&error.to_string()),
+    }
 }
 
 /// Wall-clock nanoseconds, for stamping locks and GC roots.

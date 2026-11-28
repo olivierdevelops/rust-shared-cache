@@ -1,9 +1,15 @@
 [package]
 name = "rust-shared-cache"
-version = "0.3.11"
+version = "0.4.0"
 edition = "2021"
-description = "Global compilation caching and content deduplication for Cargo — exact rustc invocation cache with link materialization"
+# Lowest rustc on which `cargo test` passes (PROP-2026-0009 D-1; 1.80 fails on edition-2024 dependencies).
+rust-version = "1.85"
+description = "Compile each Rust dependency once per machine: a rustc wrapper that shares compiled dependencies across projects, checkouts and worktrees by hard link"
 license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["cargo", "cache", "build", "rustc-wrapper", "sccache"]
+categories = ["development-tools::cargo-plugins", "development-tools::build-utils"]
+include = ["/src/**", "/Cargo.toml", "/Cargo.lock", "/README.md", "/CHANGELOG.md", "/LICENSE", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [lib]
 name = "rust_shared_cache"
@@ -25,6 +31,7 @@ clap = { version = "4", features = ["derive"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 anyhow = "1"
 thiserror = "2"
+toml_edit = "0.22"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

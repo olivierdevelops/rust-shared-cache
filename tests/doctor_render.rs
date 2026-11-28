@@ -24,6 +24,10 @@ fn report() -> DoctorReport {
         ),
         warnings: vec![],
         closures: rust_shared_cache::domain::ScrubReport::default(),
+        version: "0.4.0".to_string(),
+        wrapper: rust_shared_cache::domain::WrapperStatus::NotEnabled,
+        auto_gc: rust_shared_cache::domain::AutoGcStatus::Off,
+        disabled: false,
     }
 }
 
@@ -161,4 +165,86 @@ fn doctor_states_why_remap_is_not_active() {
     let unavailable = render_doctor(&r);
     assert!(unavailable.contains("auto-remap          unavailable (no Cargo target directory found under the working directory)"), "{unavailable}");
     assert!(!unavailable.contains("debugger"), "{unavailable}");
+}
+
+// vhco:test doctor.diagnose_cache -- PROP-2026-0009 T-13: version, wrapper and auto-gc lines come first, in every variant, and the kill switch is shown
+#[test]
+fn doctor_reports_version_wrapper_and_auto_gc() {
+    use rust_shared_cache::domain::{AutoGcStatus, WrapperStatus};
+    let text = render_doctor(&report());
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "version             rust-shared-cache 0.4.0");
+    assert_eq!(
+        lines[1],
+        "wrapper             not enabled \u{2014} run `cargo shared-cache enable`"
+    );
+    assert_eq!(
+        lines[2],
+        "auto gc             off (RUST_CACHE_NO_AUTO_GC is set)"
+    );
+    assert!(lines[3].starts_with("cache directory"), "{text}");
+    assert!(!text.contains("DISABLED"));
+
+    let cases = [
+        (
+            WrapperStatus::EnabledInFile {
+                path: PathBuf::from("/h/.cargo/config.toml"),
+            },
+            "wrapper             enabled in /h/.cargo/config.toml",
+        ),
+        (
+            WrapperStatus::EnabledByEnv {
+                value: "/b/rust-cache-rustc".to_string(),
+            },
+            "wrapper             enabled by RUSTC_WRAPPER=/b/rust-cache-rustc",
+        ),
+        (
+            WrapperStatus::Foreign {
+                value: "sccache".to_string(),
+                path: PathBuf::from("/h/.cargo/config.toml"),
+            },
+            "wrapper             another wrapper is configured: \"sccache\" in /h/.cargo/config.toml",
+        ),
+    ];
+    for (wrapper, expected) in cases {
+        let text = render_doctor(&DoctorReport {
+            wrapper,
+            ..report()
+        });
+        assert_eq!(text.lines().nth(1).unwrap(), expected);
+    }
+
+    let never = render_doctor(&DoctorReport {
+        auto_gc: AutoGcStatus::NeverRun {
+            max_bytes: 30_000_000_000,
+            days: 90,
+        },
+        ..report()
+    });
+    assert_eq!(
+        never.lines().nth(2).unwrap(),
+        "auto gc             never run, limits 27.9 GiB / 90 days"
+    );
+    let last = render_doctor(&DoctorReport {
+        // 2026-11-14 08:05 UTC
+        auto_gc: AutoGcStatus::LastRun {
+            at: 1_794_643_500,
+            max_bytes: 0,
+            days: 0,
+        },
+        ..report()
+    });
+    assert_eq!(
+        last.lines().nth(2).unwrap(),
+        "auto gc             last run 2026-11-14 08:05 UTC, limits no size limit / no age limit"
+    );
+
+    let disabled = render_doctor(&DoctorReport {
+        disabled: true,
+        ..report()
+    });
+    assert_eq!(
+        disabled.lines().nth(3).unwrap(),
+        "cache               DISABLED (RUST_CACHE_DISABLE is set) \u{2014} builds bypass the cache"
+    );
 }
