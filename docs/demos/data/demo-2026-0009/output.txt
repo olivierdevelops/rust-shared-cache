@@ -1,0 +1,17 @@
+### v0.5.2
+$ (cd checkout-a && cargo build)   # cold             ->  9 units compiled, 3 build scripts run [exit 0]
+$ (cd checkout-b && cargo build)   # from the cache   ->  9 units compiled, 3 build scripts run [exit 0]
+$ (cd checkout-a && cargo build)   # nothing changed  ->  2 units compiled, 2 build scripts run [exit 0]
+       Dirty app v0.1.0
+$ (cd checkout-b && cargo build)   # nothing changed  ->  1 units compiled, 0 build scripts run [exit 0]
+       Dirty app v0.1.0
+$ (cd checkout-a && cargo build)   # nothing changed  ->  0 units compiled, 0 build scripts run [exit 0]
+
+### v0.5.3
+$ (cd checkout-a && cargo build)   # cold             ->  9 units compiled, 3 build scripts run [exit 0]
+$ (cd checkout-b && cargo build)   # from the cache   ->  9 units compiled, 3 build scripts run [exit 0]
+$ (cd checkout-a && cargo build)   # nothing changed  ->  1 units compiled, 0 build scripts run [exit 0]
+       Dirty app v0.1.0
+$ (cd checkout-b && cargo build)   # nothing changed  ->  0 units compiled, 0 build scripts run [exit 0]
+$ (cd checkout-a && cargo build)   # nothing changed  ->  0 units compiled, 0 build scripts run [exit 0]
+

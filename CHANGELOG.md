@@ -3,7 +3,7 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
-## v0.5.3 — going back to a checkout no longer re-runs build scripts (unreleased)
+## v0.5.3 — going back to a checkout no longer re-runs build scripts (2026-11-29)
 
 - **Fixed:** after building checkout B, going back to A re-ran build scripts whose own dependencies have
   build scripts (bat's zlib, oniguruma and libgit2 scripts, through `cc` → `jobserver` → `libc`), C

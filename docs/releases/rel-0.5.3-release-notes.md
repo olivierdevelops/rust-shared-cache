@@ -2,10 +2,10 @@
 document_id: REL-0.5.3
 title: Release Notes — rust-shared-cache v0.5.3
 document_type: release
-status: draft
+status: released
 created_date: 2026-11-29
 last_updated: 2026-11-29
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -21,9 +21,9 @@ affected_versions:
   from: "0.5.2"
   to: "0.5.3"
 version: "0.5.3"
-git_tag: null
-commit_sha: null
-release_date: null
+git_tag: v0.5.3
+commit_sha: recorded after tagging
+release_date: 2026-11-29
 source_branch: master
 previous_version: "0.5.2 (tag v0.5.2)"
 applicable_environments:
@@ -62,7 +62,8 @@ next_review_date: 2026-12-29
 
 # Release Notes — v0.5.3
 
-> **Status:** Draft. Phase 1 PASS; phase 2 PASS (D-01 found and fixed). Demo pending. Not tagged.
+> **Status:** Released: annotated tag `v0.5.3`, on the owner's request ("tag it", 2026-11-29). Not pushed, not published.
+> Validation: phase 1 PASS; phase 2 PASS (D-01 found and fixed before release).
 > **Previous:** [REL-0.5.2](rel-0.5.2-release-notes.md) · **Plan:** PLAN-2026-0017
 > **Owner:** Oliver Luo
 
@@ -71,7 +72,8 @@ next_review_date: 2026-12-29
 | Field | Value |
 |---|---|
 | Version | 0.5.3 |
-| Git tag | not yet (on the owner's request) |
+| Git tag | `v0.5.3` (annotated) |
+| Commit | recorded in the next commit |
 | Owner approval | PROP-2026-0014 r2, 2026-11-29 |
 | Key schema | 7 (unchanged) |
 
@@ -110,6 +112,10 @@ TEST-2026-0015, no-change build of checkout A after checkout B built:
 Extra disk in the second checkout: bat 117 MB, runcluster 169 MB, xllm 1.8 MB, fd 0. Cost against v0.5.2:
 hits +0.43%, cold −0.45%.
 
+## Release Verification Guide and Demo
+
+[DEMO-2026-0009](../demos/demo-2026-0009-build-scripts-stay-put.md): two checkouts built A, B, A, B, A. Going back to A, v0.5.2 re-runs 2 build scripts and B then recompiles 1 unit; v0.5.3 re-runs none and B compiles nothing.
+
 ## Manual
 
 [MAN-2026-0001](../manuals/man-2026-0001-user-manual.md): "Several checkouts and worktrees (v0.5.2, v0.5.3)"
@@ -141,4 +147,5 @@ TEST-2026-0015.
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-11-29 | Claude | Released: phase 2 figures, demo, tag |
 | 1 | 2026-11-29 | Claude | Draft after phase 1 |
