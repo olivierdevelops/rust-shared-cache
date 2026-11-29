@@ -2404,3 +2404,43 @@ fn isolated_alternation_verifies() {
         );
     }
 }
+
+// vhco:test cache.plan_marks -- T-01b (PROP-2026-0014, found in phase 2): a CACHED registry build script (libz-sys), whose inputs reach libc through cc's `parallel` feature, is not re-run when going back to checkout A. The first v0.5.3 build isolated the script's dependencies but not the script's own binary, a shared inode B's build still raised, so bat's C build scripts kept re-running
+#[test]
+fn going_back_reruns_no_cached_build_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let deps = "libz-sys = \"=1.1.21\"\n\n[build-dependencies]\ncc = { version = \"=1.2.67\", features = [\"parallel\"] }";
+    let (a, b) = two_projects(dir.path(), deps);
+    for checkout in [&a, &b] {
+        std::fs::write(
+            checkout.join("build.rs"),
+            "fn main() { let _ = cc::Build::new(); }\n",
+        )
+        .unwrap();
+    }
+
+    let (_, _, first) = build_counting_runs(&a, &cache, &[]);
+    assert!(first.success, "{}", first.stderr);
+    let (_, _, other) = build_counting_runs(&b, &cache, &[]);
+    assert!(other.success, "{}", other.stderr);
+    assert!(
+        count(&other.stderr, ": hit build_script_build") > 0,
+        "{}",
+        other.stderr
+    );
+
+    let (_, runs, back) = build_counting_runs(&a, &cache, &[]);
+    assert!(back.success, "{}", back.stderr);
+    assert_eq!(
+        runs, 0,
+        "going back to A re-ran a build script:\n{}",
+        back.stderr
+    );
+    let (units, _, again) = build_counting_runs(&b, &cache, &[]);
+    assert_eq!(
+        units, 0,
+        "B rebuilt after going back to A:\n{}",
+        again.stderr
+    );
+}

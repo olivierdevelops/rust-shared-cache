@@ -287,11 +287,16 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
                 let out_dir_env = std::env::var_os("OUT_DIR").map(PathBuf::from);
                 let input_mtimes =
                     input_times::input_mtimes_ns(&extern_paths, out_dir_env.as_deref());
+                // A build script's own binary feeds its run just as its
+                // dependencies do, so it is isolated too; a cached registry
+                // build script is otherwise a shared inode B's build raises.
+                let feeds_build_script =
+                    parsed.crate_name.starts_with("build_script_") || store.is_marked(&key);
                 let plan = cache::plan_restore(
                     &manifest,
                     &parsed.out_dir,
                     &input_mtimes,
-                    store.is_marked(&key),
+                    feeds_build_script,
                 );
 
                 // Declare that we are reading this entry BEFORE reading it.
