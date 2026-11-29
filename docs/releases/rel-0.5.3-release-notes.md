@@ -22,7 +22,7 @@ affected_versions:
   to: "0.5.3"
 version: "0.5.3"
 git_tag: v0.5.3
-commit_sha: recorded after tagging
+commit_sha: 684eb334d2098acd6c7ae1d6aa6e123b8370f8e7
 release_date: 2026-11-29
 source_branch: master
 previous_version: "0.5.2 (tag v0.5.2)"
@@ -62,7 +62,7 @@ next_review_date: 2026-12-29
 
 # Release Notes — v0.5.3
 
-> **Status:** Released: annotated tag `v0.5.3`, on the owner's request ("tag it", 2026-11-29). Not pushed, not published.
+> **Status:** Released: annotated tag `v0.5.3` on `684eb33`, on the owner's request ("tag it", 2026-11-29). Not pushed, not published.
 > Validation: phase 1 PASS; phase 2 PASS (D-01 found and fixed before release).
 > **Previous:** [REL-0.5.2](rel-0.5.2-release-notes.md) · **Plan:** PLAN-2026-0017
 > **Owner:** Oliver Luo
@@ -73,7 +73,7 @@ next_review_date: 2026-12-29
 |---|---|
 | Version | 0.5.3 |
 | Git tag | `v0.5.3` (annotated) |
-| Commit | recorded in the next commit |
+| Commit | `684eb33` (source identical to `b1877e3`, from which the tested and demo binary was built; later commits are documents only) |
 | Owner approval | PROP-2026-0014 r2, 2026-11-29 |
 | Key schema | 7 (unchanged) |
 
