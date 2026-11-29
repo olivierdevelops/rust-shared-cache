@@ -155,11 +155,13 @@ Projects keep working. Their next build compiles normally.
 
 ## Documentation
 
+- [Manual](docs/manuals/man-2026-0001-user-manual.md): commands, configuration, upgrading, storage
 - [CHANGELOG](CHANGELOG.md): every release, with what changed and what was measured
-- [Manual](docs/manuals/man-2026-0001-user-manual.md): commands, configuration, upgrading
-- File layout: what is stored where
-- Architecture
-- Documentation index: proposals, plans, test records and reports
+- [Release notes](docs/releases/): one per release, with how it was tested
+- [Demos](docs/demos/): scripted runs with their recorded output
+
+Document IDs such as TEST-2026-0008 or PROP-2026-0014 refer to the maintainers' engineering record
+(proposals, plans, test records, reports), which is not published.
 
 ## Development
 
@@ -169,10 +171,10 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-This is a VHCO project. The design lives in `vhco-contract.json` and is approved before code
-is written. `src/` holds the five VHCO folders: `domain/`, `features/`, `io/`, `infra/`,
-`orchestrator/`. Changes follow docs/DOCUMENTATION.md: proposal, approval,
-plan, tests, release note.
+This is a VHCO project. The design lives in `vhco-contract.json` and is approved before code is written.
+`src/` holds the five VHCO folders: `domain/`, `features/`, `io/`, `infra/`, `orchestrator/`. CI also runs
+`vhco validate .` and `vhco sync .` (vhco 1.7.1, in `tools/`); both must stay green. Every change goes
+through a proposal, approval, plan, tests and a release note.
 
 ## License
 
