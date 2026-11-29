@@ -21,7 +21,7 @@ affected_versions:
   to: "0.5.2"
 version: "0.5.2"
 git_tag: v0.5.2
-commit_sha: recorded after tagging
+commit_sha: e7c0e6827943b82400395a5ce6971361762305c6
 release_date: 2026-11-29
 source_branch: master
 previous_version: "0.5.1 (tag v0.5.1)"
@@ -61,7 +61,7 @@ next_review_date: 2026-12-29
 
 # Release Notes — v0.5.2
 
-> **Status:** Released: annotated tag `v0.5.2`, on the owner's request ("tag it", 2026-11-29). Not pushed, not published. Installed after TEST-2026-0012 finishes measuring with v0.5.1.
+> **Status:** Released: annotated tag `v0.5.2` on `e7c0e68`, on the owner's request ("tag it", 2026-11-29). Not pushed, not published. Installed after TEST-2026-0012 finishes measuring with v0.5.1.
 > Validation: phase 1 PASS; phase 2 T-05 PARTIAL (bat), T-08 PASS.
 > **Previous:** [REL-0.5.1](rel-0.5.1-release-notes.md) · **Plan:** PLAN-2026-0016
 > **Owner:** Oliver Luo
@@ -72,7 +72,7 @@ next_review_date: 2026-12-29
 |---|---|
 | Version | 0.5.2 |
 | Git tag | `v0.5.2` (annotated) |
-| Commit | recorded in the next commit |
+| Commit | `e7c0e68` (source identical to `689789e`, from which the demo binary was built; later commits are documents only) |
 | Owner approval | PROP-2026-0013 r1 and USECASE-2026-0001 r6 (SC-18), 2026-11-29 |
 | Key schema | 7 (unchanged) |
 
