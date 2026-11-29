@@ -1,6 +1,6 @@
 [package]
 name = "rust-shared-cache"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2021"
 # Lowest rustc on which `cargo test` passes (PROP-2026-0009 D-1; 1.80 fails on edition-2024 dependencies).
 rust-version = "1.85"

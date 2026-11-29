@@ -14,13 +14,14 @@ use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.redact_closure, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, gc.due_for_auto_gc, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
+// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_marks, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.redact_closure, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, gc.due_for_auto_gc, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
 // vhco:about The RUSTC_WRAPPER composition root. Adapters are built here and handed to the pure use cases as ports.
 
 // vhco:trigger wrapper cache/check_integrity = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/check_path_free = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/decide_cacheability = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/plan_restore = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper cache/plan_marks = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/plan_store = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper cache/resolve_policy = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper closure/anchor_closure = RUSTC_WRAPPER=rust-cache-rustc cargo build
@@ -109,6 +110,14 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
         .map(PathBuf::from)
         .unwrap_or_default();
     let decision = invocation::classify_invocation(&parsed, &policy, &cargo_home);
+
+    // A build script's inputs, and everything below them, are marked here,
+    // whether or not the script itself is cacheable (a workspace crate's build
+    // script never is). A later hit of a marked entry gets its own copy where
+    // it needs a newer time (PROP-2026-0014 C-02).
+    if parsed.crate_name.starts_with("build_script_") && !policy.read_only {
+        mark_build_script_inputs(&parsed);
+    }
 
     if !decision.cacheable {
         record_skip(decision.reason);
@@ -278,7 +287,12 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
                 let out_dir_env = std::env::var_os("OUT_DIR").map(PathBuf::from);
                 let input_mtimes =
                     input_times::input_mtimes_ns(&extern_paths, out_dir_env.as_deref());
-                let plan = cache::plan_restore(&manifest, &parsed.out_dir, &input_mtimes);
+                let plan = cache::plan_restore(
+                    &manifest,
+                    &parsed.out_dir,
+                    &input_mtimes,
+                    store.is_marked(&key),
+                );
 
                 // Declare that we are reading this entry BEFORE reading it.
                 // Collection reads these declarations and spares what a live
@@ -297,6 +311,9 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
                 // cache entry is a miss, never a failure.
                 if restored {
                     report("hit", &parsed.crate_name);
+                    // Entries stored before v0.5.3 have no digest index records;
+                    // add them on first use so build scripts can find them.
+                    store.index_outputs(&manifest);
                     // Which projects use this entry, for `why`/`align`; at most
                     // one small write per hour per project (PROP-2026-0006 C-02).
                     touch_consumer(&key, &parsed, target_dir);
@@ -850,6 +867,27 @@ fn touch_consumer(
         .unwrap_or(0);
     let explain = FsExplainStore::new(BundleStoreFs::default_root());
     ExplainStore::touch_consumer(&explain, key, &consumer, now);
+}
+
+/// Mark the cache entries a build script links, directly or through their
+/// recorded dependencies (PROP-2026-0014 C-02). Bookkeeping only: nothing here
+/// can fail the build.
+fn mark_build_script_inputs(parsed: &crate::domain::ParsedInvocation) {
+    use crate::features::invocation::SourceDigester;
+    let roots: Vec<String> = parsed
+        .externs
+        .iter()
+        .filter_map(|e| Blake3SourceDigester.digest(&e.path))
+        .map(|hash| hash.hex.chars().take(16).collect())
+        .collect();
+    if roots.is_empty() {
+        return;
+    }
+    let store = BundleStoreFs::new(BundleStoreFs::default_root());
+    let edges = store.edges_below(&roots);
+    for key in cache::plan_marks(&roots, &edges) {
+        store.mark(&key);
+    }
 }
 
 /// The readable ingredients of a key (PROP-2026-0006 TYPE-01): the normalized

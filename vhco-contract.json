@@ -840,6 +840,27 @@
         {
           "name": "not_before_ns",
           "type": "Option<i128>"
+        },
+        {
+          "name": "isolate",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "MarkEdge",
+      "fields": [
+        {
+          "name": "digest",
+          "type": "String"
+        },
+        {
+          "name": "key",
+          "type": "BuildKey"
+        },
+        {
+          "name": "externs",
+          "type": "Vec<String>"
         }
       ]
     },
@@ -1585,11 +1606,19 @@
               {
                 "name": "input_mtimes_ns",
                 "type": "Vec<i128>"
+              },
+              {
+                "name": "feeds_build_script",
+                "type": "bool"
               }
             ],
             "out": "RestorePlan",
             "needs": [],
             "todos": [
+              {
+                "id": "isolate-build-script-inputs",
+                "todo": "mark the plan for isolation when the entry feeds a build script, so a file that needs a newer mtime becomes this target directory's own copy instead of moving the inode every other checkout shares; that move made the other checkout re-run its build scripts, C compiles included"
+              },
               {
                 "id": "raise-not-reset",
                 "todo": "carry the newest mtime among this compilation's inputs as the plan's lower bound, so the restore raises each shared file only as far as Cargo's freshness check in THIS target directory needs, never to now, and never disturbs another checkout more than that"
@@ -1601,6 +1630,36 @@
               {
                 "id": "preserve-mode",
                 "todo": "carry the stored file mode into the placement, because an executable that loses its executable bit breaks the build that depends on it"
+              }
+            ]
+          },
+          {
+            "name": "plan_marks",
+            "label": "Find the entries a build script depends on",
+            "in": [
+              {
+                "name": "roots",
+                "type": "Vec<String>"
+              },
+              {
+                "name": "known",
+                "type": "Vec<MarkEdge>"
+              }
+            ],
+            "out": "Vec<BuildKey>",
+            "needs": [],
+            "todos": [
+              {
+                "id": "follow-dependencies",
+                "todo": "start from the digests of the files a build script links and follow each entry's recorded dependency digests, so every entry below the script is marked, not only the ones it names directly; bat's scripts link cc, which reaches libc through jobserver"
+              },
+              {
+                "id": "bounded-walk",
+                "todo": "visit each digest once and ignore digests with no known entry, so a cycle or an unexplained entry ends the walk instead of looping or failing the build"
+              },
+              {
+                "id": "stable-order",
+                "todo": "return each key once, sorted, so the marks written do not depend on the order edges were read"
               }
             ]
           },
@@ -3280,6 +3339,7 @@
           "cache.check_integrity",
           "cache.check_path_free",
           "cache.decide_cacheability",
+          "cache.plan_marks",
           "cache.plan_restore",
           "cache.plan_store",
           "cache.resolve_policy",
@@ -3545,6 +3605,61 @@
       ]
     },
     {
+      "action": "cache.plan_marks",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUSTC_WRAPPER=rust-cache-rustc cargo build"
+        }
+      ],
+      "input": [
+        {
+          "name": "roots",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "known",
+          "type": "Vec<MarkEdge>"
+        }
+      ],
+      "output": "Vec<BuildKey>",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "PlanMarks()",
+          "role": "The exact call for \u201cFind the entries a build script depends on\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "cache.plan_marks",
+          "role": "The real work for \u201cFind the entries a build script depends on\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "Vec<BuildKey>",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
       "action": "cache.plan_restore",
       "surfaces": [
         "wrapper"
@@ -3567,6 +3682,10 @@
         {
           "name": "input_mtimes_ns",
           "type": "Vec<i128>"
+        },
+        {
+          "name": "feeds_build_script",
+          "type": "bool"
         }
       ],
       "output": "RestorePlan",

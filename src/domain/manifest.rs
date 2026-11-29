@@ -49,12 +49,22 @@ pub struct Placement {
     pub mode: u32,
 }
 
-// vhco:domain RestorePlan { build_key: BuildKey; placements: Vec<Placement>; not_before_ns: Option<i128> }
-// vhco:about Where every file of a cache hit must be written for this invocation, and the oldest mtime the restored files may keep: the newest of the inputs Cargo compares them against (PROP-2026-0013). `None` when no input time is known, and then no mtime is changed.
+// vhco:domain RestorePlan { build_key: BuildKey; placements: Vec<Placement>; not_before_ns: Option<i128>; isolate: bool }
+// vhco:about Where every file of a cache hit must be written for this invocation, and the oldest mtime the restored files may keep: the newest of the inputs Cargo compares them against (PROP-2026-0013). `None` when no input time is known, and then no mtime is changed. `isolate` is set for an entry that feeds a build script: a file of it that needs a newer mtime becomes this target directory's own copy (PROP-2026-0014).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestorePlan {
     pub build_key: BuildKey,
     pub placements: Vec<Placement>,
     /// Nanoseconds since the Unix epoch.
     pub not_before_ns: Option<i128>,
+    pub isolate: bool,
+}
+
+// vhco:domain MarkEdge { digest: String; key: BuildKey; externs: Vec<String> }
+// vhco:about One step of the walk below a build script (PROP-2026-0014): an output digest prefix (16 hex), the entry that produced it, and that entry's own dependency digest prefixes from its explain record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkEdge {
+    pub digest: String,
+    pub key: BuildKey,
+    pub externs: Vec<String>,
 }

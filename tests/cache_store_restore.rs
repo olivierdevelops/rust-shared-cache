@@ -62,7 +62,7 @@ fn restore_plan_reconstructs_paths() {
         crate_name: "serde".into(),
         outputs: vec![output("libserde.rlib", OutputRole::Rlib)],
     };
-    let plan = plan_restore(&manifest, &PathBuf::from("/other/project/deps"), &[]);
+    let plan = plan_restore(&manifest, &PathBuf::from("/other/project/deps"), &[], false);
     assert_eq!(
         plan.placements[0].destination,
         PathBuf::from("/other/project/deps/libserde.rlib")
@@ -84,7 +84,7 @@ fn restore_plan_preserves_mode() {
             digest: String::new(),
         }],
     };
-    let plan = plan_restore(&manifest, &PathBuf::from("/p"), &[]);
+    let plan = plan_restore(&manifest, &PathBuf::from("/p"), &[], false);
     assert_eq!(plan.placements[0].mode, 0o755);
 }
 
@@ -218,7 +218,7 @@ fn store_and_restore_round_trip() {
 
     let manifest = store.load_manifest(&key).expect("manifest");
     store
-        .restore(&plan_restore(&manifest, &restore_dir, &[]))
+        .restore(&plan_restore(&manifest, &restore_dir, &[], false))
         .unwrap();
 
     assert_eq!(
@@ -258,7 +258,12 @@ fn incomplete_entry_is_refused() {
         .join("cache/invocations/ab/abcdef0123456789/files/libx.rlib");
     std::fs::remove_file(&entry_file).unwrap();
 
-    let result = store.restore(&plan_restore(&manifest, &dir.path().join("dest"), &[]));
+    let result = store.restore(&plan_restore(
+        &manifest,
+        &dir.path().join("dest"),
+        &[],
+        false,
+    ));
     assert!(result.is_err(), "a partial entry must not be restored");
 }
 
@@ -539,9 +544,9 @@ fn not_before_is_the_newest_input() {
         outputs: vec![output("libx.rlib", OutputRole::Rlib)],
     };
     let p = PathBuf::from("/p");
-    assert_eq!(plan_restore(&manifest, &p, &[]).not_before_ns, None);
+    assert_eq!(plan_restore(&manifest, &p, &[], false).not_before_ns, None);
     assert_eq!(
-        plan_restore(&manifest, &p, &[30, 10, 20]).not_before_ns,
+        plan_restore(&manifest, &p, &[30, 10, 20], false).not_before_ns,
         Some(30)
     );
 }
@@ -603,7 +608,7 @@ fn restore_with_bound(object_ns: i128, not_before: &[i128]) -> (i128, i128) {
     set_mtime_ns(&object, object_ns);
     let manifest = store.load_manifest(&key).unwrap();
     store
-        .restore(&plan_restore(&manifest, &restore_dir, not_before))
+        .restore(&plan_restore(&manifest, &restore_dir, not_before, false))
         .unwrap();
     (mtime_ns(&restore_dir.join("libx.rlib")), mtime_ns(&object))
 }
@@ -660,4 +665,138 @@ fn input_times_cover_externs_and_the_build_script_run() {
     times.sort();
     assert_eq!(times, vec![YEAR_2000, YEAR_2010, YEAR_2020]);
     assert_eq!(input_mtimes_ns(&[dep, missing], None), vec![YEAR_2000]);
+}
+
+/// Store one entry by hard link with an explain record naming `externs`, and
+/// return its key and its output's 16-hex digest prefix.
+fn store_explained(
+    store: &BundleStoreFs,
+    dir: &std::path::Path,
+    hex: &str,
+    bytes: &[u8],
+    externs: &[String],
+) -> (BuildKey, String) {
+    let out_dir = dir.join(format!("out-{hex}"));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(out_dir.join("libx.rlib"), bytes).unwrap();
+    let key = BuildKey::new(hex);
+    let parsed = ParsedInvocation {
+        crate_name: "x".into(),
+        out_dir: out_dir.clone(),
+        ..Default::default()
+    };
+    store
+        .store(&plan_store(
+            &key,
+            &parsed,
+            &[OutputFile {
+                role: OutputRole::Rlib,
+                relative_name: "libx.rlib".into(),
+                size: bytes.len() as u64,
+                mode: 0o644,
+                digest: String::new(),
+            }],
+        ))
+        .unwrap();
+    let externs: Vec<String> = externs
+        .iter()
+        .map(|d| format!("{{\"name\":\"dep\",\"digest\":\"{d}\"}}"))
+        .collect();
+    std::fs::write(
+        dir.join(format!(
+            "cache/invocations/{}/{hex}/explain.json",
+            &hex[..2]
+        )),
+        format!("{{\"externs\":[{}]}}", externs.join(",")),
+    )
+    .unwrap();
+    let digest = store.load_manifest(&key).unwrap().outputs[0].digest[..16].to_string();
+    (key, digest)
+}
+
+// vhco:test cache.plan_marks -- T-09 (PROP-2026-0014 C-01, C-04): a store indexes its outputs by digest prefix; the walk follows explain records from entry to entry; a record whose entry is gone is ignored and pruned by gc (a dry run only counts)
+#[test]
+fn digest_index_walk_and_prune() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = BundleStoreFs::with_strategy(dir.path().join("cache"), Strategy::Hardlink);
+    let (libc, libc_digest) = store_explained(&store, dir.path(), "aa11", b"libc-bytes", &[]);
+    let (cc, cc_digest) = store_explained(
+        &store,
+        dir.path(),
+        "bb22",
+        b"cc-bytes",
+        std::slice::from_ref(&libc_digest),
+    );
+
+    let edge = store.lookup_digest(&cc_digest).expect("cc indexed");
+    assert_eq!(edge.key, cc);
+    assert_eq!(edge.externs, vec![libc_digest.clone()]);
+    let mut below: Vec<String> = store
+        .edges_below(std::slice::from_ref(&cc_digest))
+        .into_iter()
+        .map(|e| e.key.hex)
+        .collect();
+    below.sort();
+    assert_eq!(below, vec![libc.hex.clone(), cc.hex.clone()]);
+
+    store.mark(&libc);
+    assert!(store.is_marked(&libc) && !store.is_marked(&cc));
+
+    assert!(store.discard(&libc));
+    assert!(
+        store.lookup_digest(&libc_digest).is_none(),
+        "a stale record is ignored"
+    );
+    assert_eq!(store.prune_digest_index(true), 1);
+    assert_eq!(store.prune_digest_index(false), 1);
+    assert_eq!(store.prune_digest_index(false), 0);
+    assert!(
+        store.lookup_digest(&cc_digest).is_some(),
+        "a live record is kept"
+    );
+}
+
+/// Restore an entry whose object mtime is `object_ns` with `bound`, isolated
+/// or not. Returns (restored mtime, object mtime, restored file is the object).
+fn restore_isolated(object_ns: i128, bound: &[i128], isolate: bool) -> (i128, i128, bool) {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let store = BundleStoreFs::with_strategy(dir.path().join("cache"), Strategy::Hardlink);
+    let (key, _) = store_explained(&store, dir.path(), "cc33", b"artifact-bytes", &[]);
+    let object = dir.path().join("cache/invocations/cc/cc33/files/libx.rlib");
+    set_mtime_ns(&object, object_ns);
+    let restore_dir = dir.path().join("other");
+    let manifest = store.load_manifest(&key).unwrap();
+    store
+        .restore(&plan_restore(&manifest, &restore_dir, bound, isolate))
+        .unwrap();
+    let restored = restore_dir.join("libx.rlib");
+    assert_eq!(std::fs::read(&restored).unwrap(), b"artifact-bytes");
+    let same =
+        std::fs::metadata(&restored).unwrap().ino() == std::fs::metadata(&object).unwrap().ino();
+    (mtime_ns(&restored), mtime_ns(&object), same)
+}
+
+// vhco:test cache.plan_restore -- T-03 (PROP-2026-0014 R1): an isolated entry whose file is older than the bound gets its own copy at exactly the bound, and the shared object keeps its time; a file already new enough stays a hard link; an entry that is not isolated is linked and raised as in v0.5.2
+#[test]
+fn isolate_copies_only_files_that_need_a_raise() {
+    let (restored, object, same) = restore_isolated(YEAR_2000, &[YEAR_2010], true);
+    assert!(
+        !same,
+        "an isolated file needing a raise must be its own copy"
+    );
+    assert_eq!(restored, YEAR_2010);
+    assert_eq!(object, YEAR_2000, "the shared object must keep its time");
+
+    let (restored, _, same) = restore_isolated(YEAR_2020, &[YEAR_2010], true);
+    assert!(same, "a file already new enough stays a hard link");
+    assert_eq!(restored, YEAR_2020);
+
+    let (restored, object, same) = restore_isolated(YEAR_2000, &[YEAR_2010], false);
+    assert!(same);
+    assert_eq!(
+        (restored, object),
+        (YEAR_2010, YEAR_2010),
+        "not isolated: linked and raised"
+    );
 }

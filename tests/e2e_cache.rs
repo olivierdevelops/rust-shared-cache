@@ -2273,3 +2273,134 @@ fn alternation_verifies() {
         );
     }
 }
+
+/// PROP-2026-0014 fixture: a project whose own build script links `cc` with the
+/// `parallel` feature, so the script's inputs reach a crate with a build script
+/// (cc -> jobserver -> libc), as bat's C build scripts do.
+fn build_script_fixture(root: &Path) {
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[build-dependencies]\ncc = { version = \"=1.2.67\", features = [\"parallel\"] }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("build.rs"),
+        "fn main() { let _ = cc::Build::new(); println!(\"cargo:rerun-if-changed=build.rs\"); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/main.rs"),
+        "fn main() { println!(\"ok\"); }\n",
+    )
+    .unwrap();
+}
+
+/// `cargo build -v` through the wrapper: (units compiled, build scripts run).
+fn build_counting_runs(
+    dir: &Path,
+    cache: &Path,
+    extra_env: &[(&str, &str)],
+) -> (usize, usize, Build) {
+    let mut command = Command::new("cargo");
+    command
+        .args(["build", "-v"])
+        .current_dir(dir)
+        .env("RUSTC_WRAPPER", wrapper())
+        .env("RUST_CACHE_NO_AUTO_GC", "1")
+        .env("XDG_CACHE_HOME", cache)
+        .env("RUST_CACHE_VERBOSE", "1");
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    let output = command.output().expect("cargo build -v");
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    let runs = stderr
+        .lines()
+        .filter(|line| {
+            line.trim_start().starts_with("Running `") && line.contains("/build-script-")
+        })
+        .count();
+    (
+        compiled_units(&stderr),
+        runs,
+        Build {
+            stderr,
+            success: output.status.success(),
+        },
+    )
+}
+
+// vhco:test cache.plan_marks -- T-01 (PROP-2026-0014): after checkout B restores the inputs of a build script (cc -> jobserver -> libc), going back to checkout A re-runs no build script and B's next build compiles nothing. v0.5.2 hard-linked and raised those shared files, so A saw its build script as stale and re-ran it
+#[test]
+fn going_back_reruns_no_build_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let a = dir.path().join("a/app");
+    let b = dir.path().join("b/somewhere/else/app");
+    build_script_fixture(&a);
+    build_script_fixture(&b);
+
+    let (_, _, first) = build_counting_runs(&a, &cache, &[]);
+    assert!(first.success, "{}", first.stderr);
+    let (_, _, other) = build_counting_runs(&b, &cache, &[]);
+    assert!(other.success, "{}", other.stderr);
+    assert!(count(&other.stderr, ": hit") > 0, "{}", other.stderr);
+
+    let (_, runs, back) = build_counting_runs(&a, &cache, &[]);
+    assert!(back.success, "{}", back.stderr);
+    assert_eq!(
+        runs, 0,
+        "going back to A re-ran a build script:\n{}",
+        back.stderr
+    );
+    let (units, _, again) = build_counting_runs(&b, &cache, &[]);
+    assert_eq!(
+        units, 0,
+        "B rebuilt after going back to A:\n{}",
+        again.stderr
+    );
+}
+
+// vhco:test cache.plan_marks -- T-02 (PROP-2026-0014 R4): with build-script inputs isolated, a no-change build after each of a, b, a, b compiles 0 units
+#[test]
+fn no_rebuild_loop_with_isolated_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let a = dir.path().join("a/app");
+    let b = dir.path().join("b/somewhere/else/app");
+    build_script_fixture(&a);
+    build_script_fixture(&b);
+    for (name, path) in [("a", &a), ("b", &b), ("a", &a), ("b", &b)] {
+        let (_, _, built) = build_counting_runs(path, &cache, &[]);
+        assert!(built.success, "{name}: {}", built.stderr);
+        let (units, runs, quiet) = build_counting_runs(path, &cache, &[]);
+        assert_eq!(
+            (units, runs),
+            (0, 0),
+            "{name}: a no-change build rebuilt:\n{}",
+            quiet.stderr
+        );
+    }
+}
+
+// vhco:test cache.verify_hit -- T-04 (PROP-2026-0014 R4): the a, b, a, b alternation of the build-script fixture under RUST_CACHE_VERIFY=1 reports no divergence, isolated copies included
+#[test]
+fn isolated_alternation_verifies() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let a = dir.path().join("a/app");
+    let b = dir.path().join("b/somewhere/else/app");
+    build_script_fixture(&a);
+    build_script_fixture(&b);
+    for path in [&a, &b, &a, &b] {
+        let (_, _, built) = build_counting_runs(path, &cache, &[("RUST_CACHE_VERIFY", "1")]);
+        assert!(built.success, "{}", built.stderr);
+        assert_eq!(
+            count(&built.stderr, "CACHE DIVERGENCE"),
+            0,
+            "{}",
+            built.stderr
+        );
+    }
+}

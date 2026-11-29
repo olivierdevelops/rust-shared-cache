@@ -1,12 +1,12 @@
 use crate::domain::{
-    BuildKey, Manifest, ObservedDigests, OutputFile, RestorePlan, StorePlan, Strategy,
+    BuildKey, Manifest, MarkEdge, ObservedDigests, OutputFile, RestorePlan, StorePlan, Strategy,
 };
 use crate::features::cache::BundleStore;
 use crate::features::materialize::materialize_file;
 use std::path::{Path, PathBuf};
 
 // vhco:infra BundleStoreFs -- cached compilation outputs on disk
-// vhco:file write and read cache entries under the global cache directory
+// vhco:file write and read cache entries under the global cache directory, the digest index `by-digest/<pp>/<prefix>` and the mark `<entry>/feeds-build-script`
 // vhco:about Stores whole bundles per build key. A stored output is placed with the same strategy ladder as a restore (hardlink, reflink, copy), so on one device the cache entry IS the producer's file; each output's BLAKE3 digest is recorded and re-checked before restore.
 pub struct BundleStoreFs {
     root: PathBuf,
@@ -48,6 +48,150 @@ impl BundleStoreFs {
     fn manifest_path(&self, key: &BuildKey) -> PathBuf {
         self.entry_dir(key).join("manifest.json")
     }
+
+    /// `<root>/by-digest/<first 2 hex>/<16-hex prefix>`: which entry produced a
+    /// file with this digest prefix (PROP-2026-0014 IO-01).
+    fn digest_record(&self, prefix: &str) -> PathBuf {
+        self.root.join("by-digest").join(&prefix[..2]).join(prefix)
+    }
+
+    fn mark_path(&self, key: &BuildKey) -> PathBuf {
+        self.entry_dir(key).join("feeds-build-script")
+    }
+
+    /// Record which entry produced each of its outputs, unless already recorded.
+    /// Called on store and on every hit, so entries stored by older versions are
+    /// indexed the first time they are used. A failure is ignored: the entry is
+    /// then never marked, which is v0.5.2's behaviour.
+    pub fn index_outputs(&self, manifest: &Manifest) {
+        for output in &manifest.outputs {
+            let Some(prefix) = digest_prefix(&output.digest) else {
+                continue;
+            };
+            let record = self.digest_record(&prefix);
+            if std::fs::read_to_string(&record).ok().as_deref()
+                == Some(manifest.build_key.hex.as_str())
+            {
+                continue;
+            }
+            let Some(parent) = record.parent() else {
+                continue;
+            };
+            if std::fs::create_dir_all(parent).is_err() {
+                continue;
+            }
+            let temp = parent.join(format!(".{prefix}.{}.tmp", std::process::id()));
+            if std::fs::write(&temp, &manifest.build_key.hex).is_ok() {
+                let _ = std::fs::rename(&temp, &record);
+            }
+            let _ = std::fs::remove_file(&temp);
+        }
+    }
+
+    /// Mark an entry as feeding a build script (PROP-2026-0014 IO-02).
+    pub fn mark(&self, key: &BuildKey) {
+        let path = self.mark_path(key);
+        if !path.exists() {
+            let _ = std::fs::write(path, b"");
+        }
+    }
+
+    pub fn is_marked(&self, key: &BuildKey) -> bool {
+        self.mark_path(key).exists()
+    }
+
+    /// The entry that produced a file with this digest prefix, with its own
+    /// dependency digest prefixes. `None` for a missing or stale record: the
+    /// entry is gone, or no longer holds a file with that digest.
+    pub fn lookup_digest(&self, prefix: &str) -> Option<MarkEdge> {
+        if prefix.len() != 16 || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let hex = std::fs::read_to_string(self.digest_record(prefix)).ok()?;
+        let key = BuildKey::new(hex.trim());
+        if key.hex.len() < 2
+            || !key
+                .hex
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return None;
+        }
+        let manifest = self.load_manifest(&key)?;
+        if !manifest
+            .outputs
+            .iter()
+            .any(|o| o.digest.starts_with(prefix))
+        {
+            return None;
+        }
+        let externs = std::fs::read_to_string(self.entry_dir(&key).join("explain.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<ExternsOnly>(&text).ok())
+            .map(|record| record.externs.into_iter().map(|e| e.digest).collect())
+            .unwrap_or_default();
+        Some(MarkEdge {
+            digest: prefix.to_string(),
+            key,
+            externs,
+        })
+    }
+
+    /// Every edge reachable from `roots` through the index and the entries'
+    /// recorded dependencies; each digest is read once.
+    pub fn edges_below(&self, roots: &[String]) -> Vec<MarkEdge> {
+        let mut seen = std::collections::HashSet::new();
+        let mut pending: Vec<String> = roots.to_vec();
+        let mut edges = Vec::new();
+        while let Some(prefix) = pending.pop() {
+            if !seen.insert(prefix.clone()) {
+                continue;
+            }
+            if let Some(edge) = self.lookup_digest(&prefix) {
+                pending.extend(edge.externs.iter().cloned());
+                edges.push(edge);
+            }
+        }
+        edges
+    }
+
+    /// Remove index records whose entry is gone or no longer holds the digest
+    /// (PROP-2026-0014 C-04). Returns how many were (or, dry run, would be) removed.
+    pub fn prune_digest_index(&self, dry_run: bool) -> usize {
+        let mut removed = 0;
+        let Ok(fans) = std::fs::read_dir(self.root.join("by-digest")) else {
+            return 0;
+        };
+        for fan in fans.flatten() {
+            let Ok(records) = std::fs::read_dir(fan.path()) else {
+                continue;
+            };
+            for record in records.flatten() {
+                let name = record.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                if self.lookup_digest(&name).is_none() {
+                    removed += 1;
+                    if !dry_run {
+                        let _ = std::fs::remove_file(record.path());
+                    }
+                }
+            }
+        }
+        removed
+    }
+}
+
+/// The fields of `explain.json` the mark walk needs.
+#[derive(serde::Deserialize)]
+struct ExternsOnly {
+    #[serde(default)]
+    externs: Vec<crate::domain::ExternDigest>,
+}
+
+fn digest_prefix(digest: &str) -> Option<String> {
+    (digest.len() >= 16 && digest.is_char_boundary(16)).then(|| digest[..16].to_string())
 }
 
 impl BundleStore for BundleStoreFs {
@@ -115,6 +259,7 @@ impl BundleStore for BundleStoreFs {
         let temp = entry.join("manifest.json.tmp");
         std::fs::write(&temp, text).map_err(|e| e.to_string())?;
         std::fs::rename(&temp, self.manifest_path(&plan.build_key)).map_err(|e| e.to_string())?;
+        self.index_outputs(&manifest);
 
         let _ = files_dir;
         Ok(())
@@ -152,6 +297,26 @@ impl BundleStore for BundleStoreFs {
             let source = files_dir.join(&placement.relative_name);
             if let Some(parent) = placement.destination.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            // An entry that feeds a build script, with a file older than this
+            // target directory needs: give this directory its own copy, set to
+            // the bound. Raising the shared inode instead would make every other
+            // checkout see its build script's inputs as newer than its last run
+            // of it, and re-run the script (PROP-2026-0014 C-03). A failed copy
+            // falls through to link and raise, as v0.5.2 did.
+            if plan.isolate {
+                if let Some(not_before) = plan.not_before_ns {
+                    if mtime_ns(&source).is_some_and(|current| current < not_before)
+                        && copy_with_mtime(
+                            &source,
+                            &placement.destination,
+                            placement.mode,
+                            not_before,
+                        )
+                    {
+                        continue;
+                    }
+                }
             }
             let used = materialize_file(self.strategy, &source, &placement.destination, &linker)
                 .ok_or_else(|| format!("could not materialize {}", placement.relative_name))?;
@@ -208,6 +373,41 @@ fn raise_mtime(path: &Path, not_before_ns: i128) {
     }
     let _ = std::fs::File::open(path)
         .and_then(|file| file.set_times(std::fs::FileTimes::new().set_modified(not_before)));
+}
+
+fn mtime_ns(path: &Path) -> Option<i128> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i128::try_from(since.as_nanos()).ok()
+}
+
+/// Copy `source` to `destination` as a new file (scratch name, then rename over
+/// whatever is there), with `mode` and mtime `not_before_ns`. False on failure,
+/// with nothing left behind.
+fn copy_with_mtime(source: &Path, destination: &Path, mode: u32, not_before_ns: i128) -> bool {
+    let Some(time) = system_time_from_ns(not_before_ns) else {
+        return false;
+    };
+    let Some(name) = destination.file_name() else {
+        return false;
+    };
+    let scratch = destination.with_file_name(format!(
+        ".{}.rsc-copy-{}",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    let placed = std::fs::copy(source, &scratch).is_ok()
+        && std::fs::File::open(&scratch)
+            .and_then(|file| file.set_times(std::fs::FileTimes::new().set_modified(time)))
+            .is_ok()
+        && {
+            set_mode(&scratch, mode);
+            std::fs::rename(&scratch, destination).is_ok()
+        };
+    if !placed {
+        let _ = std::fs::remove_file(&scratch);
+    }
+    placed
 }
 
 fn system_time_from_ns(ns: i128) -> Option<std::time::SystemTime> {

@@ -1,6 +1,6 @@
-# Manual — rust-shared-cache v0.5.2
+# Manual — rust-shared-cache v0.5.3
 
-**Version:** 0.5.2 (a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.5.3 (going back to a checkout no longer re-runs build scripts another checkout's build disturbed; v0.5.2: a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -92,7 +92,7 @@ active. (Versions before 0.3.5 documented the objects as read-only; that was nev
 **Upgrade note.** v0.3.5 changes the manifest format (schema 5). Entries written by earlier versions
 are ignored and rebuilt on first use — expect one cold build.
 
-### Several checkouts and worktrees (v0.5.2)
+### Several checkouts and worktrees (v0.5.2, v0.5.3)
 
 Cargo decides whether a crate is up to date by comparing file modification times. A crate is rebuilt
 when one of its dependencies' compiled files is newer than its own, or when its build script ran more
@@ -109,12 +109,22 @@ What still happens with hard links: after building checkout B, the next build of
 (for example `tikv-jemalloc-sys`). On fd that is 3 crates in about half a second, against 28–37 s with
 v0.5.1.
 
-There is one larger case. If a build script's own dependencies include a crate with a build script
-(bat: `libz-sys` → `cc` → `jobserver` → `libc`), A re-runs that build script once, including any C it
-compiles, and B's next build then recompiles the few crates that depend on it. One shared file cannot
-have two modification times, so these rebuilds cannot be avoided while the files are shared.
+**Build scripts (v0.5.3).** A build script's own dependencies can include a crate with a build script
+(bat: `libz-sys` → `cc` → `jobserver` → `libc`). Up to v0.5.2, B's build then had to make those shared
+files newer, and A re-ran the build script once, including any C it compiles. B's next build recompiled
+the few crates that depend on it.
 
-To remove it, give each target directory its own files:
+Since v0.5.3 the wrapper remembers which cache entries a build script uses: it records them whenever it
+sees a build script being compiled. When B's build needs such a file newer, B gets **its own copy**, and
+the file A shares with the cache keeps its time. A re-runs nothing. All other files stay hard links. Measured
+cost in a second checkout: bat 136 MB (15% of what it shares), runcluster 174 MB (7%), xllm 2 MB, fd and
+mini-redis nothing.
+
+The first build after upgrading cannot use this yet for entries stored by older versions. They are
+recorded the first time a build script that uses them is compiled, so expect one more re-run per project.
+
+One shared file still cannot have two modification times, so A's own crates rebuild once as described
+above. To remove that too, give each target directory its own files:
 
 ```bash
 export RUST_CACHE_MATERIALIZE=copy
@@ -311,6 +321,13 @@ and v0.3.9 one more
 | `dep-info-unavailable` | this project's `.d` file could not be rendered or written (for example the output path contains `:`, `#`, `$`, a tab or a backslash, which dep-info cannot express); the wrapper compiled for real instead of restoring |
 | `module-layout-unverified` | see the table above |
 | `embeds-target-path` | (v0.3.9) the crate read a value naming the target directory (normally `OUT_DIR`) and a file to be stored contains the absolute target path, or could not be read; storing it would carry this project's path into another, so nothing is stored |
+
+### Upgrading to v0.5.3 — nothing to do
+
+The key and the entry format are unchanged, so the cache stays warm. The cache gains a small index
+(`by-digest/`) and a marker file in entries that feed build scripts. Older versions ignore both, so
+downgrading is safe. Entries are marked as build scripts that use them are compiled, so the first
+build of each project may still re-run a build script once.
 
 ### Upgrading to v0.5.2 — nothing to do
 

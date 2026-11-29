@@ -290,6 +290,9 @@ fn gc_once(dry_run: bool, max_bytes: u64, older_than_days: i64) -> String {
         evicted = plan.evict.len();
     }
 
+    // Digest index records whose entry is gone (PROP-2026-0014 C-04).
+    BundleStoreFs::new(BundleStoreFs::default_root()).prune_digest_index(plan.dry_run);
+
     let mut out = crate::io::cli::render_gc(&crate::domain::GcReport {
         scanned: entries.len(),
         evicted,

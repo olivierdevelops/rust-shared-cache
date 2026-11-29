@@ -3,6 +3,18 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
+## v0.5.3 — going back to a checkout no longer re-runs build scripts (unreleased)
+
+- **Fixed:** after building checkout B, going back to A re-ran build scripts whose own dependencies have
+  build scripts (bat's zlib, oniguruma and libgit2 scripts, through `cc` → `jobserver` → `libc`), C
+  compiles included, and B then rebuilt a few crates. B now gets its own copy of those inputs when they need
+  a newer time. The files A shares keep their times. Measured by simulation: bat 4 build-script runs → 0
+  and B again 3 crates → 0; runcluster 5 → 0; xllm 1 → 0.
+- Disk: those copies cost bat 136 MB, runcluster 174 MB, xllm 2 MB, fd nothing.
+- The cache gains a small digest index (`by-digest/`); `gc` prunes it.
+
+Details: PROP-2026-0014.
+
 ## v0.5.2 — switching checkouts no longer rebuilds dependencies (2026-11-29)
 
 - **Fixed:** a cache hit set the restored file's modification time to "now". The file is hard-linked
