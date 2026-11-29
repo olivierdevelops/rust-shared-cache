@@ -47,3 +47,18 @@ jobs:
           vhco version
           vhco validate .
           vhco sync .
+
+  # Experimental until macOS support lands (PROP-2026-0015 C-03): the result is
+  # reported but cannot fail the workflow. macOS is not a supported platform.
+  macos:
+    name: test (macOS, experimental)
+    runs-on: macos-latest
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup toolchain install 1.96.0 --profile minimal --no-self-update
+      - name: Test
+        run: cargo test

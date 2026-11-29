@@ -1,0 +1,47 @@
+name: Pages
+
+# PROP-2026-0015 C-05: the README and the user manual as a static site, built
+# by GitHub's own Jekyll action (nothing is installed locally).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble the site
+        run: |
+          mkdir -p site/docs
+          cp README.md site/index.md
+          cp -r docs/manuals site/docs/manuals
+          cp LICENSE LICENSE-MIT LICENSE-APACHE CHANGELOG.md site/
+          printf 'title: rust-shared-cache\ndescription: A shared Rust build cache for Cargo\ntheme: jekyll-theme-primer\nplugins: [jekyll-relative-links]\nrelative_links:\n  enabled: true\n' > site/_config.yml
+      - uses: actions/configure-pages@v5
+      - uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./site
+          destination: ./_site
+      - uses: actions/upload-pages-artifact@v3
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
