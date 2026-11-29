@@ -62,7 +62,7 @@ next_review_date: 2026-12-29
 
 # Release Notes — v0.5.3
 
-> **Status:** Draft. Phase 1 PASS; phase 2 (real-project figures, disk, cost, demo) pending. Not tagged.
+> **Status:** Draft. Phase 1 PASS; phase 2 PASS (D-01 found and fixed). Demo pending. Not tagged.
 > **Previous:** [REL-0.5.2](rel-0.5.2-release-notes.md) · **Plan:** PLAN-2026-0017
 > **Owner:** Oliver Luo
 
@@ -90,7 +90,7 @@ build script once.
 
 ## Tests
 
-305 passed, 0 failed (9 new). clippy and fmt clean. `vhco validate` and `vhco sync` green.
+306 passed, 0 failed (10 new). Phase 2 found D-01: a cached build script's own binary was not isolated. It was fixed before release, with test T-01b. clippy and fmt clean. `vhco validate` and `vhco sync` green.
 
 ## Validation
 
@@ -98,9 +98,17 @@ TEST-2026-0015 phase 1: PASS. Phase 2 pending.
 
 ## Measured Results
 
-Pending (TEST-2026-0015 T-05, T-06, T-08). Expected, from PROP-2026-0014's simulation: build-script runs on
-going back to A, bat 4 → 0, runcluster 5 → 0, xllm 1 → 0. Disk in a second checkout: bat 136 MB, runcluster
-174 MB, xllm 2 MB, fd 0.
+TEST-2026-0015, no-change build of checkout A after checkout B built:
+
+| Project | v0.5.2: crates / build scripts re-run / then B | v0.5.3 |
+|---|---|---|
+| bat | 7 / 4 / 3 | 3 / 0 / 0 |
+| runcluster | 45 / 5 / 3 | 39 / 0 / 0 |
+| xllm | 1 / 1 / 0 | 1 / 0 / 0 |
+| fd, mini-redis | 3, 1 / 0 / 0 | unchanged |
+
+Extra disk in the second checkout: bat 117 MB, runcluster 169 MB, xllm 1.8 MB, fd 0. Cost against v0.5.2:
+hits +0.43%, cold −0.45%.
 
 ## Manual
 
