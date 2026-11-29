@@ -3,7 +3,7 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
-## v0.5.2 — switching checkouts no longer rebuilds dependencies (unreleased)
+## v0.5.2 — switching checkouts no longer rebuilds dependencies (2026-11-29)
 
 - **Fixed:** a cache hit set the restored file's modification time to "now". The file is hard-linked
   into every checkout that uses it, so the next build in each other checkout recompiled the dependencies

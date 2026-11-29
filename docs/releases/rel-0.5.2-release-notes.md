@@ -2,10 +2,10 @@
 document_id: REL-0.5.2
 title: Release Notes — rust-shared-cache v0.5.2
 document_type: release
-status: draft
+status: released
 created_date: 2026-11-29
 last_updated: 2026-11-29
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -20,9 +20,9 @@ affected_versions:
   from: "0.5.1"
   to: "0.5.2"
 version: "0.5.2"
-git_tag: null
-commit_sha: null
-release_date: null
+git_tag: v0.5.2
+commit_sha: recorded after tagging
+release_date: 2026-11-29
 source_branch: master
 previous_version: "0.5.1 (tag v0.5.1)"
 applicable_environments:
@@ -61,7 +61,8 @@ next_review_date: 2026-12-29
 
 # Release Notes — v0.5.2
 
-> **Status:** Draft. Phase 1 PASS; phase 2: T-05 PARTIAL (bat), T-08 PASS. Demo pending. Not tagged.
+> **Status:** Released: annotated tag `v0.5.2`, on the owner's request ("tag it", 2026-11-29). Not pushed, not published. Installed after TEST-2026-0012 finishes measuring with v0.5.1.
+> Validation: phase 1 PASS; phase 2 T-05 PARTIAL (bat), T-08 PASS.
 > **Previous:** [REL-0.5.1](rel-0.5.1-release-notes.md) · **Plan:** PLAN-2026-0016
 > **Owner:** Oliver Luo
 
@@ -70,8 +71,8 @@ next_review_date: 2026-12-29
 | Field | Value |
 |---|---|
 | Version | 0.5.2 |
-| Git tag | not yet (on the owner's request) |
-| Commit | not yet |
+| Git tag | `v0.5.2` (annotated) |
+| Commit | recorded in the next commit |
 | Owner approval | PROP-2026-0013 r1 and USECASE-2026-0001 r6 (SC-18), 2026-11-29 |
 | Key schema | 7 (unchanged) |
 
@@ -157,7 +158,7 @@ lines Cargo prints.
 
 ## Release Verification Guide and Demo
 
-Pending: DEMO-2026-0008 (the alternation before and after, real output).
+[DEMO-2026-0008](../demos/demo-2026-0008-returning-to-a-checkout.md): two checkouts built A, B, A, B, A. v0.5.1: back to A compiles 10 units, B then 1. v0.5.2: 1, then 0.
 
 ## Manual
 
@@ -210,4 +211,5 @@ TEST-2026-0014, INC-2026-0007.
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-11-29 | Claude | Released: phase 2 figures, demo, tag |
 | 1 | 2026-11-29 | Claude | Draft after phase 1 |
