@@ -40,7 +40,7 @@ done
 git tag -l | xargs -r git tag -d >/dev/null
 
 export FILTER_BRANCH_SQUELCH_WARNING=1
-git filter-branch -q -f --prune-empty \
+git filter-branch -f --prune-empty \
   --env-filter "
     export GIT_AUTHOR_NAME='$NAME' GIT_AUTHOR_EMAIL='$EMAIL'
     export GIT_COMMITTER_NAME='$NAME' GIT_COMMITTER_EMAIL='$EMAIL'" \
