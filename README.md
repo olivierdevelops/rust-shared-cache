@@ -62,6 +62,7 @@ To see what is happening, run any build with `RUST_CACHE_VERBOSE=1`. Each depend
 | `cargo shared-cache disable` | Turn it off; the cache itself is kept |
 | `cargo shared-cache doctor` | Version, whether the wrapper is enabled, filesystem support, cache size, gc state |
 | `cargo shared-cache gc [--dry-run] [--max-size 30GB] [--older-than-days 90]` | Shrink the cache now (it also runs automatically) |
+| `cargo shared-cache trim [PATH]... [--dry-run] [--older-than-days 2] [--json]` | Remove superseded build outputs, old incremental data and old test scratch from target directories; the current build stays (it also runs automatically) |
 | `cargo shared-cache why <crate>` | Why a crate is stored in more than one variant |
 | `cargo shared-cache align` | Which differences between projects cost the most duplicate disk |
 | `cargo shared-cache stats` | What the cache has saved: entries reused by other projects, bytes restored instead of compiled, compile time avoided. Below that, duplication measured by `observe` |
@@ -77,7 +78,9 @@ Everything works without configuration. These environment variables change the d
 | `RUST_CACHE_VERBOSE=1` | Print `hit` / `miss` / `uncacheable (<reason>)` for every compilation |
 | `RUST_CACHE_MAX_SIZE=20GB` | Size limit for automatic and manual `gc` (default 30GB) |
 | `RUST_CACHE_MAX_AGE_DAYS=30` | Drop entries unused for this long (default 90; 0 disables) |
-| `RUST_CACHE_NO_AUTO_GC=1` | Never start `gc` automatically |
+| `RUST_CACHE_NO_AUTO_GC=1` | Never start `gc` (or `trim`) automatically |
+| `RUST_CACHE_NO_AUTO_TRIM=1` | Let the automatic `gc` leave target directories alone |
+| `RUST_CACHE_TRIM_AFTER_DAYS=7` | How long `trim` keeps replaced builds and test scratch nobody uses (default 2) |
 | `RUST_CACHE_READ_ONLY=1` | Use the cache but never add to it |
 | `RUST_CACHE_VERIFY=1` | Recompile every hit and compare bytes (slow; for checking the cache) |
 | `XDG_CACHE_HOME` | The cache lives in `$XDG_CACHE_HOME/rust-cache` (default `~/.cache/rust-cache`) |
@@ -92,6 +95,11 @@ once a day.
   90 days.
 - Entries still linked from a `target/` directory are not counted against the limit, because deleting
   them would free nothing.
+- The same run trims every `target/` directory the cache has served (v0.6.0). Cargo never deletes the
+  outputs of a build that a newer build replaced, or the scratch folders tests leave in `target/tmp`, so
+  a busy project's `target/` grows to tens of GB. `trim` removes those once nothing has used them for 2
+  days. The newest build of everything stays, so your current configuration never recompiles. It skips a
+  profile while Cargo is building in it.
 - The last run's report is in `~/.cache/rust-cache/gc/last-run.log`, and `doctor` shows when it ran.
 
 ## Safety

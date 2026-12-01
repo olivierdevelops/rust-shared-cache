@@ -17,6 +17,7 @@ pub mod policy;
 pub mod relocation;
 pub mod remap;
 pub mod setup;
+pub mod trim;
 
 pub use artifact::{
     ArtifactKind, ArtifactRef, ContentHash, FileIdentity, HashedArtifact, HashedFile,
@@ -53,4 +54,8 @@ pub use relocation::{AnchorError, PathFreeVerdict, RelocatedEnv};
 pub use remap::{RemapInput, RemapPlan, RemapRule, RemapStatus};
 pub use setup::{
     AutoGcStatus, ConfigError, DisableDecision, EnableDecision, WrapperStatus, WRAPPER_FILE_NAME,
+};
+pub use trim::{
+    AgedEntry, ProfileSnapshot, TargetCandidate, TargetSnapshot, TrimAction, TrimPlan, TrimReport,
+    TrimSelection, TrimTargetReport, UnitRecord,
 };

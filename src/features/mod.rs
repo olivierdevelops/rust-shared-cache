@@ -9,3 +9,4 @@ pub mod materialize;
 pub mod observe;
 pub mod roots;
 pub mod setup;
+pub mod trim;

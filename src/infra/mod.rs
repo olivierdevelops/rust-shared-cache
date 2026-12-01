@@ -25,6 +25,8 @@ pub mod rustc_flag_registry;
 pub mod source_digester;
 pub mod system_clock;
 pub mod target_dir_locator;
+pub mod target_dir_scanner;
+pub mod target_registry_fs;
 
 pub use auto_gc_state_fs::FsAutoGcState;
 pub use blake3_hasher::Blake3Hasher;
@@ -52,3 +54,5 @@ pub use rustc_flag_registry::RustcFlagRegistry;
 pub use source_digester::Blake3SourceDigester;
 pub use system_clock::SystemClock;
 pub use target_dir_locator::FsTargetDirLocator;
+pub use target_dir_scanner::FsTargetDirScanner;
+pub use target_registry_fs::FsTargetRegistry;

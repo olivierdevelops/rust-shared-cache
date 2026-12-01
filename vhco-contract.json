@@ -1548,6 +1548,224 @@
           "type": "String"
         }
       ]
+    },
+    {
+      "name": "TargetSnapshot",
+      "fields": [
+        {
+          "name": "target_dir",
+          "type": "String"
+        },
+        {
+          "name": "profiles",
+          "type": "Vec<ProfileSnapshot>"
+        },
+        {
+          "name": "tmp",
+          "type": "Vec<AgedEntry>"
+        },
+        {
+          "name": "tmp_locked",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "ProfileSnapshot",
+      "fields": [
+        {
+          "name": "dir",
+          "type": "String"
+        },
+        {
+          "name": "locked",
+          "type": "bool"
+        },
+        {
+          "name": "units",
+          "type": "Vec<UnitRecord>"
+        },
+        {
+          "name": "incremental",
+          "type": "Vec<AgedEntry>"
+        }
+      ]
+    },
+    {
+      "name": "UnitRecord",
+      "fields": [
+        {
+          "name": "package",
+          "type": "String"
+        },
+        {
+          "name": "kinds",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "hash",
+          "type": "String"
+        },
+        {
+          "name": "last_use",
+          "type": "i64"
+        },
+        {
+          "name": "paths",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "bytes",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "AgedEntry",
+      "fields": [
+        {
+          "name": "group",
+          "type": "String"
+        },
+        {
+          "name": "path",
+          "type": "String"
+        },
+        {
+          "name": "newest",
+          "type": "i64"
+        },
+        {
+          "name": "bytes",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "TrimPlan",
+      "fields": [
+        {
+          "name": "target_dir",
+          "type": "String"
+        },
+        {
+          "name": "actions",
+          "type": "Vec<TrimAction>"
+        },
+        {
+          "name": "skipped",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "freed_bytes",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "TrimAction",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "String"
+        },
+        {
+          "name": "path",
+          "type": "String"
+        },
+        {
+          "name": "bytes",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "TargetCandidate",
+      "fields": [
+        {
+          "name": "path",
+          "type": "String"
+        },
+        {
+          "name": "valid",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "TrimSelection",
+      "fields": [
+        {
+          "name": "targets",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "forget",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "invalid",
+          "type": "Vec<String>"
+        }
+      ]
+    },
+    {
+      "name": "TrimReport",
+      "fields": [
+        {
+          "name": "dry_run",
+          "type": "bool"
+        },
+        {
+          "name": "older_than_days",
+          "type": "u32"
+        },
+        {
+          "name": "targets",
+          "type": "Vec<TrimTargetReport>"
+        },
+        {
+          "name": "freed_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "forgotten",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "TrimTargetReport",
+      "fields": [
+        {
+          "name": "target_dir",
+          "type": "String"
+        },
+        {
+          "name": "units",
+          "type": "u32"
+        },
+        {
+          "name": "incremental",
+          "type": "u32"
+        },
+        {
+          "name": "tmp",
+          "type": "u32"
+        },
+        {
+          "name": "freed_bytes",
+          "type": "u64"
+        },
+        {
+          "name": "skipped",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "failed",
+          "type": "Vec<String>"
+        }
+      ]
     }
   ],
   "definition": {
@@ -3308,6 +3526,85 @@
             ]
           }
         ]
+      },
+      {
+        "name": "trim",
+        "label": "Target-directory trimming",
+        "about": "Inside Cargo target directories, remove what a newer build replaced and no build used for N days, plus old test scratch, so a project's target/ holds its current build and recent variants rather than every build ever made (PROP-2026-0016). The newest unit of every package and kind always stays.",
+        "use_cases": [
+          {
+            "name": "plan_trim",
+            "label": "Plan what to remove from one target directory",
+            "in": [
+              {
+                "name": "snapshot",
+                "type": "TargetSnapshot"
+              },
+              {
+                "name": "now",
+                "type": "i64"
+              },
+              {
+                "name": "older_than_secs",
+                "type": "i64"
+              }
+            ],
+            "out": "TrimPlan",
+            "needs": [],
+            "todos": [
+              {
+                "id": "keep-the-newest",
+                "todo": "in every group of units with the same package and kind set in one profile, the unit used last is never removed, however old, so the current configuration of an idle project still builds with nothing compiled"
+              },
+              {
+                "id": "age-by-last-use",
+                "todo": "any other unit is removed only when its last use (the latest access or modification time of its fingerprint files, which a fresh build reads) is more than N days old; a variant still in use stays"
+              },
+              {
+                "id": "incremental-by-crate",
+                "todo": "incremental directories are grouped by crate name; the newest stays and the others go once every session in them is more than N days old"
+              },
+              {
+                "id": "scratch-by-age",
+                "todo": "a target/tmp entry goes when nothing under it changed for N days"
+              },
+              {
+                "id": "skip-busy-profiles",
+                "todo": "a profile in which Cargo holds the build lock is skipped entirely, and target/tmp with it, because a running build or test may be using exactly those files"
+              },
+              {
+                "id": "honest-bytes",
+                "todo": "the plan frees only the bytes the snapshot counted, which are single-link files; a hard link shared with the cache frees nothing and is not claimed"
+              }
+            ]
+          },
+          {
+            "name": "select_trim_targets",
+            "label": "Choose which target directories to trim",
+            "in": [
+              {
+                "name": "requested",
+                "type": "Vec<TargetCandidate>"
+              },
+              {
+                "name": "recorded",
+                "type": "Vec<TargetCandidate>"
+              }
+            ],
+            "out": "TrimSelection",
+            "needs": [],
+            "todos": [
+              {
+                "id": "validate-before-removing",
+                "todo": "only a directory that validates as a Cargo target directory is ever trimmed; a requested path that does not is reported so the command can refuse before removing anything"
+              },
+              {
+                "id": "forget-vanished-records",
+                "todo": "without requested paths, every recorded target directory that still validates is trimmed, and records that no longer validate are forgotten so the registry does not grow with deleted projects"
+              }
+            ]
+          }
+        ]
       }
     ],
     "surfaces": [
@@ -3329,7 +3626,9 @@
           "observe.record_observation",
           "observe.summarize_machine",
           "setup.plan_disable",
-          "setup.plan_enable"
+          "setup.plan_enable",
+          "trim.plan_trim",
+          "trim.select_trim_targets"
         ]
       },
       {
@@ -3541,6 +3840,22 @@
       },
       {
         "name": "cargo_config_toml"
+      },
+      {
+        "name": "FsTargetDirScanner",
+        "about": "Reads a Cargo target directory under its build locks: profile directories, units by fingerprint hash, incremental directories, target/tmp entries, their last-use times and single-link bytes; removes a plan's paths without following symlinks; releases the locks."
+      },
+      {
+        "name": "FsTargetRegistry",
+        "about": "One file per target directory the wrapper has served, <cache>/targets/<16-hex BLAKE3 of the path>, holding the absolute path."
+      },
+      {
+        "name": "target_dir_scanner",
+        "about": "Reads a Cargo target directory under its profiles' build locks and removes a trim plan's paths without following symlinks."
+      },
+      {
+        "name": "target_registry_fs",
+        "about": "Persists the target directories the wrapper has served, one file each under targets/."
       }
     ]
   },
@@ -5536,6 +5851,106 @@
           "layer": "ours-elsewhere",
           "ref": "",
           "role": "an older install of this tool => Replace without --force"
+        }
+      ]
+    },
+    {
+      "action": "trim.plan_trim",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache trim"
+        }
+      ],
+      "input": [
+        {
+          "name": "snapshot",
+          "type": "TargetSnapshot"
+        },
+        {
+          "name": "now",
+          "type": "i64"
+        },
+        {
+          "name": "older_than_secs",
+          "type": "i64"
+        }
+      ],
+      "output": "TrimPlan",
+      "handling": [
+        {
+          "layer": "skip",
+          "ref": "profile.locked",
+          "role": "a busy profile is listed as skipped and nothing in it is planned",
+          "lane": "profile"
+        },
+        {
+          "layer": "group",
+          "ref": "package+kinds",
+          "role": "units of one package and kind set compete; the one used last stays"
+        },
+        {
+          "layer": "age",
+          "ref": "last_use",
+          "role": "an older variant goes only once unused for more than N days"
+        },
+        {
+          "layer": "bytes",
+          "ref": "first-path",
+          "role": "the unit's bytes ride on its first path (the fingerprint directory), so they count once"
+        },
+        {
+          "layer": "incremental",
+          "ref": "group",
+          "role": "per crate, the newest incremental directory stays"
+        },
+        {
+          "layer": "tmp",
+          "ref": "age",
+          "role": "skipped as a whole while any profile is busy"
+        },
+        {
+          "layer": "sort",
+          "ref": "path",
+          "role": "one action per path, in path order"
+        }
+      ]
+    },
+    {
+      "action": "trim.select_trim_targets",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache trim"
+        }
+      ],
+      "input": [
+        {
+          "name": "requested",
+          "type": "Vec<TargetCandidate>"
+        },
+        {
+          "name": "recorded",
+          "type": "Vec<TargetCandidate>"
+        }
+      ],
+      "output": "TrimSelection",
+      "handling": [
+        {
+          "layer": "requested",
+          "ref": "valid",
+          "role": "given paths: valid ones are trimmed, invalid ones refuse the run"
+        },
+        {
+          "layer": "recorded",
+          "ref": "valid",
+          "role": "no paths: recorded dirs that validate are trimmed, the rest forgotten"
         }
       ]
     }

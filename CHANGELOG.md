@@ -3,6 +3,22 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
+## v0.6.0 — target directories stop growing (2026-12-01)
+
+- **New: `cargo shared-cache trim`.** Cargo never removes the outputs of a build that a newer build
+  replaced, or the scratch folders tests leave in `target/tmp`. One project's `target/` had grown to
+  67 GiB, 38 GiB of it old test executables. `trim` removes, in each target directory, units another
+  unit of the same package and kind replaced and no build used for 2 days, older incremental data, and
+  `target/tmp` entries unchanged for 2 days. The newest build of everything stays, so the current
+  configuration does not recompile. On that project it would free 30.6 GiB.
+- **Automatic:** the wrapper records each target directory it serves, and the daily automatic `gc` trims
+  them all. `RUST_CACHE_NO_AUTO_TRIM=1` turns it off, `RUST_CACHE_TRIM_AFTER_DAYS` changes the 2 days,
+  and `doctor` shows an `auto trim` line.
+- Safe while building: a profile in which Cargo is building is skipped. Nothing outside a target
+  directory is touched, and symlinks are not followed.
+
+Details: PROP-2026-0016.
+
 ## v0.5.3 — going back to a checkout no longer re-runs build scripts (2026-11-29)
 
 - **Fixed:** after building checkout B, going back to A re-ran build scripts whose own dependencies have

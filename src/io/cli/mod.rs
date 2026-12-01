@@ -47,6 +47,26 @@ pub enum Command {
         #[arg(long)]
         auto: bool,
     },
+    /// Remove superseded build outputs, old incremental data and old test scratch from target directories.
+    ///
+    /// In each Cargo target directory: units that a newer unit of the same package and kind replaced
+    /// and that no build used for N days, older incremental directories, and target/tmp entries
+    /// unchanged for N days. The newest unit of everything stays. Without PATH, every target
+    /// directory the wrapper has served.
+    Trim {
+        /// Target directories, or project directories whose target/ is one.
+        #[arg(value_name = "PATH")]
+        paths: Vec<String>,
+        /// Days unused before something is removed (2-3650). Default: RUST_CACHE_TRIM_AFTER_DAYS, else 2.
+        #[arg(long)]
+        older_than_days: Option<i64>,
+        /// Print what would be removed without removing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Turn the cache on for every project: set build.rustc-wrapper in the user Cargo config.
     Enable {
         /// Replace a build.rustc-wrapper that names another program.
@@ -81,5 +101,5 @@ pub enum Command {
 pub use report_render::{
     human_bytes, parse_size, render_align, render_closure_deletion, render_disable, render_doctor,
     render_enable, render_gc, render_machine_summary, render_report, render_reuse_summary,
-    render_scrub, render_why,
+    render_scrub, render_trim, render_trim_status, render_why, trim_target_report,
 };

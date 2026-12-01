@@ -1,6 +1,6 @@
-# Manual — rust-shared-cache v0.5.3
+# Manual — rust-shared-cache v0.6.0
 
-**Version:** 0.5.3 (going back to a checkout no longer re-runs build scripts another checkout's build disturbed; v0.5.2: a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.6.0 (`trim` removes superseded build outputs, old incremental data and old test scratch from target directories, by hand and daily; v0.5.3: going back to a checkout no longer re-runs build scripts another checkout's build disturbed; v0.5.2: a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -49,6 +49,8 @@ switch: the wrapper then performs no cache I/O at all.
 | `RUST_CACHE_READ_ONLY=1` | Consume the cache but never write to it (for CI) |
 | `RUST_CACHE_DISABLE=1` | **Kill switch.** Bypass the cache entirely; behave as bare rustc. `doctor` shows `cache  DISABLED` |
 | `RUST_CACHE_NO_AUTO_GC=1` | Never start `gc` automatically (v0.4.0). Any non-empty value |
+| `RUST_CACHE_NO_AUTO_TRIM=1` | The automatic `gc` does not trim target directories (v0.6.0). Any non-empty value |
+| `RUST_CACHE_TRIM_AFTER_DAYS=<N>` | Days a replaced unit, an old incremental directory or a `target/tmp` entry must stay unused before `trim` removes it, 2–3650 (v0.6.0; default 2; an invalid value warns and uses 2) |
 | `RUST_CACHE_MAX_SIZE=<size>` | Default `--max-size` for automatic and manual `gc` (v0.4.0); e.g. `20GB`, `0` disables. Default `30GB`. An invalid value is reported as a `warning:` and ignored |
 | `RUST_CACHE_MAX_AGE_DAYS=<n>` | Default `--older-than-days` (v0.4.0); whole number ≥ 0, `0` disables. Default `90`. An invalid value is reported and ignored |
 | `RUST_CACHE_FAULT_INJECT=panic` | Test hook (v0.4.0): makes the wrapper panic so the fallback above can be tested. Any other value is ignored |
@@ -199,6 +201,66 @@ they store names only, and `gc` rewrites older records the same way (`--dry-run`
 values were never used, so nothing is rebuilt. The cache cannot remove values a crate compiled into its
 own artifacts, or the `# env-dep:` lines Cargo keeps in `target/**/*.d`.
 
+### Trimming target directories (v0.6.0)
+
+Cargo never removes old build outputs from a `target/` directory. Every change of features, flags or code
+builds a new *unit* (`deps/<name>-<hash>`) and leaves the old one; tests leave scratch folders in
+`target/tmp`. A project's `target/` grows until someone runs `cargo clean`, which also throws away the
+current build. `trim` removes only what has been replaced and left unused:
+
+```bash
+cargo shared-cache trim --dry-run           # every target dir the cache has served: what would go
+cargo shared-cache trim                     # remove it
+cargo shared-cache trim ~/code/app          # one project (its target/), or a target dir itself
+cargo shared-cache trim --older-than-days 7 # keep unused variants for a week
+cargo shared-cache trim --json              # machine-readable report
+```
+
+```
+~/code/app/target: removed 828 superseded units, 20 incremental dirs, 993 tmp entries (30.6 GiB freed on disk)
+~/code/lib/target: nothing to trim
+trim: freed 30.6 GiB in 2 target dirs (0 profiles skipped; units unused for 2 days)
+```
+
+What goes, in each profile directory (`debug`, `release`, `<triple>/debug`, …):
+
+| What | Removed when | Always kept |
+|---|---|---|
+| A unit (its `.fingerprint/<pkg>-<hash>`, `deps/*-<hash>*`, `examples/*-<hash>*`, `build/<pkg>-<hash>`) | another unit of the same package and kind exists, and no build used this one for N days | the unit of each package and kind used last, however old: the current configuration never recompiles |
+| `incremental/<crate>-<hash>` | another one of the same crate exists, and nothing in it changed for N days | the newest per crate |
+| an entry of `target/tmp` (`CARGO_TARGET_TMPDIR`) | nothing under it changed for N days | — |
+
+N is 2 days unless `--older-than-days` (2–3650) or `RUST_CACHE_TRIM_AFTER_DAYS` says otherwise.
+"Used" means a build looked at the unit: every build, even one that compiles nothing, reads each unit's
+fingerprint, which updates its access time (at most once a day on the usual `relatime` mounts). Files in
+the profile directory itself (`target/debug/app`), `doc/` and anything else are never touched, and
+symlinks are never followed.
+
+**While a build runs.** Before reading a profile, `trim` takes Cargo's build lock
+(`<profile>/.cargo-lock`) without waiting. If Cargo holds it, that profile and `target/tmp` are skipped
+(`skipped debug (build running)`) and retried next time. While `trim` holds the lock, a build that starts
+waits for it ("Blocking waiting for file lock"), usually for a second or two.
+
+**Automatic (on by default).** The wrapper records every target directory it serves
+(`<cache>/targets/`). The daily automatic `gc` then trims all of them and appends the report to
+`<cache>/gc/last-run.log`. `RUST_CACHE_NO_AUTO_TRIM=1` turns that off (`RUST_CACHE_NO_AUTO_GC=1` turns
+off both). `doctor` shows `auto trim  on, units unused for 2 days, <n> target dirs recorded`. Records of
+deleted directories are forgotten. The exit code is 0, 1 when a file could not be removed (listed as
+`failed to remove`), and 2 for a path that is not a target directory (nothing is removed then).
+
+**What it costs.** Switching back to a configuration unused for more than N days recompiles your own
+crates once; dependencies come back from the cache. On a mount with `noatime`, a build does not update
+access times, so "used" falls back to "built", and such a switch can cost a rebuild more often. A test
+run outside Cargo (from an IDE or a debugger) that keeps using a `target/tmp` entry older than N days can
+lose it.
+
+**Freed bytes** count only files with one link. A dependency's `.rlib` restored from the cache is a hard
+link to the cache's copy, so removing it frees nothing until `gc` drops the entry.
+
+**Smaller test binaries.** Most of a large test executable is debug information. If you do not debug
+your tests, `[profile.dev] debug = "line-tables-only"` (or `split-debuginfo = "unpacked"`) in the
+project's `Cargo.toml` shrinks every one of them. That is a project setting, not something `trim` does.
+
 ### Diagnosing
 
 ```bash
@@ -321,6 +383,15 @@ and v0.3.9 one more
 | `dep-info-unavailable` | this project's `.d` file could not be rendered or written (for example the output path contains `:`, `#`, `$`, a tab or a backslash, which dep-info cannot express); the wrapper compiled for real instead of restoring |
 | `module-layout-unverified` | see the table above |
 | `embeds-target-path` | (v0.3.9) the crate read a value naming the target directory (normally `OUT_DIR`) and a file to be stored contains the absolute target path, or could not be read; storing it would carry this project's path into another, so nothing is stored |
+
+### Upgrading to v0.6.0 — automatic trim starts
+
+Nothing to run. The cache key and entry format are unchanged. From the first build, the wrapper records
+the target directory, and the next daily `gc` trims it: units replaced and unused for 2 days, old
+incremental data and `target/tmp` entries older than 2 days go. Run `cargo shared-cache trim --dry-run`
+first to see what that will be, and set `RUST_CACHE_NO_AUTO_TRIM=1` to keep everything. Target
+directories built before the upgrade are trimmed once a build has run in them; `trim <path>` works on
+them at once. Older versions ignore `<cache>/targets/`.
 
 ### Upgrading to v0.5.3 — nothing to do
 

@@ -1,0 +1,365 @@
+use crate::domain::{
+    AgedEntry, ProfileSnapshot, TargetCandidate, TargetSnapshot, TrimPlan, UnitRecord,
+};
+use crate::features::trim::TargetDirScanner;
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File};
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::io::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// The signature line Cargo writes into `CACHEDIR.TAG` (the Cache Directory Tagging spec).
+const CACHEDIR_SIGNATURE: &str = "Signature: 8a477f597d28d172789f06886806bc55";
+/// Directories inside a target dir that are never searched for profile directories.
+const NOT_PROFILES: &[&str] = &[
+    ".fingerprint",
+    "deps",
+    "build",
+    "incremental",
+    "examples",
+    "tmp",
+    "doc",
+    ".git",
+];
+/// Files in a fingerprint directory that are not kind files.
+const NOT_KINDS: &[&str] = &["invoked.timestamp", "output", "stderr", "root-output"];
+
+// vhco:infra FsTargetDirScanner -- reads and trims a Cargo target directory under its build locks
+// vhco:file walk the target directory (profile directories at depth ≤ 3, fingerprints, deps, build, examples, incremental, tmp) without following symlinks; flock each <profile>/.cargo-lock; delete the planned paths
+// vhco:about A profile's build lock is taken with flock(LOCK_EX | LOCK_NB) before it is read and held until release, so Cargo cannot start in it meanwhile and a busy profile is never touched. Last use of a unit is the latest access or modification time of its fingerprint files, because a fresh build reads them (relatime refreshes daily). Bytes are allocated bytes of single-link files only (PROP-2026-0016 R2, R5, R9).
+pub struct FsTargetDirScanner {
+    cache_root: PathBuf,
+    locks: Mutex<HashMap<String, Vec<File>>>,
+}
+
+impl FsTargetDirScanner {
+    pub fn new(cache_root: &Path) -> Self {
+        Self {
+            cache_root: cache_root.to_path_buf(),
+            locks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Resolves a requested or recorded path: the directory itself when it is a Cargo
+    /// target directory, else its `target/` when that is one (R5).
+    pub fn candidate(&self, path: &str) -> TargetCandidate {
+        let given = Path::new(path);
+        let given = if given.is_absolute() {
+            given.to_path_buf()
+        } else {
+            std::env::current_dir().unwrap_or_default().join(given)
+        };
+        for dir in [given.clone(), given.join("target")] {
+            if let Some(resolved) = self.validate(&dir) {
+                return TargetCandidate {
+                    path: resolved,
+                    valid: true,
+                };
+            }
+        }
+        TargetCandidate {
+            path: path.to_string(),
+            valid: false,
+        }
+    }
+
+    fn validate(&self, dir: &Path) -> Option<String> {
+        let metadata = fs::symlink_metadata(dir).ok()?;
+        if !metadata.is_dir() {
+            return None;
+        }
+        let tagged = fs::read_to_string(dir.join("CACHEDIR.TAG"))
+            .map(|text| text.lines().next() == Some(CACHEDIR_SIGNATURE))
+            .unwrap_or(false);
+        if !tagged && !dir.join(".rustc_info.json").is_file() {
+            return None;
+        }
+        let resolved = fs::canonicalize(dir).ok()?;
+        let cache = fs::canonicalize(&self.cache_root).unwrap_or(self.cache_root.clone());
+        if resolved.starts_with(&cache) {
+            return None;
+        }
+        resolved.to_str().map(String::from)
+    }
+
+    /// Takes `<profile>/.cargo-lock` without waiting. `None` when Cargo holds it.
+    /// A profile with no lock file has nobody to exclude: free, nothing held.
+    fn try_lock(profile: &Path) -> Option<Option<File>> {
+        let Ok(file) = File::open(profile.join(".cargo-lock")) else {
+            return Some(None);
+        };
+        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if result == 0 {
+            Some(Some(file))
+        } else {
+            None
+        }
+    }
+}
+
+impl TargetDirScanner for FsTargetDirScanner {
+    fn snapshot(&self, target_dir: &str) -> TargetSnapshot {
+        let root = Path::new(target_dir);
+        let mut held = Vec::new();
+        let mut profiles = Vec::new();
+        for dir in profile_dirs(root) {
+            let dir_text = dir.to_string_lossy().into_owned();
+            match Self::try_lock(&dir) {
+                None => profiles.push(ProfileSnapshot {
+                    dir: dir_text,
+                    locked: true,
+                    ..ProfileSnapshot::default()
+                }),
+                Some(lock) => {
+                    held.extend(lock);
+                    profiles.push(ProfileSnapshot {
+                        units: units(&dir),
+                        incremental: incremental(&dir),
+                        dir: dir_text,
+                        locked: false,
+                    });
+                }
+            }
+        }
+        if let Ok(mut locks) = self.locks.lock() {
+            locks.insert(target_dir.to_string(), held);
+        }
+        let tmp_locked = profiles.iter().any(|profile| profile.locked);
+        let tmp = if tmp_locked {
+            Vec::new()
+        } else {
+            sorted_entries(&root.join("tmp"))
+                .into_iter()
+                .map(|path| {
+                    let (newest, bytes) = tree_stats(&path);
+                    AgedEntry {
+                        group: file_name(&path),
+                        path: path.to_string_lossy().into_owned(),
+                        newest,
+                        bytes,
+                    }
+                })
+                .collect()
+        };
+        TargetSnapshot {
+            target_dir: target_dir.to_string(),
+            profiles,
+            tmp,
+            tmp_locked,
+        }
+    }
+
+    fn remove(&self, plan: &TrimPlan) -> Vec<String> {
+        let root = Path::new(&plan.target_dir);
+        let mut failed = Vec::new();
+        for action in &plan.actions {
+            let path = Path::new(&action.path);
+            // invariant inside-the-target (R5) -- never act on a path outside the validated target directory, whatever the plan says
+            if !path.starts_with(root) || path == root {
+                failed.push(action.path.clone());
+                continue;
+            }
+            let result = match fs::symlink_metadata(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+                // remove_dir_all does not follow symlinks; a symlink is removed as a file.
+                Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
+                Ok(_) => fs::remove_file(path),
+            };
+            if result.is_err() {
+                failed.push(action.path.clone());
+            }
+        }
+        failed
+    }
+
+    fn release(&self, target_dir: &str) {
+        if let Ok(mut locks) = self.locks.lock() {
+            // Dropping the files releases the flocks.
+            locks.remove(target_dir);
+        }
+    }
+}
+
+/// Directories at depth ≤ 3 that hold `.fingerprint/`, without following symlinks.
+fn profile_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0u32)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut is_profile = false;
+        let mut children = Vec::new();
+        for entry in entries.flatten() {
+            if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == ".fingerprint" {
+                is_profile = true;
+            } else if !NOT_PROFILES.contains(&name.as_str()) {
+                children.push(entry.path());
+            }
+        }
+        if is_profile {
+            found.push(dir);
+        } else if depth < 3 {
+            stack.extend(children.into_iter().map(|child| (child, depth + 1)));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Every unit of a profile, from its fingerprint directories.
+fn units(profile: &Path) -> Vec<UnitRecord> {
+    let mut by_hash: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    for sub in ["deps", "examples"] {
+        for path in sorted_entries(&profile.join(sub)) {
+            if let Some(hash) = output_hash(&file_name(&path)) {
+                by_hash.entry(hash).or_default().push(path);
+            }
+        }
+    }
+    let mut units = Vec::new();
+    for fingerprint in sorted_entries(&profile.join(".fingerprint")) {
+        let is_dir = fs::symlink_metadata(&fingerprint)
+            .map(|metadata| metadata.is_dir())
+            .unwrap_or(false);
+        let name = file_name(&fingerprint);
+        let Some((package, hash)) = name.rsplit_once('-').filter(|(_, hash)| is_hash(hash)) else {
+            continue;
+        };
+        if !is_dir {
+            continue;
+        }
+        let mut kinds = Vec::new();
+        let mut last_use = fs::symlink_metadata(&fingerprint)
+            .map(|metadata| metadata.mtime())
+            .unwrap_or(0);
+        for file in sorted_entries(&fingerprint) {
+            let file_name = file_name(&file);
+            if let Ok(metadata) = fs::symlink_metadata(&file) {
+                last_use = last_use.max(metadata.atime()).max(metadata.mtime());
+            }
+            let is_kind = !file_name.ends_with(".json")
+                && !file_name.starts_with("dep-")
+                && !NOT_KINDS.contains(&file_name.as_str());
+            if is_kind {
+                kinds.push(file_name);
+            }
+        }
+        kinds.sort();
+        let mut paths = vec![fingerprint.clone()];
+        let build = profile.join("build").join(&name);
+        if fs::symlink_metadata(&build)
+            .map(|metadata| metadata.is_dir())
+            .unwrap_or(false)
+        {
+            paths.push(build);
+        }
+        paths.extend(by_hash.get(hash).cloned().unwrap_or_default());
+        let bytes = paths.iter().map(|path| tree_stats(path).1).sum();
+        units.push(UnitRecord {
+            package: package.to_string(),
+            kinds,
+            hash: hash.to_string(),
+            last_use,
+            paths: paths
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+            bytes,
+        });
+    }
+    units
+}
+
+/// Incremental directories, grouped by crate name; newest = latest session.
+fn incremental(profile: &Path) -> Vec<AgedEntry> {
+    let mut out = Vec::new();
+    for dir in sorted_entries(&profile.join("incremental")) {
+        let Ok(metadata) = fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if !metadata.is_dir() {
+            continue;
+        }
+        let name = file_name(&dir);
+        let group = name
+            .rsplit_once('-')
+            .map(|(crate_name, _)| crate_name.to_string())
+            .unwrap_or(name.clone());
+        let newest = sorted_entries(&dir)
+            .iter()
+            .filter_map(|session| fs::symlink_metadata(session).ok())
+            .map(|session| session.mtime())
+            .fold(metadata.mtime(), i64::max);
+        out.push(AgedEntry {
+            group,
+            path: dir.to_string_lossy().into_owned(),
+            newest,
+            bytes: tree_stats(&dir).1,
+        });
+    }
+    out
+}
+
+/// The 16-hex hash in an output name: `-<hash>` followed by `.` or the end.
+fn output_hash(name: &str) -> Option<String> {
+    name.match_indices('-').find_map(|(index, _)| {
+        let rest = &name[index + 1..];
+        let hash = rest.get(..16)?;
+        let after = rest.as_bytes().get(16);
+        (is_hash(hash) && matches!(after, None | Some(b'.'))).then(|| hash.to_string())
+    })
+}
+
+fn is_hash(text: &str) -> bool {
+    text.len() == 16
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Newest modification time and single-link allocated bytes under a path, without
+/// following symlinks.
+fn tree_stats(path: &Path) -> (i64, u64) {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return (0, 0);
+    };
+    let mut newest = metadata.mtime();
+    let mut bytes = 0u64;
+    if metadata.is_dir() {
+        for child in sorted_entries(path) {
+            let (time, size) = tree_stats(&child);
+            newest = newest.max(time);
+            bytes = bytes.saturating_add(size);
+        }
+    } else if metadata.nlink() == 1 {
+        bytes = metadata.blocks().saturating_mul(512);
+    }
+    (newest, bytes)
+}
+
+fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut paths: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for entry in entries.flatten() {
+        paths.insert(
+            entry.file_name().to_string_lossy().into_owned(),
+            entry.path(),
+        );
+    }
+    paths.into_values().collect()
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}

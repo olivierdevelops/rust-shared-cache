@@ -593,3 +593,101 @@ pub fn render_disable(
         DisableDecision::Foreign { .. } => String::new(),
     }
 }
+
+/// One target directory's result, from its plan and the paths that could not be
+/// removed (PROP-2026-0016 TYPE-03). A unit is counted by its fingerprint directory.
+pub fn trim_target_report(
+    plan: &crate::domain::TrimPlan,
+    failed: Vec<String>,
+) -> crate::domain::TrimTargetReport {
+    let count = |kind: &str| {
+        plan.actions
+            .iter()
+            .filter(|action| action.kind == kind)
+            .filter(|action| kind != "unit" || action.path.contains("/.fingerprint/"))
+            .count() as u32
+    };
+    let freed_bytes = plan
+        .actions
+        .iter()
+        .filter(|action| !failed.contains(&action.path))
+        .map(|action| action.bytes)
+        .sum();
+    crate::domain::TrimTargetReport {
+        target_dir: plan.target_dir.clone(),
+        units: count("unit"),
+        incremental: count("incremental"),
+        tmp: count("tmp"),
+        freed_bytes,
+        skipped: plan.skipped.clone(),
+        failed,
+    }
+}
+
+/// `trim`'s text report (PROP-2026-0016 CMD-01). `home` is shown as `~`.
+pub fn render_trim(report: &crate::domain::TrimReport, home: Option<&str>) -> String {
+    let show = |path: &str| match home {
+        Some(home) if !home.is_empty() && path.starts_with(home) => {
+            format!("~{}", &path[home.len()..])
+        }
+        _ => path.to_string(),
+    };
+    let mut out = String::new();
+    let mut skipped_profiles = 0usize;
+    for target in &report.targets {
+        let dir = show(&target.target_dir);
+        let removed = target.units + target.incremental + target.tmp;
+        if removed > 0 {
+            out.push_str(&format!(
+                "{dir}: {} {} superseded units, {} incremental dirs, {} tmp entries ({} freed on disk)\n",
+                if report.dry_run { "would remove" } else { "removed" },
+                target.units,
+                target.incremental,
+                target.tmp,
+                human_bytes(target.freed_bytes)
+            ));
+        } else if target.skipped.is_empty() && target.failed.is_empty() {
+            out.push_str(&format!("{dir}: nothing to trim\n"));
+        }
+        for skipped in &target.skipped {
+            if !skipped.ends_with("/tmp") {
+                skipped_profiles += 1;
+            }
+            let relative = skipped
+                .strip_prefix(&format!("{}/", target.target_dir))
+                .unwrap_or(skipped);
+            out.push_str(&format!("{dir}: skipped {relative} (build running)\n"));
+        }
+        for failed in &target.failed {
+            out.push_str(&format!("{dir}: failed to remove {}\n", show(failed)));
+        }
+    }
+    if report.targets.is_empty() {
+        out.push_str("trim: no target directories recorded yet\n");
+    } else {
+        out.push_str(&format!(
+            "trim: {} {} in {} target dirs ({} profiles skipped; units unused for {} days)\n",
+            if report.dry_run {
+                "would free"
+            } else {
+                "freed"
+            },
+            human_bytes(report.freed_bytes),
+            report.targets.len(),
+            skipped_profiles,
+            report.older_than_days
+        ));
+    }
+    out
+}
+
+/// `doctor`'s `auto trim` line (PROP-2026-0016 CMD-03). `off_reason` is the variable
+/// that turns it off, if any.
+pub fn render_trim_status(off_reason: Option<&str>, days: u32, recorded: usize) -> String {
+    match off_reason {
+        Some(variable) => format!("auto trim           off ({variable})\n"),
+        None => format!(
+            "auto trim           on, units unused for {days} days, {recorded} target dirs recorded\n"
+        ),
+    }
+}

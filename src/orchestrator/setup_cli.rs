@@ -6,7 +6,7 @@ use crate::infra::{
 use crate::io::cli::{render_machine_summary, render_report, Cli, Command};
 use std::path::{Path, PathBuf};
 
-// vhco:surface cli kind cli calls cache.resolve_policy, observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, invocation.plan_remap, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment, explain.summarize_reuse, setup.plan_enable, setup.plan_disable
+// vhco:surface cli kind cli calls cache.resolve_policy, observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, invocation.plan_remap, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment, explain.summarize_reuse, setup.plan_enable, setup.plan_disable, trim.plan_trim, trim.select_trim_targets
 // vhco:about The Cargo subcommand. Composition happens here and only here: adapters are built and passed into the pure use cases as ports.
 
 // vhco:trigger cli observe/collect_artifacts = cargo shared-cache observe
@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 // vhco:trigger cli explain/compare_variants = cargo shared-cache why serde
 // vhco:trigger cli explain/plan_alignment = cargo shared-cache align
 // vhco:trigger cli explain/summarize_reuse = cargo shared-cache stats
+// vhco:trigger cli trim/plan_trim = cargo shared-cache trim
+// vhco:trigger cli trim/select_trim_targets = cargo shared-cache trim
 pub fn run(cli: Cli) -> Result<i32, ObserveError> {
     match cli.command {
         Command::Observe { path, cargo_args } => observe_project(Path::new(&path), &cargo_args),
@@ -56,6 +58,12 @@ pub fn run(cli: Cli) -> Result<i32, ObserveError> {
             limit,
         } => Ok(run_why(&crate_name, json, limit)),
         Command::Align { json, min_variants } => Ok(run_align(json, min_variants)),
+        Command::Trim {
+            paths,
+            older_than_days,
+            dry_run,
+            json,
+        } => Ok(run_trim(&paths, older_than_days, dry_run, json)),
     }
 }
 
@@ -228,6 +236,18 @@ fn run_gc(
                 text.push('\n');
             }
             text.push_str(&gc_once(false, max_bytes, days));
+            // PROP-2026-0016 C-03: then trim every recorded target directory.
+            if !env_set("RUST_CACHE_NO_AUTO_TRIM") {
+                let mut trim_warnings = Vec::new();
+                let days = trim_days(None, &mut trim_warnings).unwrap_or(DEFAULT_TRIM_DAYS);
+                for warning in trim_warnings {
+                    text.push_str(&warning);
+                    text.push('\n');
+                }
+                if let Ok(report) = trim_once(&[], days, false) {
+                    text.push_str(&crate::io::cli::render_trim(&report, home().as_deref()));
+                }
+            }
             text
         }
         Err(error) => format!("error: {error}\n"),
@@ -315,6 +335,157 @@ fn gc_once(dry_run: bool, max_bytes: u64, older_than_days: i64) -> String {
         ));
     }
     out
+}
+
+/// `trim` (PROP-2026-0016 CMD-01): exit 2 on invalid input, 1 when a removal
+/// failed, else 0.
+fn run_trim(paths: &[String], older_than_days: Option<i64>, dry_run: bool, json: bool) -> i32 {
+    let mut warnings = Vec::new();
+    let days = match trim_days(older_than_days, &mut warnings) {
+        Ok(days) => days,
+        Err(error) => {
+            eprintln!("{error}");
+            return 2;
+        }
+    };
+    for warning in warnings {
+        eprintln!("{warning}");
+    }
+    let report = match trim_once(paths, days, dry_run) {
+        Ok(report) => report,
+        Err(invalid) => {
+            for path in invalid {
+                eprintln!(
+                    "error: {path} is not a Cargo target directory and has no target/ that is"
+                );
+            }
+            return 2;
+        }
+    };
+    if json {
+        println!("{}", serde_json::to_string(&report).unwrap_or_default());
+    } else {
+        print!(
+            "{}",
+            crate::io::cli::render_trim(&report, home().as_deref())
+        );
+    }
+    if report
+        .targets
+        .iter()
+        .any(|target| !target.failed.is_empty())
+    {
+        1
+    } else {
+        0
+    }
+}
+
+const DEFAULT_TRIM_DAYS: u32 = 2;
+
+/// N for trim: the flag, else RUST_CACHE_TRIM_AFTER_DAYS, else 2 (PROP-2026-0016 IO-03).
+fn trim_days(flag: Option<i64>, warnings: &mut Vec<String>) -> Result<u32, String> {
+    let in_range = |days: i64| (2..=3650).contains(&days);
+    if let Some(days) = flag {
+        return if in_range(days) {
+            Ok(days as u32)
+        } else {
+            Err("error: --older-than-days must be between 2 and 3650".to_string())
+        };
+    }
+    match std::env::var("RUST_CACHE_TRIM_AFTER_DAYS") {
+        Ok(value) if !value.is_empty() => match value.trim().parse::<i64>() {
+            Ok(days) if in_range(days) => Ok(days as u32),
+            _ => {
+                warnings.push(format!(
+                    "warning: ignoring invalid RUST_CACHE_TRIM_AFTER_DAYS \"{value}\""
+                ));
+                Ok(DEFAULT_TRIM_DAYS)
+            }
+        },
+        _ => Ok(DEFAULT_TRIM_DAYS),
+    }
+}
+
+/// One trim over the given paths, or every recorded target directory. `Err` holds
+/// the requested paths that are not target directories; nothing is removed then.
+fn trim_once(
+    paths: &[String],
+    days: u32,
+    dry_run: bool,
+) -> Result<crate::domain::TrimReport, Vec<String>> {
+    use crate::features::trim::{plan_trim, select_trim_targets, TargetDirScanner, TargetRegistry};
+    use crate::infra::{FsTargetDirScanner, FsTargetRegistry};
+    let root = BundleStoreFs::default_root();
+    let scanner = FsTargetDirScanner::new(&root);
+    let registry = FsTargetRegistry::new(&root);
+    let candidates = |list: &[String]| -> Vec<crate::domain::TargetCandidate> {
+        list.iter().map(|path| scanner.candidate(path)).collect()
+    };
+    let requested = candidates(paths);
+    let recorded = if paths.is_empty() {
+        candidates(&registry.list())
+    } else {
+        Vec::new()
+    };
+    let selection = select_trim_targets(&requested, &recorded);
+    if !selection.invalid.is_empty() {
+        return Err(selection.invalid);
+    }
+    let mut forgotten = 0u32;
+    if !dry_run {
+        for path in &selection.forget {
+            if registry.forget(path) {
+                forgotten += 1;
+            }
+        }
+    }
+    let now = SystemClock.now_unix_public();
+    let older_than_secs = i64::from(days) * 86_400;
+    let mut targets = Vec::new();
+    for target in &selection.targets {
+        let snapshot = scanner.snapshot(target);
+        let plan = plan_trim(&snapshot, now, older_than_secs);
+        let failed = if dry_run {
+            Vec::new()
+        } else {
+            scanner.remove(&plan)
+        };
+        scanner.release(target);
+        targets.push(crate::io::cli::trim_target_report(&plan, failed));
+    }
+    Ok(crate::domain::TrimReport {
+        dry_run,
+        older_than_days: days,
+        freed_bytes: targets.iter().map(|target| target.freed_bytes).sum(),
+        targets,
+        forgotten,
+    })
+}
+
+/// `doctor`'s `auto trim` line (PROP-2026-0016 CMD-03).
+fn trim_status_line() -> String {
+    use crate::features::trim::TargetRegistry;
+    let off = if env_set("RUST_CACHE_NO_AUTO_GC") {
+        Some("RUST_CACHE_NO_AUTO_GC")
+    } else if env_set("RUST_CACHE_NO_AUTO_TRIM") {
+        Some("RUST_CACHE_NO_AUTO_TRIM")
+    } else {
+        None
+    };
+    let days = trim_days(None, &mut Vec::new()).unwrap_or(DEFAULT_TRIM_DAYS);
+    let recorded = crate::infra::FsTargetRegistry::new(&BundleStoreFs::default_root())
+        .list()
+        .len();
+    crate::io::cli::render_trim_status(off, days, recorded)
+}
+
+fn env_set(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+fn home() -> Option<String> {
+    std::env::var("HOME").ok().filter(|home| !home.is_empty())
 }
 
 /// The wrapper binary installed beside this executable.
@@ -516,28 +687,36 @@ fn run_doctor() {
     let capabilities = FsCapabilityProbe.capabilities(&root, &target);
     let strategy = choose_strategy(&capabilities, crate::domain::Strategy::Auto);
     let entries = FsEntryStore::new(root.clone()).entries();
-    print!(
-        "{}",
-        crate::io::cli::render_doctor(&crate::domain::DoctorReport {
-            // Counted only, never rewritten, by doctor (PROP-2026-0008 C-03).
-            closures: crate::features::closure::ClosureScrubber::scrub(
-                &crate::infra::FsClosureStore::new(root.clone()),
-                true,
-            ),
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            wrapper: wrapper_status(),
-            auto_gc: auto_gc_status(),
-            disabled: std::env::var_os("RUST_CACHE_DISABLE").is_some(),
-            ..diagnose_cache(
-                &root,
-                &capabilities,
-                strategy,
-                &entries,
-                &crate::features::cache::resolve_policy(&super::setup_wrapper::policy_overrides()),
-                &doctor_remap_plan(),
-            )
-        })
-    );
+    let doctor = crate::io::cli::render_doctor(&crate::domain::DoctorReport {
+        // Counted only, never rewritten, by doctor (PROP-2026-0008 C-03).
+        closures: crate::features::closure::ClosureScrubber::scrub(
+            &crate::infra::FsClosureStore::new(root.clone()),
+            true,
+        ),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        wrapper: wrapper_status(),
+        auto_gc: auto_gc_status(),
+        disabled: std::env::var_os("RUST_CACHE_DISABLE").is_some(),
+        ..diagnose_cache(
+            &root,
+            &capabilities,
+            strategy,
+            &entries,
+            &crate::features::cache::resolve_policy(&super::setup_wrapper::policy_overrides()),
+            &doctor_remap_plan(),
+        )
+    });
+    // The trim line goes right after the auto gc line (PROP-2026-0016 CMD-03).
+    let trim_line = trim_status_line();
+    match doctor.find("auto gc ") {
+        Some(start) => {
+            let end = doctor[start..]
+                .find('\n')
+                .map_or(doctor.len(), |i| start + i + 1);
+            print!("{}{}{}", &doctor[..end], trim_line, &doctor[end..]);
+        }
+        None => print!("{doctor}{trim_line}"),
+    }
 
     let db_path = ObservationDb::default_path();
     println!("observation store   {}", db_path.display());

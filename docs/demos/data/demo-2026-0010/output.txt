@@ -1,0 +1,18 @@
+### build and test both configurations
+configuration 1 units: 3; after configuration 2: 6
+### configuration 1 and the test scratch are left unused for 3 days
+target/: 38M
+$ cargo shared-cache trim --dry-run app
+<tmp>/app/target: would remove 3 superseded units, 0 incremental dirs, 1 tmp entries (14.8 MiB freed on disk)
+trim: would free 14.8 MiB in 1 target dirs (0 profiles skipped; units unused for 2 days)
+[exit 0]
+$ cargo shared-cache trim app
+<tmp>/app/target: removed 3 superseded units, 0 incremental dirs, 1 tmp entries (14.8 MiB freed on disk)
+trim: freed 14.8 MiB in 1 target dirs (0 profiles skipped; units unused for 2 days)
+[exit 0]
+target/: 24M
+### configuration 2 (in use) builds with 0 packages compiled
+### configuration 1 rebuilds with 1 package compiled (the project; anyhow comes from the cache)
+$ cargo shared-cache doctor   (the auto lines; automatic gc left on for this one)
+auto gc             never run, limits 27.9 GiB / 90 days
+auto trim           on, units unused for 2 days, 1 target dirs recorded

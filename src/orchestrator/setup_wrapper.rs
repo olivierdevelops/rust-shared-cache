@@ -448,6 +448,12 @@ fn plan_remap_for(
         .as_ref()
         .and_then(|_| FsTargetDirLocator.locate(&parsed.out_dir))
         .and_then(|dir| dir.to_str().map(String::from));
+    // PROP-2026-0016 C-02: remember the target directory for trim; a stat once
+    // recorded. Never fails a build.
+    if let Some(dir) = &target_dir {
+        use crate::features::trim::TargetRegistry;
+        crate::infra::FsTargetRegistry::new(&BundleStoreFs::default_root()).record(dir);
+    }
     invocation::plan_remap(&crate::domain::RemapInput {
         cacheable: true,
         caller_remapped: args
