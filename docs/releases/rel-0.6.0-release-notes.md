@@ -109,6 +109,8 @@ build refreshes every unit kind's fingerprint access time) was run first, as the
 |---|---|
 | pyrunctr, `trim --dry-run` (read-only) | would free **30.6 GiB** of 67 GiB: 828 superseded units, 20 incremental dirs, 993 tmp entries; model 32.6 GiB; scan 1.1 s |
 | cost vs v0.5.3, interleaved (`ab060.sh`) | all-hit n=30, median 361 → 360 ms, median paired −0.13%; cold n=20, median paired −0.12%; same hits (21/21) |
+| cost vs v0.5.3, autobench (`rsc-build-cost`, v0.6.0 first, 3 repeats) | all-hit n=45, 337 → 339 ms, median paired +0.88%; cold n=24, +0.05%; equal CPU time; 69/69 builds with the expected hits per version |
+| trim end to end, autobench (`rsc-trim`) | 10/10 runs: 3 units and 1 tmp entry removed, dry run = real run, 0 packages compiled afterwards |
 
 ## Release Verification Guide and Demo
 
