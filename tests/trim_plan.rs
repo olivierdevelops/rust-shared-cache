@@ -308,3 +308,58 @@ fn candidates_validate() {
         "a target dir inside the cache root is refused"
     );
 }
+
+// vhco:test trim.select_trim_targets -- PROP-2026-0018 T-03 (INC-2026-0008 D-1): a directory with only the standard CACHEDIR.TAG (as uv and virtualenv write into every venv) is not a Cargo target directory, and its old tmp/ is left alone
+#[test]
+fn venv_like_dir_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let venv = dir.path().join(".venv");
+    fs::create_dir_all(venv.join("tmp/old")).unwrap();
+    fs::write(
+        venv.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by uv.\n",
+    )
+    .unwrap();
+    write(&venv.join("tmp/old/data"), 10);
+    age(&venv.join("tmp/old"), 10);
+    let scanner = FsTargetDirScanner::new(&dir.path().join("cache"));
+    let candidate = scanner.candidate(venv.to_str().unwrap());
+    assert!(!candidate.valid, "a venv validated as a target dir");
+    assert!(venv.join("tmp/old/data").exists());
+}
+
+// vhco:test trim.plan_trim -- PROP-2026-0018 T-04 (INC-2026-0008 D-2): a target directory nested inside another is not read as part of the outer one, so its bytes are never counted twice
+#[test]
+fn nested_target_counted_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let outer = fake_target(dir.path(), &outside);
+    // A second project's target dir inside the first one (as pyfast/target/pyrock-tests/target).
+    let inner_root = outer.join("tests-project");
+    let inner_outside = dir.path().join("outside2");
+    fs::create_dir_all(&inner_outside).unwrap();
+    let inner = fake_target(&inner_root, &inner_outside);
+    fs::write(inner.join(".rustc_info.json"), "{}").unwrap();
+    let scanner = FsTargetDirScanner::new(&dir.path().join("cache"));
+    let outer_snap = scanner.snapshot(outer.to_str().unwrap());
+    scanner.release(outer.to_str().unwrap());
+    let inner_text = inner.to_string_lossy().into_owned();
+    let profiles: Vec<&str> = outer_snap.profiles.iter().map(|p| p.dir.as_str()).collect();
+    assert!(
+        profiles.iter().all(|p| !p.starts_with(&inner_text)),
+        "outer snapshot reads the nested target: {profiles:?}"
+    );
+    let outer_plan = plan_trim(&outer_snap, now_real(), 2 * DAY);
+    let inner_snap = scanner.snapshot(&inner_text);
+    scanner.release(&inner_text);
+    let inner_plan = plan_trim(&inner_snap, now_real(), 2 * DAY);
+    assert!(outer_plan
+        .actions
+        .iter()
+        .all(|a| !a.path.starts_with(&inner_text)));
+    assert!(
+        !inner_plan.actions.is_empty(),
+        "the nested dir is trimmed on its own"
+    );
+}

@@ -16,6 +16,9 @@ Every release of rust-shared-cache, newest first. Each version has a full releas
   and `doctor` shows an `auto trim` line.
 - Safe while building: a profile in which Cargo is building is skipped. Nothing outside a target
   directory is touched, and symlinks are not followed.
+  Only directories Cargo marked count (`.rustc_info.json` or a profile with `.fingerprint/`); a
+  `CACHEDIR.TAG` alone, as Python venvs carry, is refused, and nested target directories are trimmed on
+  their own (INC-2026-0008).
 
 Details: PROP-2026-0016.
 

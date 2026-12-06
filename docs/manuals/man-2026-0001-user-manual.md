@@ -236,6 +236,11 @@ fingerprint, which updates its access time (at most once a day on the usual `rel
 the profile directory itself (`target/debug/app`), `doc/` and anything else are never touched, and
 symlinks are never followed.
 
+**Which directories count.** A path is trimmed only if Cargo marked it: it holds `.rustc_info.json`, or a
+profile directory with `.fingerprint/`. A `CACHEDIR.TAG` alone is not enough, because other tools (uv,
+virtualenv) write the same tag. Anything else is refused with exit 2. A target directory nested inside
+another one (a test project's own `target/`) is trimmed on its own, never as part of the outer one.
+
 **While a build runs.** Before reading a profile, `trim` takes Cargo's build lock
 (`<profile>/.cargo-lock`) without waiting. If Cargo holds it, that profile and `target/tmp` are skipped
 (`skipped debug (build running)`) and retried next time. While `trim` holds the lock, a build that starts

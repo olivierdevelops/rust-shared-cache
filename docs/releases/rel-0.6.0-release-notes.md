@@ -94,9 +94,17 @@ everything. Older versions ignore `<cache>/targets/`.
   daily automatic `gc` trims them all and appends the report to `gc/last-run.log`.
   `RUST_CACHE_NO_AUTO_TRIM`, `RUST_CACHE_TRIM_AFTER_DAYS`, and a `doctor` line `auto trim`.
 
+## Fixed Before Release
+
+- **INC-2026-0008** (found 2026-12-06, before the tag): trim accepted any directory with the standard
+  `CACHEDIR.TAG`, which Python venvs also carry, and counted a target directory nested inside another
+  twice in its report. A target must now carry Cargo's own marks (`.rustc_info.json` or a profile
+  directory with `.fingerprint/`), and nested target directories are trimmed on their own
+  (PROP-2026-0018 C-01).
+
 ## Tests
 
-319 passed, 0 failed (13 new). fmt and clippy clean; `vhco validate` and `vhco sync` green.
+321 passed, 0 failed (15 new, including T-03/T-04 of PROP-2026-0018). fmt and clippy clean; `vhco validate` and `vhco sync` green.
 
 ## Validation
 

@@ -9,8 +9,6 @@ use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// The signature line Cargo writes into `CACHEDIR.TAG` (the Cache Directory Tagging spec).
-const CACHEDIR_SIGNATURE: &str = "Signature: 8a477f597d28d172789f06886806bc55";
 /// Directories inside a target dir that are never searched for profile directories.
 const NOT_PROFILES: &[&str] = &[
     ".fingerprint",
@@ -69,10 +67,11 @@ impl FsTargetDirScanner {
         if !metadata.is_dir() {
             return None;
         }
-        let tagged = fs::read_to_string(dir.join("CACHEDIR.TAG"))
-            .map(|text| text.lines().next() == Some(CACHEDIR_SIGNATURE))
-            .unwrap_or(false);
-        if !tagged && !dir.join(".rustc_info.json").is_file() {
+        // invariant cargo-owned (PROP-2026-0018 R1, INC-2026-0008) -- the standard CACHEDIR.TAG
+        // signature is not Cargo's: uv and virtualenv write it into every venv. Only Cargo's own
+        // marks count: the .rustc_info.json it writes into every target directory it uses, or a
+        // profile directory holding .fingerprint/.
+        if !dir.join(".rustc_info.json").is_file() && profile_dirs(dir).is_empty() {
             return None;
         }
         let resolved = fs::canonicalize(dir).ok()?;
@@ -182,7 +181,10 @@ impl TargetDirScanner for FsTargetDirScanner {
     }
 }
 
-/// Directories at depth ≤ 3 that hold `.fingerprint/`, without following symlinks.
+/// Directories at depth ≤ 3 that hold `.fingerprint/`, without following symlinks. A nested
+/// directory that is a target directory of its own (it holds `.rustc_info.json` or a
+/// `CACHEDIR.TAG`) is not entered: it is trimmed on its own, so its bytes count once
+/// (PROP-2026-0018 R2, INC-2026-0008).
 fn profile_dirs(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 0u32)];
@@ -199,7 +201,7 @@ fn profile_dirs(root: &Path) -> Vec<PathBuf> {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name == ".fingerprint" {
                 is_profile = true;
-            } else if !NOT_PROFILES.contains(&name.as_str()) {
+            } else if !NOT_PROFILES.contains(&name.as_str()) && !is_own_target(&entry.path()) {
                 children.push(entry.path());
             }
         }
@@ -211,6 +213,12 @@ fn profile_dirs(root: &Path) -> Vec<PathBuf> {
     }
     found.sort();
     found
+}
+
+/// A directory below a target directory that Cargo (or another tool) marked as a cache root
+/// of its own.
+fn is_own_target(dir: &Path) -> bool {
+    dir.join(".rustc_info.json").is_file() || dir.join("CACHEDIR.TAG").is_file()
 }
 
 /// Every unit of a profile, from its fingerprint directories.
