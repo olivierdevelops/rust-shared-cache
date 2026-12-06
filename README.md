@@ -19,25 +19,29 @@ there.
 
 ## What to expect
 
-Measured on ten public Rust projects (ripgrep, fd, bat, mdbook, just, tokei, hyperfine, mini-redis)
-with rustc 1.96 on Linux, debug builds, against stock Cargo and sccache 0.17
-(TEST-2026-0008):
+Measured on eight public Rust projects in ten checkouts (ripgrep 15.0.0 and 15.2.0, fd, bat 0.25.0 and
+0.26.1, hyperfine, just, tokei, mdbook, mini-redis), rustc 1.96 on Linux, debug builds, against stock
+Cargo and sccache 0.17. Two autobench runs of v0.6.1 on 2026-12-06, one in each tool order, on a busy
+shared machine (load 4–18); the speed-ups are the mean of the two runs, with each run's value in brackets
+(TEST-2026-0018):
 
-| Situation | Stock Cargo | rust-shared-cache | sccache |
+| Situation (all ten checkouts) | Stock Cargo | rust-shared-cache | sccache |
 |---|---:|---:|---:|
-| First build of all ten (empty cache) | 102.6 s | 104.4 s (+2%) | 138.1 s (+35%) |
-| Rebuild after `cargo clean` | 104.5 s | **58.7 s (1.8×)** | 54.0 s (1.9×) |
-| Same projects built in a new location | 104.5 s | **59.3 s (1.8×)** | 149.2 s (0.7×) |
-| Disk for two copies of all ten | ≈ 9.3 GiB | **5.8 GiB** | 10.9 GiB |
+| First build, empty cache | 299 s | 283 s (1.06× [1.02–1.11]) | 407 s (0.73× [0.67–0.80]) |
+| Rebuild after `cargo clean` | 323 s | **134 s (2.4× [2.0–3.0])** | 123 s (2.6× [2.6–2.7]) |
+| Same projects built in a new location | 328 s | **139 s (2.4× [2.0–2.9])** | 418 s (0.78× [0.77–0.79]) |
+| Disk for two copies of all ten | 9.27 GiB | **6.70 GiB** | 10.89 GiB |
 
-These are from one run. A repeat at the same machine speed agreed within 3%, and the hit counts
-were identical in all six runs.
+Every build succeeded (186 per tool). The disk figures were identical in both runs. In the new location,
+rust-shared-cache restored 1,090 of 1,097 dependency compiles (sccache 74 of 1,697).
 
 - **Faster rebuilds.** The speedup depends on how much of your build is Rust dependencies. Build
-  scripts, C code compiled by build scripts, linking and your own crates are not cached.
+  scripts, C code compiled by build scripts, linking and your own crates are not cached, which is why
+  sccache is slightly faster after `cargo clean`: it also caches the C.
 - **A new location keeps working.** A second checkout or worktree reuses the first one's dependencies.
-  sccache's keys include the path, so it does not.
-- **Less disk.** Each extra copy of a project costs a fraction of a full `target/`.
+  sccache's keys include the path, so it compiles everything again.
+- **Less disk.** Each extra copy of a project costs a fraction of a full `target/`, and `trim` keeps
+  each `target/` from growing (on one busy project here it would free 41 GiB).
 
 ## Quick start
 

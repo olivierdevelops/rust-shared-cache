@@ -1,0 +1,20 @@
+$ cargo shared-cache doctor | head -2
+version             rust-shared-cache 0.6.1
+wrapper             enabled in ~/.cargo/config.toml
+[pipeline exit 141; no panic text]
+$ cargo shared-cache doctor | grep "access times"
+access times        updated
+
+### a directory with only the standard CACHEDIR.TAG (as uv writes into every venv)
+$ cargo shared-cache trim venv
+error: venv is not a Cargo target directory and has no target/ that is
+[exit 2; venv/tmp/old still there: yes]
+
+### a trim that cannot remove a file
+$ cargo shared-cache trim app
+<tmp>/app/target: removed 1 superseded units, 0 incremental dirs, 0 tmp entries (28.0 KiB freed on disk)
+<tmp>/app/target: failed to remove <tmp>/app/target/debug/deps/app-0de6ff922030442b.d: Permission denied (os error 13)
+<tmp>/app/target: failed to remove <tmp>/app/target/debug/deps/libapp-0de6ff922030442b.rlib: Permission denied (os error 13)
+<tmp>/app/target: failed to remove <tmp>/app/target/debug/deps/libapp-0de6ff922030442b.rmeta: Permission denied (os error 13)
+trim: freed 28.0 KiB in 1 target dirs (0 profiles skipped; units unused for 2 days)
+[exit 1]

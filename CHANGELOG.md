@@ -3,6 +3,18 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
+## v0.6.1 — maintenance: install, figures, clearer diagnostics (2026-12-06)
+
+- **README:** install instructions that work (from source; the crate is not on crates.io yet); figures
+  re-measured on v0.6.1 with eight projects in ten checkouts: rebuild after `cargo clean` 2.4×, a new
+  location 2.4× (sccache 0.78×), two copies 6.70 GiB against 9.27 (stock) and 10.89 (sccache); a
+  comparison with sccache and with one shared `CARGO_TARGET_DIR`.
+- `cargo shared-cache … | head` ends quietly instead of panicking on the closed pipe.
+- trim says why it could not remove a file (`failed to remove <path>: <reason>`; JSON `failures`).
+- `doctor` shows whether the filesystem updates access times, which trim uses to tell what is in use.
+
+Details: PROP-2026-0018.
+
 ## v0.6.0 — target directories stop growing (2026-12-01)
 
 - **New: `cargo shared-cache trim`.** Cargo never removes the outputs of a build that a newer build

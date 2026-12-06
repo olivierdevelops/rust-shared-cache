@@ -1,6 +1,6 @@
-# Manual — rust-shared-cache v0.6.0
+# Manual — rust-shared-cache v0.6.1
 
-**Version:** 0.6.0 (`trim` removes superseded build outputs, old incremental data and old test scratch from target directories, by hand and daily; v0.5.3: going back to a checkout no longer re-runs build scripts another checkout's build disturbed; v0.5.2: a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.6.1 (`doctor` shows whether access times are updated; trim says why a file could not be removed; no panic in a closed pipe; v0.6.0: `trim` removes superseded build outputs, old incremental data and old test scratch from target directories, by hand and daily; v0.5.3: going back to a checkout no longer re-runs build scripts another checkout's build disturbed; v0.5.2: a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -251,11 +251,14 @@ waits for it ("Blocking waiting for file lock"), usually for a second or two.
 `<cache>/gc/last-run.log`. `RUST_CACHE_NO_AUTO_TRIM=1` turns that off (`RUST_CACHE_NO_AUTO_GC=1` turns
 off both). `doctor` shows `auto trim  on, units unused for 2 days, <n> target dirs recorded`. Records of
 deleted directories are forgotten. The exit code is 0, 1 when a file could not be removed (listed as
-`failed to remove`), and 2 for a path that is not a target directory (nothing is removed then).
+`failed to remove <path>: <reason>`, since v0.6.1; `--json` lists them under `failures` with `path` and
+`error`), and 2 for a path that is not a target directory (nothing is removed then).
 
 **What it costs.** Switching back to a configuration unused for more than N days recompiles your own
 crates once; dependencies come back from the cache. On a mount with `noatime`, a build does not update
-access times, so "used" falls back to "built", and such a switch can cost a rebuild more often. A test
+access times, so "used" falls back to "built", and such a switch can cost a rebuild more often.
+`doctor` says which applies (v0.6.1): `access times        updated`, or `not updated (noatime) — trim
+judges use by build time`, for the filesystem of the current project's `target/` (else the cache's). A test
 run outside Cargo (from an IDE or a debugger) that keeps using a `target/tmp` entry older than N days can
 lose it.
 
@@ -388,6 +391,11 @@ and v0.3.9 one more
 | `dep-info-unavailable` | this project's `.d` file could not be rendered or written (for example the output path contains `:`, `#`, `$`, a tab or a backslash, which dep-info cannot express); the wrapper compiled for real instead of restoring |
 | `module-layout-unverified` | see the table above |
 | `embeds-target-path` | (v0.3.9) the crate read a value naming the target directory (normally `OUT_DIR`) and a file to be stored contains the absolute target path, or could not be read; storing it would carry this project's path into another, so nothing is stored |
+
+### Upgrading to v0.6.1 — nothing to do
+
+No change to the cache or to what trim removes. `trim --json` gains a `failures` list (the existing
+`failed` list of paths is unchanged), and `doctor` gains an `access times` line.
 
 ### Upgrading to v0.6.0 — automatic trim starts
 
