@@ -2,7 +2,7 @@
 document_id: REL-0.6.0
 title: Release Notes — rust-shared-cache v0.6.0
 document_type: release
-status: draft
+status: released
 created_date: 2026-12-01
 last_updated: 2026-12-01
 document_revision: 1
@@ -22,9 +22,9 @@ affected_versions:
   from: "0.5.3"
   to: "0.6.0"
 version: "0.6.0"
-git_tag: v0.6.0 (not yet created)
-commit_sha: pending
-release_date: pending
+git_tag: v0.6.0
+commit_sha: 74fab76b27f525aa0ed070282de13d477e98731b
+release_date: 2026-12-06
 source_branch: master
 previous_version: "0.5.3 (tag v0.5.3)"
 applicable_environments:
@@ -63,7 +63,7 @@ next_review_date: 2026-12-31
 
 # Release Notes — v0.6.0
 
-> **Status:** Draft. Ready to tag on the owner's request; not tagged, not installed, not pushed.
+> **Status:** Released: annotated tag `v0.6.0` on `74fab76`, on the owner's request ("tag both and install with auto trim on", 2026-12-06). Not installed on its own (v0.6.1 was installed); not pushed.
 > **Previous:** [REL-0.5.3](rel-0.5.3-release-notes.md) · **Plan:** PLAN-2026-0019
 > **Owner:** Oliver Luo
 
@@ -72,7 +72,7 @@ next_review_date: 2026-12-31
 | Field | Value |
 |---|---|
 | Version | 0.6.0 |
-| Git tag | `v0.6.0` (annotated), pending |
+| Git tag | `v0.6.0` (annotated) on `74fab76` (includes the INC-2026-0008 fix) |
 | Owner approval | PROP-2026-0016 r2, 2026-12-01 |
 | Key schema | 7 (unchanged) |
 
