@@ -1,6 +1,5 @@
 use crate::features::closure::DepInfoWriter;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -52,10 +51,9 @@ fn create_scratch(parent: &Path) -> Result<(PathBuf, std::fs::File), String> {
     for _ in 0..MAX_ATTEMPTS {
         let counter = next_counter()?;
         let scratch = parent.join(format!(".rust-cache-depinfo-{pid}-{counter}.tmp"));
-        match std::fs::OpenOptions::new()
+        match crate::infra::platform::private(&mut std::fs::OpenOptions::new())
             .write(true)
             .create_new(true)
-            .mode(0o600)
             .open(&scratch)
         {
             Ok(file) => return Ok((scratch, file)),

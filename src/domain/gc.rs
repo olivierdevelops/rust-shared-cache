@@ -51,7 +51,7 @@ pub struct GcReport {
     pub dry_run: bool,
 }
 
-// vhco:domain DoctorReport { cache_dir: PathBuf; capabilities: FsCapabilities; strategy: Strategy; entry_count: usize; total_bytes: u64; reclaimable_bytes: u64; policy: PolicyResolution; remap: RemapPlan; warnings: Vec<String>; closures: ScrubReport; version: String; wrapper: WrapperStatus; auto_gc: AutoGcStatus; disabled: bool }
+// vhco:domain DoctorReport { cache_dir: PathBuf; capabilities: FsCapabilities; strategy: Strategy; entry_count: usize; total_bytes: u64; reclaimable_bytes: u64; policy: PolicyResolution; remap: RemapPlan; warnings: Vec<String>; closures: ScrubReport; version: String; wrapper: WrapperStatus; auto_gc: AutoGcStatus; disabled: bool; platform: String }
 // vhco:about The facts that decide whether the cache can work: what the filesystem supports, what was chosen, and what the user should know about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoctorReport {
@@ -77,4 +77,6 @@ pub struct DoctorReport {
     pub auto_gc: super::setup::AutoGcStatus,
     /// `RUST_CACHE_DISABLE` is set: builds bypass the cache.
     pub disabled: bool,
+    /// `<os> <arch>` (PROP-2026-0017 CMD-01).
+    pub platform: String,
 }

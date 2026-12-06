@@ -32,13 +32,17 @@ impl Strategy {
     }
 }
 
-// vhco:domain FsCapabilities { same_device: bool; hardlink: bool; reflink: bool }
+// vhco:domain FsCapabilities { same_device: bool; hardlink: bool; reflink: bool; clonefile: bool }
 // vhco:about What the filesystem between the cache and a project can actually do. Probed, never assumed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsCapabilities {
     pub same_device: bool,
     pub hardlink: bool,
     pub reflink: bool,
+    /// The reflink is the platform's native clone and preferred over a hard link (macOS
+    /// `clonefile` on APFS; PROP-2026-0017 C-03). Always false on Linux.
+    #[serde(default)]
+    pub clonefile: bool,
 }
 
 impl FsCapabilities {
@@ -48,6 +52,7 @@ impl FsCapabilities {
             same_device: false,
             hardlink: false,
             reflink: false,
+            clonefile: false,
         }
     }
 }

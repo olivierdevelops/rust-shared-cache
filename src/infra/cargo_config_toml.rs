@@ -1,7 +1,6 @@
 use crate::domain::ConfigError;
 use crate::features::setup::CargoConfig;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const KEY: &str = "rustc-wrapper";
@@ -24,7 +23,7 @@ impl TomlCargoConfig {
         let home = std::env::var_os("CARGO_HOME")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
+            .or_else(|| crate::infra::platform::home().map(|home| home.join(".cargo")))
             .unwrap_or_else(|| PathBuf::from(".cargo"));
         let modern = home.join("config.toml");
         let legacy = home.join("config");
@@ -66,15 +65,15 @@ impl TomlCargoConfig {
         let scratch = self.scratch_path();
         let _ = std::fs::remove_file(&scratch);
         let written = (|| -> std::io::Result<()> {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(mode)
-                .open(&scratch)?;
+            let mut file =
+                crate::infra::platform::with_mode(&mut std::fs::OpenOptions::new(), mode)
+                    .write(true)
+                    .create_new(true)
+                    .open(&scratch)?;
             file.write_all(text.as_bytes())?;
             file.sync_all()?;
             // `mode` above is filtered by the umask; set it exactly.
-            std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(mode))?;
+            crate::infra::platform::set_mode(&scratch, mode);
             std::fs::rename(&scratch, &self.path)
         })();
         written.map_err(|error| {
@@ -142,7 +141,7 @@ impl CargoConfig for TomlCargoConfig {
         let mut mode = 0o644;
         if existed {
             mode = std::fs::metadata(&self.path)
-                .map(|m| m.permissions().mode() & 0o7777)
+                .map(|m| crate::infra::platform::file_facts(&m).mode)
                 .unwrap_or(0o644);
             std::fs::copy(&self.path, self.backup_path())
                 .map_err(|error| ConfigError::Io(format!("could not back up: {error}")))?;

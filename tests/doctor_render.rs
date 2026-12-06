@@ -11,6 +11,7 @@ fn report() -> DoctorReport {
             same_device: true,
             hardlink: true,
             reflink: false,
+            clonefile: false,
         },
         strategy: Strategy::Hardlink,
         entry_count: 812,
@@ -28,6 +29,7 @@ fn report() -> DoctorReport {
         wrapper: rust_shared_cache::domain::WrapperStatus::NotEnabled,
         auto_gc: rust_shared_cache::domain::AutoGcStatus::Off,
         disabled: false,
+        platform: String::new(),
     }
 }
 

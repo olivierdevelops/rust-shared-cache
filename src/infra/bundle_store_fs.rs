@@ -29,11 +29,8 @@ impl BundleStoreFs {
     }
 
     pub fn default_root() -> PathBuf {
-        let base = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-            .unwrap_or_else(|| PathBuf::from("."));
-        base.join("rust-cache")
+        // PROP-2026-0017 R10: XDG_CACHE_HOME, else ~/.cache (Linux) or ~/Library/Caches (macOS).
+        crate::infra::platform::cache_base().join("rust-cache")
     }
 
     /// Two-character fanout, as Git uses: a single directory holding hundreds of
@@ -417,8 +414,7 @@ fn system_time_from_ns(ns: i128) -> Option<std::time::SystemTime> {
 
 #[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+    let _ = crate::infra::platform::set_mode(path, mode);
 }
 
 #[cfg(not(unix))]

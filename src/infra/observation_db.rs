@@ -38,11 +38,9 @@ impl ObservationDb {
 
     /// Default location, platform-appropriate per the specification's §10.
     pub fn default_path() -> PathBuf {
-        let base = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-            .unwrap_or_else(|| PathBuf::from("."));
-        base.join("rust-cache").join("observations.sqlite")
+        crate::infra::platform::cache_base()
+            .join("rust-cache")
+            .join("observations.sqlite")
     }
 }
 

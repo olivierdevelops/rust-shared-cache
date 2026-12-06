@@ -216,6 +216,9 @@ pub fn render_doctor(report: &DoctorReport) -> String {
         "version             rust-shared-cache {}\n",
         report.version
     ));
+    if !report.platform.is_empty() {
+        out.push_str(&format!("platform            {}\n", report.platform));
+    }
     let wrapper = match &report.wrapper {
         WrapperStatus::EnabledInFile { path } => format!("enabled in {}", path.display()),
         WrapperStatus::EnabledByEnv { value } => format!("enabled by RUSTC_WRAPPER={value}"),
@@ -269,8 +272,16 @@ pub fn render_doctor(report: &DoctorReport) -> String {
         report.cache_dir.display()
     ));
     out.push_str(&format!(
-        "filesystem          same-device={} hardlink={} reflink={}\n",
-        report.capabilities.same_device, report.capabilities.hardlink, report.capabilities.reflink
+        "filesystem          same-device={} hardlink={} reflink={}{}\n",
+        report.capabilities.same_device,
+        report.capabilities.hardlink,
+        report.capabilities.reflink,
+        // PROP-2026-0017 CMD-01: shown where it applies (macOS).
+        if report.capabilities.clonefile {
+            " clonefile=true"
+        } else {
+            ""
+        }
     ));
     out.push_str(&format!(
         "materialization     {}\n",

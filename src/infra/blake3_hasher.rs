@@ -39,10 +39,10 @@ impl ContentHasher for Blake3Hasher {
 
 #[cfg(unix)]
 fn file_identity(metadata: &std::fs::Metadata) -> FileIdentity {
-    use std::os::unix::fs::MetadataExt;
+    let facts = crate::infra::platform::file_facts(metadata);
     FileIdentity {
-        device: metadata.dev(),
-        inode: metadata.ino(),
+        device: facts.device,
+        inode: facts.file_id,
     }
 }
 

@@ -280,12 +280,17 @@ fn gc_once(dry_run: bool, max_bytes: u64, older_than_days: i64) -> String {
     // build cannot pin an entry forever — the failure mode a reference count
     // would have had.
     let registry = FsRootRegistry::new(&BundleStoreFs::default_root());
-    let live = ProcLiveness.live_pids();
-    let pinned: Vec<crate::domain::BuildKey> =
-        filter_live_roots(&RootRegistry::list(&registry), &live)
-            .into_iter()
-            .map(crate::domain::BuildKey::new)
-            .collect();
+    // PROP-2026-0017 C-04: each root's owner is asked directly; no /proc listing.
+    let roots = RootRegistry::list(&registry);
+    let live: Vec<u32> = roots
+        .iter()
+        .map(|root| root.pid)
+        .filter(|&pid| ProcLiveness.is_alive(pid))
+        .collect();
+    let pinned: Vec<crate::domain::BuildKey> = filter_live_roots(&roots, &live)
+        .into_iter()
+        .map(crate::domain::BuildKey::new)
+        .collect();
     let reachable = mark_reachable(&entries, &pinned);
     let now = SystemClock.now_unix_public();
     let older_than_secs = older_than_days.saturating_mul(86_400);
@@ -485,18 +490,17 @@ fn env_set(name: &str) -> bool {
 }
 
 fn home() -> Option<String> {
-    std::env::var("HOME").ok().filter(|home| !home.is_empty())
+    crate::infra::platform::home().and_then(|home| home.to_str().map(String::from))
 }
 
 /// The wrapper binary installed beside this executable.
 fn installed_wrapper() -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     let path = std::env::current_exe()
         .ok()?
         .parent()?
         .join(crate::domain::WRAPPER_FILE_NAME);
     let metadata = std::fs::metadata(&path).ok()?;
-    (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0).then_some(path)
+    crate::infra::platform::is_executable(&metadata).then_some(path)
 }
 
 /// IO-01 precedence note: Cargo lets these override the config file.
@@ -696,6 +700,7 @@ fn run_doctor() {
         version: env!("CARGO_PKG_VERSION").to_string(),
         wrapper: wrapper_status(),
         auto_gc: auto_gc_status(),
+        platform: crate::infra::platform::description(),
         disabled: std::env::var_os("RUST_CACHE_DISABLE").is_some(),
         ..diagnose_cache(
             &root,

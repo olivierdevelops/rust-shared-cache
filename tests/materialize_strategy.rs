@@ -11,6 +11,7 @@ fn caps(same_device: bool, hardlink: bool, reflink: bool) -> FsCapabilities {
         same_device,
         hardlink,
         reflink,
+        clonefile: false,
     }
 }
 

@@ -2,7 +2,6 @@ use crate::domain::{BuildKey, Consumer, ExplainedEntry, Explanation, Manifest};
 use crate::features::explain::ExplainStore;
 use crate::infra::entry_store::directory_usage;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -210,10 +209,9 @@ fn publish(dir: &Path, stem: &str, destination: &Path, text: &str) -> bool {
     for _ in 0..MAX_ATTEMPTS {
         let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
         let scratch = dir.join(format!("{stem}-{pid}-{counter}.tmp"));
-        let file = std::fs::OpenOptions::new()
+        let file = crate::infra::platform::private(&mut std::fs::OpenOptions::new())
             .write(true)
             .create_new(true)
-            .mode(0o600)
             .open(&scratch);
         let mut file = match file {
             Ok(file) => file,

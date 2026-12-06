@@ -2,10 +2,9 @@ use crate::domain::{
     AgedEntry, ProfileSnapshot, TargetCandidate, TargetSnapshot, TrimFailure, TrimPlan, UnitRecord,
 };
 use crate::features::trim::TargetDirScanner;
+use crate::infra::platform;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -88,11 +87,11 @@ impl FsTargetDirScanner {
         let Ok(file) = File::open(profile.join(".cargo-lock")) else {
             return Some(None);
         };
-        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if result == 0 {
-            Some(Some(file))
-        } else {
-            None
+        // std's lock is Cargo's own mechanism on every platform (flock on Unix, LockFileEx on
+        // Windows), so Cargo and trim exclude each other (PROP-2026-0017 C-02).
+        match file.try_lock() {
+            Ok(()) => Some(Some(file)),
+            Err(_) => None,
         }
     }
 }
@@ -251,12 +250,13 @@ fn units(profile: &Path) -> Vec<UnitRecord> {
         }
         let mut kinds = Vec::new();
         let mut last_use = fs::symlink_metadata(&fingerprint)
-            .map(|metadata| metadata.mtime())
+            .map(|metadata| platform::file_facts(&metadata).modified_s)
             .unwrap_or(0);
         for file in sorted_entries(&fingerprint) {
             let file_name = file_name(&file);
             if let Ok(metadata) = fs::symlink_metadata(&file) {
-                last_use = last_use.max(metadata.atime()).max(metadata.mtime());
+                let facts = platform::file_facts(&metadata);
+                last_use = last_use.max(facts.accessed_s).max(facts.modified_s);
             }
             let is_kind = !file_name.ends_with(".json")
                 && !file_name.starts_with("dep-")
@@ -309,8 +309,8 @@ fn incremental(profile: &Path) -> Vec<AgedEntry> {
         let newest = sorted_entries(&dir)
             .iter()
             .filter_map(|session| fs::symlink_metadata(session).ok())
-            .map(|session| session.mtime())
-            .fold(metadata.mtime(), i64::max);
+            .map(|session| platform::file_facts(&session).modified_s)
+            .fold(platform::file_facts(&metadata).modified_s, i64::max);
         out.push(AgedEntry {
             group,
             path: dir.to_string_lossy().into_owned(),
@@ -344,7 +344,8 @@ fn tree_stats(path: &Path) -> (i64, u64) {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return (0, 0);
     };
-    let mut newest = metadata.mtime();
+    let facts = platform::file_facts(&metadata);
+    let mut newest = facts.modified_s;
     let mut bytes = 0u64;
     if metadata.is_dir() {
         for child in sorted_entries(path) {
@@ -352,8 +353,8 @@ fn tree_stats(path: &Path) -> (i64, u64) {
             newest = newest.max(time);
             bytes = bytes.saturating_add(size);
         }
-    } else if metadata.nlink() == 1 {
-        bytes = metadata.blocks().saturating_mul(512);
+    } else if facts.links == 1 {
+        bytes = facts.allocated;
     }
     (newest, bytes)
 }

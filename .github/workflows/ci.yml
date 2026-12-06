@@ -14,7 +14,7 @@ jobs:
       matrix:
         # The pinned toolchain (rust-toolchain.toml), the latest stable, and the
         # declared minimum (Cargo.toml `rust-version`, PROP-2026-0009 D-1).
-        toolchain: ["1.96.0", stable, "1.85"]
+        toolchain: ["1.96.0", stable, "1.89"]
     env:
       # Overrides rust-toolchain.toml for the matrix entry.
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
@@ -48,7 +48,7 @@ jobs:
           vhco validate .
           vhco sync .
 
-  # Experimental until macOS support lands (PROP-2026-0015 C-03): the result is
+  # Experimental until macOS support passes its gate (PROP-2026-0015 C-03, PROP-2026-0017 phase A; then required): the result is
   # reported but cannot fail the workflow. macOS is not a supported platform.
   macos:
     name: test (macOS, experimental)
@@ -60,5 +60,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install toolchain
         run: rustup toolchain install 1.96.0 --profile minimal --no-self-update
+      - name: Lint
+        run: |
+          rustup component add clippy --toolchain 1.96.0
+          cargo clippy --all-targets -- -D warnings
       - name: Test
-        run: cargo test
+        run: cargo test --no-fail-fast
+      # PROP-2026-0017 phase A gate: E-01 (debug info of restored crates) and E-02 (APFS access times).
+      - name: macOS experiments (E-01, E-02)
+        run: |
+          cargo build --release --locked
+          scripts/ci/macos-experiments.sh target/release

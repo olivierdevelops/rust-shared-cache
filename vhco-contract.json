@@ -239,6 +239,10 @@
         {
           "name": "disabled",
           "type": "bool"
+        },
+        {
+          "name": "platform",
+          "type": "String"
         }
       ]
     },
@@ -412,6 +416,10 @@
         },
         {
           "name": "reflink",
+          "type": "bool"
+        },
+        {
+          "name": "clonefile",
           "type": "bool"
         }
       ]
@@ -3025,6 +3033,10 @@
                 "todo": "when the user names a strategy, use it if the filesystem can support it, because an explicit choice is usually made to work around a tool that cannot cope with the default"
               },
               {
+                "id": "prefer-native-clone",
+                "todo": "where the platform's copy-on-write clone is native and probed to work (macOS clonefile on APFS), clone before hard-linking: it costs no blocks either, and each checkout gets its own file, so file times never travel between checkouts through a shared inode (INC-2026-0007)"
+              },
+              {
                 "id": "prefer-hardlink",
                 "todo": "in automatic mode prefer a hard link when the cache and the target directory sit on one device, since it consumes no additional blocks at all"
               },
@@ -3873,6 +3885,10 @@
       {
         "name": "target_registry_fs",
         "about": "Persists the target directories the wrapper has served, one file each under targets/."
+      },
+      {
+        "name": "platform",
+        "about": "Every operating-system call of the adapters, one implementation per platform: process liveness, hostname, file facts, private files, permissions, detached processes, copy-on-write clones, cache and home directories, access-time support (PROP-2026-0017 C-01)."
       }
     ]
   },

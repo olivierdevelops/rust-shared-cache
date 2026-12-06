@@ -1,6 +1,5 @@
 use crate::features::gc::AutoGcState;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 /// A lock older than this belongs to a gc that died; it is taken over.
@@ -29,10 +28,9 @@ impl FsAutoGcState {
     }
 
     fn create_lock(&self) -> bool {
-        let file = std::fs::OpenOptions::new()
+        let file = crate::infra::platform::private(&mut std::fs::OpenOptions::new())
             .write(true)
             .create_new(true)
-            .mode(0o600)
             .open(self.lock_path());
         match file {
             Ok(mut file) => {
@@ -63,11 +61,10 @@ impl AutoGcState for FsAutoGcState {
         if std::fs::create_dir_all(&self.dir).is_err() {
             return false;
         }
-        let file = std::fs::OpenOptions::new()
+        let file = crate::infra::platform::private(&mut std::fs::OpenOptions::new())
             .write(true)
             .create(true)
             .truncate(false)
-            .mode(0o600)
             .open(self.stamp_path());
         let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now.max(0) as u64);
         file.and_then(|file| file.set_modified(when)).is_ok()
@@ -98,10 +95,9 @@ impl AutoGcState for FsAutoGcState {
         }
         let path = self.dir.join("last-run.log");
         let _ = std::fs::remove_file(&path);
-        std::fs::OpenOptions::new()
+        crate::infra::platform::private(&mut std::fs::OpenOptions::new())
             .write(true)
             .create_new(true)
-            .mode(0o600)
             .open(&path)
             .and_then(|mut file| file.write_all(text.as_bytes()))
             .is_ok()

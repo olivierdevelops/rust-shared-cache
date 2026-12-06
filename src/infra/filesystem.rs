@@ -38,34 +38,9 @@ impl FsLinker for FsMaterializer {
     }
 }
 
-#[cfg(target_os = "linux")]
+/// A copy-on-write clone through the platform (Linux `FICLONE`, macOS `clonefile`).
 fn reflink_impl(source: &Path, destination: &Path) -> bool {
-    use std::os::fd::AsRawFd;
-
-    // FICLONE asks the filesystem to share the source's extents copy-on-write.
-    // btrfs and XFS support it; ext4 returns EOPNOTSUPP, which is why the
-    // caller must always be able to fall back.
-    const FICLONE: libc::c_ulong = 0x4004_9409;
-
-    let Ok(input) = std::fs::File::open(source) else {
-        return false;
-    };
-    let Ok(output) = std::fs::File::create(destination) else {
-        return false;
-    };
-    let result = unsafe { libc::ioctl(output.as_raw_fd(), FICLONE, input.as_raw_fd()) };
-    if result != 0 {
-        let _ = std::fs::remove_file(destination);
-        return false;
-    }
-    true
-}
-
-#[cfg(not(target_os = "linux"))]
-fn reflink_impl(_source: &Path, _destination: &Path) -> bool {
-    // macOS clonefile and Windows block cloning are not wired up yet; the copy
-    // fallback keeps materialization correct everywhere in the meantime.
-    false
+    super::platform::clone_file(source, destination)
 }
 
 // vhco:infra FsCapabilityProbe -- discovers what the filesystem can do
@@ -107,6 +82,9 @@ impl FsProbe for FsCapabilityProbe {
             same_device,
             hardlink,
             reflink,
+            // PROP-2026-0017 C-03: where the clone is the platform's native copy-on-write
+            // (macOS APFS), it is preferred over a hard link.
+            clonefile: reflink && super::platform::prefer_clone(),
         }
     }
 }
@@ -122,32 +100,8 @@ fn probe_suffix() -> String {
     )
 }
 
-#[cfg(unix)]
 fn device_of(path: &Path) -> Option<u64> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| m.dev())
-}
-
-#[cfg(not(unix))]
-fn device_of(_path: &Path) -> Option<u64> {
-    None
-}
-
-/// Whether the filesystem holding `path` updates access times, which trim uses to tell a
-/// unit still in use (PROP-2026-0018 C-05). `None` when it cannot be told.
-#[cfg(target_os = "linux")]
-pub fn access_times_maintained(path: &Path) -> Option<bool> {
-    use std::os::unix::ffi::OsStrExt;
-    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c_path.as_ptr(), &mut stats) } != 0 {
-        return None;
-    }
-    Some(stats.f_flag & libc::ST_NOATIME == 0)
-}
-
-/// Not determined outside Linux yet (PROP-2026-0017 covers macOS and Windows).
-#[cfg(not(target_os = "linux"))]
-pub fn access_times_maintained(_path: &Path) -> Option<bool> {
-    None
+    std::fs::metadata(path)
+        .ok()
+        .map(|metadata| super::platform::file_facts(&metadata).device)
 }

@@ -48,12 +48,7 @@ impl FileLockManager {
     }
 
     fn hostname() -> String {
-        std::env::var("HOSTNAME")
-            .ok()
-            .or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok())
-            .map(|name| name.trim().to_string())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "unknown".to_string())
+        crate::infra::platform::hostname()
     }
 
     fn record(&self) -> LockRecord {
@@ -110,7 +105,12 @@ impl FileLockManager {
         let Ok(record) = serde_json::from_str::<LockRecord>(&text) else {
             return true;
         };
-        let live = ProcLiveness.live_pids();
+        // PROP-2026-0017 C-04: ask about the owner directly; macOS has no /proc to list.
+        let live: Vec<u32> = if ProcLiveness.is_alive(record.pid) {
+            vec![record.pid]
+        } else {
+            Vec::new()
+        };
         matches!(
             reclaim_stale(
                 &record,

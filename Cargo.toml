@@ -2,8 +2,8 @@
 name = "rust-shared-cache"
 version = "0.6.1"
 edition = "2021"
-# Lowest rustc on which `cargo test` passes (PROP-2026-0009 D-1; 1.80 fails on edition-2024 dependencies).
-rust-version = "1.85"
+# Lowest rustc supported: 1.89 for std file locks (PROP-2026-0017 C-02); was 1.85 (PROP-2026-0009 D-1).
+rust-version = "1.89"
 description = "Compile each Rust dependency once per machine: a rustc wrapper that shares compiled dependencies across projects, checkouts and worktrees by hard link"
 license = "MIT OR Apache-2.0"
 readme = "README.md"

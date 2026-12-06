@@ -73,5 +73,6 @@ pub fn diagnose_cache(
         wrapper: crate::domain::WrapperStatus::default(),
         auto_gc: crate::domain::AutoGcStatus::default(),
         disabled: false,
+        platform: String::new(),
     }
 }

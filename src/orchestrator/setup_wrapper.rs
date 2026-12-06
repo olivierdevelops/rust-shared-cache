@@ -511,7 +511,6 @@ fn now_unix_secs() -> i64 {
 /// it is due (PROP-2026-0009 C-04, IO-11). Never waits, never fails a build.
 fn maybe_start_auto_gc() {
     use crate::features::gc::{due_for_auto_gc, AutoGcState};
-    use std::os::unix::process::CommandExt;
     let verbose = std::env::var_os("RUST_CACHE_VERBOSE").is_some();
     let skip = |reason: &str| {
         if verbose {
@@ -538,13 +537,13 @@ fn maybe_start_auto_gc() {
         skip("could not write the gc stamp");
         return;
     }
-    let spawned = std::process::Command::new(cli)
+    let mut command = std::process::Command::new(cli);
+    command
         .args(["gc", "--auto"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .process_group(0)
-        .spawn();
+        .stderr(std::process::Stdio::null());
+    let spawned = crate::infra::platform::detach(&mut command).spawn();
     match spawned {
         Ok(_) if verbose => eprintln!("rust-cache-rustc: started automatic gc"),
         Ok(_) => {}

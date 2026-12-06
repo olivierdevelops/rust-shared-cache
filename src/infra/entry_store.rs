@@ -66,7 +66,6 @@ impl EntryEnumerator for FsEntryStore {
 // invariant block-accounting (PROP-2026-0011) -- size is allocated bytes (st_blocks * 512), not file length, because that is what the disk actually holds; reclaimable bytes are those of files with a single hard link, because a file also linked from a project's target/ survives the cache unlinking it
 /// (allocated bytes, bytes held only by the cache) of every file under `path`.
 pub(crate) fn directory_usage(path: &Path) -> (u64, u64) {
-    use std::os::unix::fs::MetadataExt;
     let mut total = 0u64;
     let mut only_here = 0u64;
     let mut stack = vec![path.to_path_buf()];
@@ -81,9 +80,10 @@ pub(crate) fn directory_usage(path: &Path) -> (u64, u64) {
             if metadata.is_dir() {
                 stack.push(entry.path());
             } else {
-                let allocated = metadata.blocks().saturating_mul(512);
+                let facts = crate::infra::platform::file_facts(&metadata);
+                let allocated = facts.allocated;
                 total += allocated;
-                if metadata.nlink() == 1 {
+                if facts.links == 1 {
                     only_here += allocated;
                 }
             }
