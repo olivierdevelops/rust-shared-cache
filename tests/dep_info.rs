@@ -311,6 +311,7 @@ fn writer_replaces_atomically_and_cleans_up() {
 }
 
 // vhco:test closure.render_dep_info -- a symlink at the destination is replaced as a directory entry; the file it pointed at is untouched
+#[cfg(unix)]
 #[test]
 fn writer_replaces_a_destination_symlink_not_its_target() {
     let dir = tempfile::tempdir().unwrap();

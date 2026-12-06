@@ -24,6 +24,11 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
+
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 mod other_unix;
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
@@ -53,18 +58,28 @@ pub struct FileFacts {
 /// The directory the cache lives in when `XDG_CACHE_HOME` is not set: `~/.cache` on Linux,
 /// `~/Library/Caches` on macOS (PROP-2026-0017 R10). `XDG_CACHE_HOME` wins on every platform.
 pub fn cache_base() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
+    let xdg = std::env::var_os("XDG_CACHE_HOME")
         .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home().map(|home| home.join(default_cache_dir())))
+        .map(PathBuf::from);
+    #[cfg(windows)]
+    let xdg = xdg.or_else(windows_cache_base);
+    xdg.or_else(|| home().map(|home| home.join(default_cache_dir())))
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The user's home directory (`HOME`).
+/// The user's home directory: `HOME`, on Windows `%USERPROFILE%`.
 pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
+    let home = std::env::var_os("HOME")
         .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+        .map(PathBuf::from);
+    #[cfg(windows)]
+    let home = windows_home().or(home);
+    home
+}
+
+/// A binary's file name on this platform (`.exe` on Windows; PROP-2026-0017 C-10).
+pub fn executable_name(stem: &str) -> String {
+    format!("{stem}{}", std::env::consts::EXE_SUFFIX)
 }
 
 /// `<os> <arch>` for `doctor`, e.g. `linux x86_64`, `macos aarch64`.

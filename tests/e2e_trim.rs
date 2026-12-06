@@ -204,14 +204,14 @@ fn superseded_unit_is_removed() {
 // vhco:test trim.plan_trim -- PROP-2026-0016 T-03: a profile whose build lock is held is skipped, with target/tmp, and nothing is removed
 #[test]
 fn busy_profile_is_skipped() {
-    use std::os::unix::io::AsRawFd;
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("cache");
     let app = dir.path().join("app");
     project(&app);
     let old = two_configurations(&app, &cache);
+    // Cargo's own lock, as a running build holds it (std uses flock / LockFileEx like Cargo).
     let lock = File::open(app.join("target/debug/.cargo-lock")).unwrap();
-    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+    lock.lock().unwrap();
 
     let out = cli(&cache, &["trim", app.to_str().unwrap()], &[]);
     assert_eq!(out.status.code(), Some(0));

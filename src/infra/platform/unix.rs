@@ -33,8 +33,9 @@ pub fn hostname() -> String {
     }
 }
 
-/// Facts from metadata (`stat`): device, inode, links, `st_blocks * 512`, times, mode.
-pub fn file_facts(metadata: &Metadata) -> FileFacts {
+/// Facts from metadata (`stat`, or `lstat` when `metadata` came from `symlink_metadata`):
+/// device, inode, links, `st_blocks * 512`, times, mode. The path is not needed on Unix.
+pub fn file_facts(_path: &Path, metadata: &Metadata) -> FileFacts {
     use std::os::unix::fs::MetadataExt;
     FileFacts {
         device: metadata.dev(),
@@ -45,6 +46,12 @@ pub fn file_facts(metadata: &Metadata) -> FileFacts {
         modified_s: metadata.mtime(),
         mode: metadata.mode() & 0o7777,
     }
+}
+
+/// Permission bits (`mode & 0o7777`).
+pub fn mode_of(metadata: &Metadata) -> u32 {
+    use std::os::unix::fs::MetadataExt;
+    metadata.mode() & 0o7777
 }
 
 /// Files the cache writes for itself are readable by the owner only (mode 0600).

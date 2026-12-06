@@ -1,5 +1,4 @@
-use crate::domain::{DisableDecision, WRAPPER_FILE_NAME};
-use std::path::Path;
+use crate::domain::{is_wrapper_path, DisableDecision};
 
 // vhco:usecase setup.plan_disable(current: Option<String>) -> DisableDecision
 // vhco:label Decide what disable does
@@ -12,10 +11,7 @@ pub fn plan_disable(current: Option<&str>) -> DisableDecision {
         return DisableDecision::NotEnabled;
     };
     // vhco:step ours -- the file name is this tool's wrapper => Remove
-    if Path::new(value)
-        .file_name()
-        .is_some_and(|name| name == WRAPPER_FILE_NAME)
-    {
+    if is_wrapper_path(value) {
         return DisableDecision::Remove;
     }
     // vhco:error foreign-wrapper -- another program is configured => DisableDecision::Foreign returns

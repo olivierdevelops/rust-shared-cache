@@ -41,7 +41,7 @@ impl OutputScanner for FsOutputScanner {
 
 #[cfg(unix)]
 fn file_mode(metadata: &std::fs::Metadata) -> u32 {
-    crate::infra::platform::file_facts(metadata).mode
+    crate::infra::platform::mode_of(metadata)
 }
 
 #[cfg(not(unix))]

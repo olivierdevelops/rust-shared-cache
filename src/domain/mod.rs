@@ -53,7 +53,8 @@ pub use policy::{
 pub use relocation::{AnchorError, PathFreeVerdict, RelocatedEnv};
 pub use remap::{RemapInput, RemapPlan, RemapRule, RemapStatus};
 pub use setup::{
-    AutoGcStatus, ConfigError, DisableDecision, EnableDecision, WrapperStatus, WRAPPER_FILE_NAME,
+    is_wrapper_path, AutoGcStatus, ConfigError, DisableDecision, EnableDecision, WrapperStatus,
+    WRAPPER_FILE_NAME,
 };
 pub use trim::{
     AgedEntry, ProfileSnapshot, TargetCandidate, TargetSnapshot, TrimAction, TrimFailure, TrimPlan,

@@ -1,5 +1,6 @@
 //! PROP-2026-0016: the trim rules (pure) and the target-directory scanner on
 //! synthetic target directories.
+#![cfg_attr(not(unix), allow(unused_imports, dead_code))] // Unix-only tests below (symlinks, modes)
 
 use rust_shared_cache::domain::{
     AgedEntry, ProfileSnapshot, TargetCandidate, TargetSnapshot, UnitRecord,
@@ -179,6 +180,7 @@ fn age(path: &Path, days: u64) {
 }
 
 /// Ages a symlink itself, not what it points to.
+#[cfg(unix)]
 fn age_link(path: &Path, days: i64) {
     use std::os::unix::ffi::OsStrExt;
     let seconds = now_real() - days * DAY;
@@ -205,6 +207,7 @@ fn write(path: &Path, bytes: usize) {
 
 /// A synthetic target dir: two variants of `app`'s test unit (old `aaaa…`, new
 /// `bbbb…`), an uplifted file, an old tmp entry holding a symlink to outside.
+#[cfg(unix)]
 fn fake_target(root: &Path, outside: &Path) -> std::path::PathBuf {
     let target = root.join("target");
     write(&target.join("CACHEDIR.TAG"), 0);
@@ -248,6 +251,7 @@ fn fake_target(root: &Path, outside: &Path) -> std::path::PathBuf {
 }
 
 // vhco:test trim.plan_trim -- PROP-2026-0016 T-08, T-13: on a real directory tree the old variant goes, bytes count single-link files only, and nothing outside the target dir or outside the patterns is touched
+#[cfg(unix)]
 #[test]
 fn scanner_frees_honest_bytes_and_stays_inside() {
     let dir = tempfile::tempdir().unwrap();
@@ -292,6 +296,7 @@ fn now_real() -> i64 {
 }
 
 // vhco:test trim.select_trim_targets -- PROP-2026-0016 T-05, T-13: a plain directory, a symlink to a target dir and the cache itself are not target directories
+#[cfg(unix)]
 #[test]
 fn candidates_validate() {
     let dir = tempfile::tempdir().unwrap();
@@ -329,6 +334,7 @@ fn venv_like_dir_is_refused() {
 }
 
 // vhco:test trim.plan_trim -- PROP-2026-0018 T-04 (INC-2026-0008 D-2): a target directory nested inside another is not read as part of the outer one, so its bytes are never counted twice
+#[cfg(unix)]
 #[test]
 fn nested_target_counted_once() {
     let dir = tempfile::tempdir().unwrap();

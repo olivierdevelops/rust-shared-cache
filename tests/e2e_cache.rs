@@ -416,7 +416,6 @@ fn modified_cache_entry_is_rejected_and_recompiled() {
 // vhco:test cache.plan_store -- on one device a cold build stores by hard link, so a cached dependency artifact and the project's own copy are one inode
 #[test]
 fn cold_build_shares_inodes_with_the_cache() {
-    use std::os::unix::fs::MetadataExt;
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("cache");
     let app = dir.path().join("app");
@@ -430,7 +429,7 @@ fn cold_build_shares_inodes_with_the_cache() {
     assert!(!cached.is_empty(), "nothing was stored");
     for path in &cached {
         assert!(
-            std::fs::metadata(path).unwrap().nlink() >= 2,
+            facts(path).links >= 2,
             "{} was copied, not linked",
             path.display()
         );
@@ -516,7 +515,6 @@ fn two_projects(root: &Path, dependencies: &str) -> (PathBuf, PathBuf) {
 // vhco:test invocation.plan_remap -- two projects in different directories share dependency artifacts with NO user-supplied RUSTFLAGS: the second build hits what the first stored, and the shared files are one inode
 #[test]
 fn projects_share_dependencies_without_any_configuration() {
-    use std::os::unix::fs::MetadataExt;
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("cache");
     let (a, b) = two_projects(dir.path(), "regex = \"=1.13.0\"");
@@ -534,7 +532,7 @@ fn projects_share_dependencies_without_any_configuration() {
     let shared = files_under(&b.join("target/debug/deps"))
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "rlib"))
-        .filter(|p| std::fs::metadata(p).unwrap().nlink() >= 2)
+        .filter(|p| facts(p).links >= 2)
         .count();
     assert!(
         shared > 0,
@@ -857,6 +855,7 @@ fn dep_info_failure_runs_rustc() {
 }
 
 // vhco:test closure.render_dep_info -- T-13: a target directory Cargo recorded under v0.3.7 (dep-info WITHOUT env records) stays stale even with the new wrapper, because Cargo never asks the wrapper; the documented one-time `cargo clean` is what restores correct freshness
+#[cfg(unix)]
 #[test]
 fn legacy_dep_info_migration() {
     use std::os::unix::fs::PermissionsExt;
@@ -2189,7 +2188,6 @@ const SHARED_MTIME_DEPS: &str = "serde = { version = \"=1.0.229\", features = [\
 // vhco:test cache.plan_restore -- T-01 (PROP-2026-0013, INC-2026-0007): after checkout B restores entries checkout A also holds, A's next build compiles only A's own crate and B's following build compiles nothing. v0.5.1 set every restored shared inode to "now", so A recompiled 10 units (re-restoring dependencies) and B then bounced back with 1. The restored rlibs are still shared with the cache (T-07)
 #[test]
 fn returning_to_a_checkout_rebuilds_only_its_own_crates() {
-    use std::os::unix::fs::MetadataExt;
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("cache");
     let (a, b) = two_projects(dir.path(), SHARED_MTIME_DEPS);
@@ -2221,7 +2219,7 @@ fn returning_to_a_checkout_rebuilds_only_its_own_crates() {
     let shared = files_under(&b.join("target/debug/deps"))
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "rlib"))
-        .filter(|p| std::fs::metadata(p).unwrap().nlink() >= 2)
+        .filter(|p| facts(p).links >= 2)
         .count();
     assert!(
         shared > 0,
@@ -2443,4 +2441,10 @@ fn going_back_reruns_no_cached_build_script() {
         "B rebuilt after going back to A:\n{}",
         again.stderr
     );
+}
+
+/// File facts through the platform layer, so link and identity checks run on every platform.
+fn facts(path: impl AsRef<std::path::Path>) -> rust_shared_cache::infra::platform::FileFacts {
+    let path = path.as_ref();
+    rust_shared_cache::infra::platform::file_facts(path, &std::fs::metadata(path).unwrap())
 }

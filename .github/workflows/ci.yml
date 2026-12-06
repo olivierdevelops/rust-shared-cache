@@ -71,3 +71,20 @@ jobs:
         run: |
           cargo build --release --locked
           scripts/ci/macos-experiments.sh target/release
+
+  # Experimental until Windows support passes its gate (PROP-2026-0017 phase B: E-03..E-06; then
+  # required). Dependency-info for C:\ paths is still refused, so builds compile instead of hitting.
+  windows:
+    name: test (Windows, experimental)
+    runs-on: windows-latest
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup toolchain install 1.96.0 --profile minimal --component clippy --no-self-update
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --no-fail-fast

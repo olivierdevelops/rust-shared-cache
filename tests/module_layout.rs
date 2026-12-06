@@ -4,6 +4,7 @@
 //! T-10 checks the real metadata adapter. PLANT: before v0.3.8 nothing probed
 //! alternatives at all, so `module_layout_transition` (e2e) served a hit
 //! where rustc fails with E0761.
+#![cfg_attr(not(unix), allow(unused_imports, dead_code))] // Unix-only tests below (symlinks, modes)
 
 use rust_shared_cache::domain::{ModuleLayoutReason, ModuleLayoutVerdict, PathPresence};
 use rust_shared_cache::features::closure::{guard_module_layout, PathProbe};
@@ -159,6 +160,7 @@ fn candidate_bound_is_enforced_before_probing() {
 // ---------------------------------------------------------------- T-10
 
 // vhco:test closure.guard_module_layout -- the real probe: only "not found" is Missing; a file, a directory and a dangling symlink are all Present; a path through a regular file (ENOTDIR) is Unknown
+#[cfg(unix)]
 #[test]
 fn filesystem_probe_distinguishes_absence_from_uncertainty() {
     let dir = tempfile::tempdir().unwrap();
@@ -189,6 +191,7 @@ fn filesystem_probe_distinguishes_absence_from_uncertainty() {
 }
 
 // vhco:test closure.guard_module_layout -- a directory the user cannot search makes its entries Unknown, never Missing (skipped when running as root, which ignores permissions)
+#[cfg(unix)]
 #[test]
 fn unsearchable_directory_is_unknown() {
     use std::os::unix::fs::PermissionsExt;

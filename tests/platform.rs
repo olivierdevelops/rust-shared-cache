@@ -12,8 +12,8 @@ fn file_facts_of_a_hard_linked_pair() {
     let b = dir.path().join("b");
     std::fs::write(&a, vec![1u8; 64 * 1024]).unwrap();
     std::fs::hard_link(&a, &b).unwrap();
-    let fa = platform::file_facts(&std::fs::metadata(&a).unwrap());
-    let fb = platform::file_facts(&std::fs::metadata(&b).unwrap());
+    let fa = platform::file_facts(&a, &std::fs::metadata(&a).unwrap());
+    let fb = platform::file_facts(&b, &std::fs::metadata(&b).unwrap());
     assert_eq!((fa.device, fa.file_id), (fb.device, fb.file_id));
     assert_eq!(fa.links, 2);
     assert!(fa.allocated >= 64 * 1024, "{}", fa.allocated);
@@ -21,7 +21,7 @@ fn file_facts_of_a_hard_linked_pair() {
     let c = dir.path().join("c");
     std::fs::write(&c, b"x").unwrap();
     assert_ne!(
-        platform::file_facts(&std::fs::metadata(&c).unwrap()).file_id,
+        platform::file_facts(&c, &std::fs::metadata(&c).unwrap()).file_id,
         fa.file_id
     );
 }
@@ -30,7 +30,12 @@ fn file_facts_of_a_hard_linked_pair() {
 #[test]
 fn liveness_without_proc() {
     assert!(platform::is_alive(std::process::id()));
-    let mut child = std::process::Command::new("true").spawn().unwrap();
+    // A child that has exited (a short-lived copy of this test binary listing its tests).
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
     let pid = child.id();
     child.wait().unwrap();
     assert!(!platform::is_alive(pid));
@@ -47,7 +52,9 @@ fn cache_base_per_platform() {
     assert_eq!(platform::cache_base(), std::path::PathBuf::from("/x/cache"));
     std::env::remove_var("XDG_CACHE_HOME");
     let home = platform::home().unwrap();
-    let expected = if cfg!(target_os = "macos") {
+    let expected = if cfg!(windows) {
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+    } else if cfg!(target_os = "macos") {
         home.join("Library/Caches")
     } else {
         home.join(".cache")
@@ -101,4 +108,20 @@ fn probe_sets_clonefile_per_platform() {
     if caps.clonefile {
         assert!(caps.reflink);
     }
+}
+
+// vhco:test setup.plan_enable -- PROP-2026-0017 C-10: this tool's wrapper is recognised by its file name with or without `.exe` (Windows), and nothing else is
+#[test]
+fn wrapper_is_recognised_with_or_without_exe() {
+    use rust_shared_cache::domain::is_wrapper_path;
+    assert!(is_wrapper_path("/home/u/.cargo/bin/rust-cache-rustc"));
+    assert!(is_wrapper_path("/home/u/.cargo/bin/rust-cache-rustc.exe"));
+    assert!(is_wrapper_path("/home/u/.cargo/bin/rust-cache-rustc.EXE"));
+    assert!(!is_wrapper_path("/home/u/.cargo/bin/rust-cache-rustc.sh"));
+    assert!(!is_wrapper_path("/home/u/.cargo/bin/sccache"));
+    assert!(!is_wrapper_path("/home/u/.cargo/bin/rust-cache-rustc-old"));
+    assert_eq!(
+        platform::executable_name("cargo-shared-cache"),
+        format!("cargo-shared-cache{}", std::env::consts::EXE_SUFFIX)
+    );
 }

@@ -32,28 +32,15 @@ impl ContentHasher for Blake3Hasher {
         Some(HashedFile {
             hash: ContentHash::new(hasher.finalize().to_hex().to_string()),
             size: metadata.len(),
-            identity: file_identity(&metadata),
+            identity: file_identity(path, &metadata),
         })
     }
 }
 
-#[cfg(unix)]
-fn file_identity(metadata: &std::fs::Metadata) -> FileIdentity {
-    let facts = crate::infra::platform::file_facts(metadata);
+fn file_identity(path: &Path, metadata: &std::fs::Metadata) -> FileIdentity {
+    let facts = crate::infra::platform::file_facts(path, metadata);
     FileIdentity {
         device: facts.device,
         inode: facts.file_id,
-    }
-}
-
-#[cfg(windows)]
-fn file_identity(metadata: &std::fs::Metadata) -> FileIdentity {
-    use std::os::windows::fs::MetadataExt;
-    // Windows exposes these only on nightly as of 1.96; absent them we report
-    // "unknown" (0,0), which analyze_duplication treats as a distinct file.
-    let _ = metadata;
-    FileIdentity {
-        device: 0,
-        inode: 0,
     }
 }

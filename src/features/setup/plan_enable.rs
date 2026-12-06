@@ -1,4 +1,4 @@
-use crate::domain::{EnableDecision, WRAPPER_FILE_NAME};
+use crate::domain::{is_wrapper_path, EnableDecision};
 use std::path::Path;
 
 // vhco:usecase setup.plan_enable(current: Option<String>, wrapper: PathBuf, force: bool) -> EnableDecision
@@ -19,9 +19,7 @@ pub fn plan_enable(current: Option<&str>, wrapper: &Path, force: bool) -> Enable
         return EnableDecision::AlreadyEnabled;
     }
     // vhco:step ours-elsewhere -- an older install of this tool => Replace without --force
-    let ours = Path::new(previous)
-        .file_name()
-        .is_some_and(|name| name == WRAPPER_FILE_NAME);
+    let ours = is_wrapper_path(previous);
     if ours || force {
         return EnableDecision::Replace {
             previous: previous.to_string(),

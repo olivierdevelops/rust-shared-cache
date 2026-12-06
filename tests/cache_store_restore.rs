@@ -318,23 +318,21 @@ fn cached_file(dir: &tempfile::TempDir) -> PathBuf {
 // vhco:test cache.plan_store -- storing a miss under the hardlink strategy makes the cache entry the producer's own file, so the bytes exist once on disk instead of twice
 #[test]
 fn hardlink_ingest_shares_the_producers_inode() {
-    use std::os::unix::fs::MetadataExt;
     let (dir, _store, _key, out_dir) = stored_entry(Strategy::Hardlink);
-    let produced = std::fs::metadata(out_dir.join("libx.rlib")).unwrap();
-    let cached = std::fs::metadata(cached_file(&dir)).unwrap();
-    assert_eq!(produced.ino(), cached.ino(), "one inode, two names");
-    assert_eq!(cached.nlink(), 2);
+    let produced = facts(out_dir.join("libx.rlib"));
+    let cached = facts(cached_file(&dir));
+    assert_eq!(produced.file_id, cached.file_id, "one inode, two names");
+    assert_eq!(cached.links, 2);
 }
 
 // vhco:test cache.plan_store -- the copy strategy still gives the cache its own file, so RUST_CACHE_MATERIALIZE=copy fully disables link ingest
 #[test]
 fn copy_ingest_keeps_separate_inodes() {
-    use std::os::unix::fs::MetadataExt;
     let (dir, _store, _key, out_dir) = stored_entry(Strategy::Copy);
-    let produced = std::fs::metadata(out_dir.join("libx.rlib")).unwrap();
-    let cached = std::fs::metadata(cached_file(&dir)).unwrap();
-    assert_ne!(produced.ino(), cached.ino());
-    assert_eq!(cached.nlink(), 1);
+    let produced = facts(out_dir.join("libx.rlib"));
+    let cached = facts(cached_file(&dir));
+    assert_ne!(produced.file_id, cached.file_id);
+    assert_eq!(cached.links, 1);
 }
 
 // vhco:test cache.plan_store -- every stored output records the BLAKE3 digest of its bytes, which is what makes an entry verifiable at restore
@@ -759,7 +757,6 @@ fn digest_index_walk_and_prune() {
 /// Restore an entry whose object mtime is `object_ns` with `bound`, isolated
 /// or not. Returns (restored mtime, object mtime, restored file is the object).
 fn restore_isolated(object_ns: i128, bound: &[i128], isolate: bool) -> (i128, i128, bool) {
-    use std::os::unix::fs::MetadataExt;
     let dir = tempfile::tempdir().unwrap();
     let store = BundleStoreFs::with_strategy(dir.path().join("cache"), Strategy::Hardlink);
     let (key, _) = store_explained(&store, dir.path(), "cc33", b"artifact-bytes", &[]);
@@ -772,8 +769,7 @@ fn restore_isolated(object_ns: i128, bound: &[i128], isolate: bool) -> (i128, i1
         .unwrap();
     let restored = restore_dir.join("libx.rlib");
     assert_eq!(std::fs::read(&restored).unwrap(), b"artifact-bytes");
-    let same =
-        std::fs::metadata(&restored).unwrap().ino() == std::fs::metadata(&object).unwrap().ino();
+    let same = facts(&restored).file_id == facts(&object).file_id;
     (mtime_ns(&restored), mtime_ns(&object), same)
 }
 
@@ -799,4 +795,10 @@ fn isolate_copies_only_files_that_need_a_raise() {
         (YEAR_2010, YEAR_2010),
         "not isolated: linked and raised"
     );
+}
+
+/// File facts through the platform layer, so link and identity checks run on every platform.
+fn facts(path: impl AsRef<std::path::Path>) -> rust_shared_cache::infra::platform::FileFacts {
+    let path = path.as_ref();
+    rust_shared_cache::infra::platform::file_facts(path, &std::fs::metadata(path).unwrap())
 }

@@ -130,7 +130,6 @@ fn runtime_failure_degrades_to_copy() {
 // vhco:test materialize.materialize_file -- a real hard link shares the source's inode, which is what makes one physical copy serve many projects
 #[test]
 fn real_hardlink_shares_the_inode() {
-    use std::os::unix::fs::MetadataExt;
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("object");
     let destination = dir.path().join("placed");
@@ -138,10 +137,7 @@ fn real_hardlink_shares_the_inode() {
 
     let used = materialize_file(Strategy::Hardlink, &source, &destination, &FsMaterializer);
     assert_eq!(used, Some(Strategy::Hardlink));
-    assert_eq!(
-        std::fs::metadata(&source).unwrap().ino(),
-        std::fs::metadata(&destination).unwrap().ino()
-    );
+    assert_eq!(facts(&source).file_id, facts(&destination).file_id);
 }
 
 // vhco:test materialize.materialize_file -- every strategy produces identical bytes; they differ only in how blocks are shared
@@ -207,4 +203,10 @@ fn concurrent_probes_all_see_hardlinks() {
     let leftovers = |p: &std::path::Path| std::fs::read_dir(p).unwrap().count();
     assert_eq!(leftovers(&cache), 0);
     assert_eq!(leftovers(&target), 0);
+}
+
+/// File facts through the platform layer, so link and identity checks run on every platform.
+fn facts(path: impl AsRef<std::path::Path>) -> rust_shared_cache::infra::platform::FileFacts {
+    let path = path.as_ref();
+    rust_shared_cache::infra::platform::file_facts(path, &std::fs::metadata(path).unwrap())
 }

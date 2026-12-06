@@ -4,6 +4,17 @@ use std::path::PathBuf;
 /// `build.rustc-wrapper` is recognized as this tool's (PROP-2026-0009 CMD-01/02).
 pub const WRAPPER_FILE_NAME: &str = "rust-cache-rustc";
 
+/// Whether a configured wrapper path names this tool's wrapper: the file name is
+/// `rust-cache-rustc`, or `rust-cache-rustc.exe` (Windows, PROP-2026-0017 C-10).
+pub fn is_wrapper_path(value: &str) -> bool {
+    let path = std::path::Path::new(value);
+    path.file_stem()
+        .is_some_and(|stem| stem == WRAPPER_FILE_NAME)
+        && path
+            .extension()
+            .is_none_or(|extension| extension.eq_ignore_ascii_case("exe"))
+}
+
 // vhco:domain EnableDecision { decision: String }
 // vhco:about variants: Set { wrapper: String } | AlreadyEnabled | Replace { previous: String; wrapper: String } | Conflict { previous: String }
 // vhco:about What `enable` does to `build.rustc-wrapper`: set it, leave it, replace an old or (with --force) foreign value, or refuse to overwrite another program.

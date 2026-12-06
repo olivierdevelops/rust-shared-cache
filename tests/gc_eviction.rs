@@ -331,7 +331,6 @@ fn pinned_reclaimable_bytes_count_toward_the_cap() {
 fn entry_store_separates_linked_from_unshared_bytes() {
     use rust_shared_cache::features::gc::EntryEnumerator;
     use rust_shared_cache::infra::FsEntryStore;
-    use std::os::unix::fs::MetadataExt;
 
     let dir = tempfile::tempdir().unwrap();
     let files = dir.path().join("invocations/ab/abcdef0123456789/files");
@@ -353,7 +352,7 @@ fn entry_store_separates_linked_from_unshared_bytes() {
     assert_eq!(entries.len(), 1);
     let usage = &entries[0];
 
-    let blocks = |p: &std::path::Path| std::fs::metadata(p).unwrap().blocks() * 512;
+    let blocks = |p: &std::path::Path| facts(p).allocated;
     let linked = blocks(&files.join("linked.rlib"));
     let solo = blocks(&files.join("solo.rmeta"));
     let manifest = blocks(
@@ -370,4 +369,10 @@ fn entry_store_separates_linked_from_unshared_bytes() {
         solo + manifest,
         "the linked file stays on disk when the entry is removed"
     );
+}
+
+/// File facts through the platform layer, so link and identity checks run on every platform.
+fn facts(path: impl AsRef<std::path::Path>) -> rust_shared_cache::infra::platform::FileFacts {
+    let path = path.as_ref();
+    rust_shared_cache::infra::platform::file_facts(path, &std::fs::metadata(path).unwrap())
 }

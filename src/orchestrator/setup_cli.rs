@@ -495,10 +495,13 @@ fn home() -> Option<String> {
 
 /// The wrapper binary installed beside this executable.
 fn installed_wrapper() -> Option<PathBuf> {
-    let path = std::env::current_exe()
-        .ok()?
-        .parent()?
-        .join(crate::domain::WRAPPER_FILE_NAME);
+    let path =
+        std::env::current_exe()
+            .ok()?
+            .parent()?
+            .join(crate::infra::platform::executable_name(
+                crate::domain::WRAPPER_FILE_NAME,
+            ));
     let metadata = std::fs::metadata(&path).ok()?;
     crate::infra::platform::is_executable(&metadata).then_some(path)
 }
@@ -608,13 +611,9 @@ fn run_disable() -> i32 {
 
 /// `doctor`'s wrapper line: the environment wins over the file, as in Cargo.
 fn wrapper_status() -> crate::domain::WrapperStatus {
-    use crate::domain::{WrapperStatus, WRAPPER_FILE_NAME};
+    use crate::domain::WrapperStatus;
     use crate::features::setup::CargoConfig;
-    let ours = |value: &str| {
-        Path::new(value)
-            .file_name()
-            .is_some_and(|n| n == WRAPPER_FILE_NAME)
-    };
+    let ours = |value: &str| crate::domain::is_wrapper_path(value);
     for name in ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
         if let Some(value) = std::env::var(name).ok().filter(|v| !v.is_empty()) {
             return if ours(&value) {

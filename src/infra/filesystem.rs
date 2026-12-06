@@ -103,5 +103,5 @@ fn probe_suffix() -> String {
 fn device_of(path: &Path) -> Option<u64> {
     std::fs::metadata(path)
         .ok()
-        .map(|metadata| super::platform::file_facts(&metadata).device)
+        .map(|metadata| super::platform::file_facts(path, &metadata).device)
 }

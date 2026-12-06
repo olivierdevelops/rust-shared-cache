@@ -525,7 +525,13 @@ fn maybe_start_auto_gc() {
     }
     let Some(cli) = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("cargo-shared-cache")))
+        .and_then(|exe| {
+            exe.parent().map(|dir| {
+                dir.join(crate::infra::platform::executable_name(
+                    "cargo-shared-cache",
+                ))
+            })
+        })
         .filter(|path| path.is_file())
     else {
         skip("cargo-shared-cache not found next to the wrapper");

@@ -22,7 +22,7 @@ pub fn relocate_env(env: &[EnvEntry], target: Option<&Path>) -> RelocatedEnv {
             // vhco:step match strip_prefix -- `/p/target2` is not inside `/p/target`: the remainder must be empty or start with '/'
             let value = entry.value.as_deref().and_then(|value| {
                 let rest = value.strip_prefix(target)?;
-                (rest.is_empty() || rest.starts_with('/'))
+                (rest.is_empty() || rest.starts_with(std::path::is_separator))
                     .then(|| format!("{}{rest}", RemapPlan::TARGET_DESTINATION))
             });
             match value {

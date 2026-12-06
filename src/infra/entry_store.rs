@@ -80,7 +80,7 @@ pub(crate) fn directory_usage(path: &Path) -> (u64, u64) {
             if metadata.is_dir() {
                 stack.push(entry.path());
             } else {
-                let facts = crate::infra::platform::file_facts(&metadata);
+                let facts = crate::infra::platform::file_facts(&entry.path(), &metadata);
                 let allocated = facts.allocated;
                 total += allocated;
                 if facts.links == 1 {

@@ -250,12 +250,12 @@ fn units(profile: &Path) -> Vec<UnitRecord> {
         }
         let mut kinds = Vec::new();
         let mut last_use = fs::symlink_metadata(&fingerprint)
-            .map(|metadata| platform::file_facts(&metadata).modified_s)
+            .map(|metadata| platform::file_facts(&fingerprint, &metadata).modified_s)
             .unwrap_or(0);
         for file in sorted_entries(&fingerprint) {
             let file_name = file_name(&file);
             if let Ok(metadata) = fs::symlink_metadata(&file) {
-                let facts = platform::file_facts(&metadata);
+                let facts = platform::file_facts(&file, &metadata);
                 last_use = last_use.max(facts.accessed_s).max(facts.modified_s);
             }
             let is_kind = !file_name.ends_with(".json")
@@ -308,9 +308,12 @@ fn incremental(profile: &Path) -> Vec<AgedEntry> {
             .unwrap_or(name.clone());
         let newest = sorted_entries(&dir)
             .iter()
-            .filter_map(|session| fs::symlink_metadata(session).ok())
-            .map(|session| platform::file_facts(&session).modified_s)
-            .fold(platform::file_facts(&metadata).modified_s, i64::max);
+            .filter_map(|session| {
+                fs::symlink_metadata(session)
+                    .ok()
+                    .map(|meta| platform::file_facts(session, &meta).modified_s)
+            })
+            .fold(platform::file_facts(&dir, &metadata).modified_s, i64::max);
         out.push(AgedEntry {
             group,
             path: dir.to_string_lossy().into_owned(),
@@ -344,7 +347,7 @@ fn tree_stats(path: &Path) -> (i64, u64) {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return (0, 0);
     };
-    let facts = platform::file_facts(&metadata);
+    let facts = platform::file_facts(path, &metadata);
     let mut newest = facts.modified_s;
     let mut bytes = 0u64;
     if metadata.is_dir() {

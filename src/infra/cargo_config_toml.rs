@@ -141,7 +141,7 @@ impl CargoConfig for TomlCargoConfig {
         let mut mode = 0o644;
         if existed {
             mode = std::fs::metadata(&self.path)
-                .map(|m| crate::infra::platform::file_facts(&m).mode)
+                .map(|m| crate::infra::platform::mode_of(&m))
                 .unwrap_or(0o644);
             std::fs::copy(&self.path, self.backup_path())
                 .map_err(|error| ConfigError::Io(format!("could not back up: {error}")))?;

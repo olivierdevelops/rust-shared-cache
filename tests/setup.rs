@@ -55,6 +55,7 @@ fn config(home: &Path) -> PathBuf {
 }
 
 // vhco:test setup.plan_enable -- T-01: enable with no config creates it, and a following cargo build runs through the wrapper with no RUSTC_WRAPPER in the environment
+#[cfg(unix)]
 #[test]
 fn enable_creates_config_and_cargo_uses_the_wrapper() {
     let dir = tempfile::tempdir().unwrap();

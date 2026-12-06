@@ -381,6 +381,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "toml_edit",
+ "windows-sys",
 ]
 
 [[package]]
