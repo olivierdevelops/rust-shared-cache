@@ -1764,6 +1764,23 @@
         {
           "name": "failed",
           "type": "Vec<String>"
+        },
+        {
+          "name": "failures",
+          "type": "Vec<TrimFailure>"
+        }
+      ]
+    },
+    {
+      "name": "TrimFailure",
+      "fields": [
+        {
+          "name": "path",
+          "type": "String"
+        },
+        {
+          "name": "error",
+          "type": "String"
         }
       ]
     }

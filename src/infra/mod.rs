@@ -42,7 +42,7 @@ pub use dep_info_writer::FsDepInfoWriter;
 pub use entry_store::FsEntryStore;
 pub use explain_store_fs::FsExplainStore;
 pub use file_lock::FileLockManager;
-pub use filesystem::{FsCapabilityProbe, FsMaterializer};
+pub use filesystem::{access_times_maintained, FsCapabilityProbe, FsMaterializer};
 pub use fs_artifact_lister::FsArtifactLister;
 pub use observation_db::ObservationDb;
 pub use output_scanner::FsOutputScanner;

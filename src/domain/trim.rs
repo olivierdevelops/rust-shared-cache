@@ -79,7 +79,15 @@ pub struct TrimSelection {
     pub invalid: Vec<String>,
 }
 
-// vhco:domain TrimTargetReport { target_dir: String; units: u32; incremental: u32; tmp: u32; freed_bytes: u64; skipped: Vec<String>; failed: Vec<String> }
+// vhco:domain TrimFailure { path: String; error: String }
+// vhco:about A path trim could not remove, with the operating system's reason (PROP-2026-0018 R6).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrimFailure {
+    pub path: String,
+    pub error: String,
+}
+
+// vhco:domain TrimTargetReport { target_dir: String; units: u32; incremental: u32; tmp: u32; freed_bytes: u64; skipped: Vec<String>; failed: Vec<String>; failures: Vec<TrimFailure> }
 // vhco:about The result for one target directory: units, incremental directories and tmp entries removed (or that would be), bytes freed on disk, skipped profiles and paths that could not be removed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrimTargetReport {
@@ -89,7 +97,9 @@ pub struct TrimTargetReport {
     pub tmp: u32,
     pub freed_bytes: u64,
     pub skipped: Vec<String>,
+    /// The paths of `failures`, kept for JSON consumers of v0.6.0.
     pub failed: Vec<String>,
+    pub failures: Vec<TrimFailure>,
 }
 
 // vhco:domain TrimReport { dry_run: bool; older_than_days: u32; targets: Vec<TrimTargetReport>; freed_bytes: u64; forgotten: u32 }

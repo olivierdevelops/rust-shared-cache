@@ -132,3 +132,22 @@ fn device_of(path: &Path) -> Option<u64> {
 fn device_of(_path: &Path) -> Option<u64> {
     None
 }
+
+/// Whether the filesystem holding `path` updates access times, which trim uses to tell a
+/// unit still in use (PROP-2026-0018 C-05). `None` when it cannot be told.
+#[cfg(target_os = "linux")]
+pub fn access_times_maintained(path: &Path) -> Option<bool> {
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c_path.as_ptr(), &mut stats) } != 0 {
+        return None;
+    }
+    Some(stats.f_flag & libc::ST_NOATIME == 0)
+}
+
+/// Not determined outside Linux yet (PROP-2026-0017 covers macOS and Windows).
+#[cfg(not(target_os = "linux"))]
+pub fn access_times_maintained(_path: &Path) -> Option<bool> {
+    None
+}

@@ -363,3 +363,51 @@ fn nested_target_counted_once() {
         "the nested dir is trimmed on its own"
     );
 }
+
+// vhco:test trim.plan_trim -- PROP-2026-0018 T-08: a path trim cannot remove is reported with the operating system's reason, in the text line and in JSON
+#[cfg(unix)]
+#[test]
+fn failure_reason_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let target = fake_target(dir.path(), &outside);
+    let deps = target.join("debug/deps");
+    fs::set_permissions(&deps, fs::Permissions::from_mode(0o555)).unwrap();
+    let scanner = FsTargetDirScanner::new(&dir.path().join("cache"));
+    let root = target.to_str().unwrap();
+    let snap = scanner.snapshot(root);
+    let plan = plan_trim(&snap, now_real(), 2 * DAY);
+    let failures = scanner.remove(&plan);
+    scanner.release(root);
+    fs::set_permissions(&deps, fs::Permissions::from_mode(0o755)).unwrap();
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root ignores the read-only directory
+    }
+    assert!(!failures.is_empty());
+    assert!(
+        failures.iter().all(|f| f.path.contains("/deps/")),
+        "{failures:?}"
+    );
+    assert!(
+        failures
+            .iter()
+            .all(|f| f.error.contains("Permission denied")),
+        "{failures:?}"
+    );
+    let report = rust_shared_cache::io::cli::trim_target_report(&plan, failures);
+    assert_eq!(report.failed.len(), report.failures.len());
+    let text = rust_shared_cache::io::cli::render_trim(
+        &rust_shared_cache::domain::TrimReport {
+            dry_run: false,
+            older_than_days: 2,
+            freed_bytes: report.freed_bytes,
+            targets: vec![report],
+            forgotten: 0,
+        },
+        None,
+    );
+    assert!(text.contains(": failed to remove "), "{text}");
+    assert!(text.contains(": Permission denied"), "{text}");
+}

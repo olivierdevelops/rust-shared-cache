@@ -248,3 +248,65 @@ fn doctor_reports_version_wrapper_and_auto_gc() {
         "cache               DISABLED (RUST_CACHE_DISABLE is set) \u{2014} builds bypass the cache"
     );
 }
+
+// vhco:test doctor.diagnose_cache -- PROP-2026-0018 T-09: the access-times line says whether trim can see use, and the probe answers on Linux
+#[test]
+fn access_times_line() {
+    use rust_shared_cache::io::cli::render_access_times;
+    assert_eq!(
+        render_access_times(Some(true)),
+        "access times        updated\n"
+    );
+    assert!(render_access_times(Some(false)).contains("not updated (noatime)"));
+    assert_eq!(render_access_times(None), "access times        unknown\n");
+    #[cfg(target_os = "linux")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(rust_shared_cache::infra::access_times_maintained(dir.path()).is_some());
+    }
+}
+
+// vhco:test doctor.diagnose_cache -- PROP-2026-0018: doctor's extra lines land after the line they belong to, or at the end
+#[test]
+fn lines_are_inserted_after_their_neighbour() {
+    use rust_shared_cache::io::cli::insert_line_after;
+    let text = "a 1\nauto gc x\nb 2\n";
+    assert_eq!(
+        insert_line_after(text, "auto gc ", "auto trim y\n"),
+        "a 1\nauto gc x\nauto trim y\nb 2\n"
+    );
+    assert_eq!(
+        insert_line_after(text, "zz", "end\n"),
+        "a 1\nauto gc x\nb 2\nend\n"
+    );
+}
+
+// vhco:test doctor.diagnose_cache -- PROP-2026-0018 T-07: `doctor | head -1` ends quietly instead of panicking on the closed pipe
+#[cfg(unix)]
+#[test]
+fn doctor_in_a_closed_pipe() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let mut path = std::env::current_exe().unwrap();
+    path.pop();
+    if path.ends_with("deps") {
+        path.pop();
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let mut child = Command::new(path.join("cargo-shared-cache"))
+        .arg("doctor")
+        .env("XDG_CACHE_HOME", cache.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut first = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut first)
+        .unwrap();
+    // The reader is gone: every later write hits a closed pipe.
+    let output = child.wait_with_output().unwrap();
+    assert!(first.starts_with("version "), "{first}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+}

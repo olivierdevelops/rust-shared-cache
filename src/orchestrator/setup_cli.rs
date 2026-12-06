@@ -707,16 +707,20 @@ fn run_doctor() {
         )
     });
     // The trim line goes right after the auto gc line (PROP-2026-0016 CMD-03).
-    let trim_line = trim_status_line();
-    match doctor.find("auto gc ") {
-        Some(start) => {
-            let end = doctor[start..]
-                .find('\n')
-                .map_or(doctor.len(), |i| start + i + 1);
-            print!("{}{}{}", &doctor[..end], trim_line, &doctor[end..]);
-        }
-        None => print!("{doctor}{trim_line}"),
-    }
+    // PROP-2026-0018 C-05: whether trim can see use, for the filesystem of this
+    // project's target directory (else the cache's).
+    let probe_dir = std::env::current_dir()
+        .map(|dir| dir.join("target"))
+        .ok()
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(BundleStoreFs::default_root);
+    let access =
+        crate::io::cli::render_access_times(crate::infra::access_times_maintained(&probe_dir));
+    let doctor = crate::io::cli::insert_line_after(&doctor, "auto gc ", &trim_status_line());
+    print!(
+        "{}",
+        crate::io::cli::insert_line_after(&doctor, "filesystem ", &access)
+    );
 
     let db_path = ObservationDb::default_path();
     println!("observation store   {}", db_path.display());

@@ -598,8 +598,12 @@ pub fn render_disable(
 /// removed (PROP-2026-0016 TYPE-03). A unit is counted by its fingerprint directory.
 pub fn trim_target_report(
     plan: &crate::domain::TrimPlan,
-    failed: Vec<String>,
+    failures: Vec<crate::domain::TrimFailure>,
 ) -> crate::domain::TrimTargetReport {
+    let failed: Vec<String> = failures
+        .iter()
+        .map(|failure| failure.path.clone())
+        .collect();
     let count = |kind: &str| {
         plan.actions
             .iter()
@@ -621,6 +625,7 @@ pub fn trim_target_report(
         freed_bytes,
         skipped: plan.skipped.clone(),
         failed,
+        failures,
     }
 }
 
@@ -658,8 +663,12 @@ pub fn render_trim(report: &crate::domain::TrimReport, home: Option<&str>) -> St
                 .unwrap_or(skipped);
             out.push_str(&format!("{dir}: skipped {relative} (build running)\n"));
         }
-        for failed in &target.failed {
-            out.push_str(&format!("{dir}: failed to remove {}\n", show(failed)));
+        for failure in &target.failures {
+            out.push_str(&format!(
+                "{dir}: failed to remove {}: {}\n",
+                show(&failure.path),
+                failure.error
+            ));
         }
     }
     if report.targets.is_empty() {
@@ -690,4 +699,34 @@ pub fn render_trim_status(off_reason: Option<&str>, days: u32, recorded: usize) 
             "auto trim           on, units unused for {days} days, {recorded} target dirs recorded\n"
         ),
     }
+}
+
+/// `doctor`'s `access times` line (PROP-2026-0018 CMD-02).
+pub fn render_access_times(maintained: Option<bool>) -> String {
+    match maintained {
+        Some(true) => "access times        updated\n".to_string(),
+        Some(false) => {
+            "access times        not updated (noatime) \u{2014} trim judges use by build time\n"
+                .to_string()
+        }
+        None => "access times        unknown\n".to_string(),
+    }
+}
+
+/// `text` with `line` inserted after the first line starting with `prefix`, or appended
+/// when there is none. Used for `doctor` lines that are not part of `DoctorReport`.
+pub fn insert_line_after(text: &str, prefix: &str, line: &str) -> String {
+    let mut out = String::with_capacity(text.len() + line.len());
+    let mut inserted = false;
+    for piece in text.split_inclusive('\n') {
+        out.push_str(piece);
+        if !inserted && piece.starts_with(prefix) {
+            out.push_str(line);
+            inserted = true;
+        }
+    }
+    if !inserted {
+        out.push_str(line);
+    }
+    out
 }

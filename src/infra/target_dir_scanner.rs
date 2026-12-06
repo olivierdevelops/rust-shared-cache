@@ -1,5 +1,5 @@
 use crate::domain::{
-    AgedEntry, ProfileSnapshot, TargetCandidate, TargetSnapshot, TrimPlan, UnitRecord,
+    AgedEntry, ProfileSnapshot, TargetCandidate, TargetSnapshot, TrimFailure, TrimPlan, UnitRecord,
 };
 use crate::features::trim::TargetDirScanner;
 use std::collections::{BTreeMap, HashMap};
@@ -149,14 +149,17 @@ impl TargetDirScanner for FsTargetDirScanner {
         }
     }
 
-    fn remove(&self, plan: &TrimPlan) -> Vec<String> {
+    fn remove(&self, plan: &TrimPlan) -> Vec<TrimFailure> {
         let root = Path::new(&plan.target_dir);
         let mut failed = Vec::new();
         for action in &plan.actions {
             let path = Path::new(&action.path);
             // invariant inside-the-target (R5) -- never act on a path outside the validated target directory, whatever the plan says
             if !path.starts_with(root) || path == root {
-                failed.push(action.path.clone());
+                failed.push(TrimFailure {
+                    path: action.path.clone(),
+                    error: "outside the target directory".to_string(),
+                });
                 continue;
             }
             let result = match fs::symlink_metadata(path) {
@@ -166,8 +169,11 @@ impl TargetDirScanner for FsTargetDirScanner {
                 Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
                 Ok(_) => fs::remove_file(path),
             };
-            if result.is_err() {
-                failed.push(action.path.clone());
+            if let Err(error) = result {
+                failed.push(TrimFailure {
+                    path: action.path.clone(),
+                    error: error.to_string(),
+                });
             }
         }
         failed

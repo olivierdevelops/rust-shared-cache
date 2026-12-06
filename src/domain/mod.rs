@@ -56,6 +56,6 @@ pub use setup::{
     AutoGcStatus, ConfigError, DisableDecision, EnableDecision, WrapperStatus, WRAPPER_FILE_NAME,
 };
 pub use trim::{
-    AgedEntry, ProfileSnapshot, TargetCandidate, TargetSnapshot, TrimAction, TrimPlan, TrimReport,
-    TrimSelection, TrimTargetReport, UnitRecord,
+    AgedEntry, ProfileSnapshot, TargetCandidate, TargetSnapshot, TrimAction, TrimFailure, TrimPlan,
+    TrimReport, TrimSelection, TrimTargetReport, UnitRecord,
 };
