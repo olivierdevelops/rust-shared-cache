@@ -41,10 +41,13 @@ were identical in all six runs.
 
 ## Quick start
 
+Install from source (Linux, Rust 1.85 or newer). It is not on crates.io yet:
+
 ```bash
-cargo install rust-shared-cache     # installs `cargo shared-cache` and the wrapper `rust-cache-rustc`
+git clone <this repository> rust-shared-cache && cd rust-shared-cache
+cargo install --path . --locked     # installs `cargo shared-cache` and the wrapper `rust-cache-rustc`
 cargo shared-cache enable           # sets build.rustc-wrapper in ~/.cargo/config.toml
-cargo build                         # as usual; dependencies are now stored and reused
+cargo build                         # in any project, as usual; dependencies are now stored and reused
 ```
 
 `enable` keeps everything else in your Cargo config and writes a backup next to it. It refuses to replace
@@ -125,6 +128,19 @@ once a day.
   place changes it for every project. The digest check refuses that entry on the next restore, but a
   project that already restored it keeps the edited file until that crate is rebuilt. If you use such a
   tool, set `RUST_CACHE_MATERIALIZE=copy`.
+
+## Compared with sccache, and with one shared `CARGO_TARGET_DIR`
+
+| | rust-shared-cache | sccache (local disk) | one shared `CARGO_TARGET_DIR` |
+|---|---|---|---|
+| Same dependency in another project, checkout or worktree | reused (paths are not in the key) | missed: its keys include the path | reused only while every project agrees on features and flags; otherwise rebuilt and overwritten |
+| Disk | one copy, hard-linked into each `target/` | a second copy in its cache, plus every `target/` | one directory |
+| Two builds at once | independent | independent | the second waits for the first's lock |
+| Old builds in `target/` | removed by `trim` (daily) | stay | stay |
+| C compiled by build scripts | not cached | cached | not rebuilt while unchanged |
+| Remote or CI cache | no | yes | no |
+
+Measured figures are in "What to expect" above.
 
 ## Limits
 

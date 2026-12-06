@@ -7,7 +7,7 @@ v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster
 ## Turning the cache on and off (v0.4.0)
 
 ```bash
-cargo install rust-shared-cache
+cargo install --path . --locked    # from a clone of the repository (not on crates.io yet)
 cargo shared-cache enable          # sets build.rustc-wrapper in ~/.cargo/config.toml
 cargo shared-cache disable         # removes it again; the cache is kept
 ```
