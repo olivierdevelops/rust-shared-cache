@@ -175,9 +175,32 @@ pub fn prefer_clone() -> bool {
     false
 }
 
-/// NTFS last-access updates depend on a system setting this does not read (E-06): unknown.
+/// NTFS last-access updates follow the system setting `NtfsDisableLastAccessUpdate`
+/// (`fsutil behavior query disablelastaccess`): bit 0 set means disabled, whether user-set (1) or
+/// system-managed (3, as on GitHub's runners, E-06). Unreadable: unknown.
 pub fn access_times_maintained(_path: &Path) -> Option<bool> {
-    None
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
+    };
+    let key: Vec<u16> = "SYSTEM\\CurrentControlSet\\Control\\FileSystem\0"
+        .encode_utf16()
+        .collect();
+    let name: Vec<u16> = "NtfsDisableLastAccessUpdate\0".encode_utf16().collect();
+    let mut value: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: both names are NUL-terminated UTF-16; `value` and `size` describe a writable DWORD.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut value as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    (status == 0).then_some(value & 1 == 0)
 }
 
 /// MSVC's linker writes a time stamp into the PE header and a fresh GUID into the PDB reference, so a

@@ -484,12 +484,14 @@ fn store_threshold_is_overridable() {
     let strict = build(
         &app,
         &dir.path().join("c2"),
-        &[("RUST_CACHE_MIN_COMPILE_MS", "250")],
+        // Ten minutes: every crate here compiles faster, also on a slow runner (on Windows CI
+        // cfg_if took more than 250 ms).
+        &[("RUST_CACHE_MIN_COMPILE_MS", "600000")],
     );
     assert!(strict.success, "{}", strict.stderr);
     assert!(
         count(&strict.stderr, "uncacheable (below-threshold)") > 0,
-        "the 250 ms override should refuse a fast crate:\n{}",
+        "the ten-minute override should refuse a fast crate:\n{}",
         strict.stderr
     );
 
@@ -1361,6 +1363,8 @@ fn out_dir_dep_info(app: &Path, crate_prefix: &str) -> String {
         .lines()
         .find_map(|line| line.strip_prefix("# env-dep:OUT_DIR=").map(str::to_string))
         .expect("OUT_DIR env-dep record")
+        // rustc escapes a backslash in an env-dep value as `\\` (Windows paths).
+        .replace("\\\\", "\\")
 }
 
 // vhco:test closure.relocate_env -- T-06 (PROP-2026-0007 C-02): a dependency that reads OUT_DIR only through include! keys alike in two projects, so the second project HITS, RUST_CACHE_VERIFY=1 confirms the restored bytes, and its restored .d records its OWN OUT_DIR
@@ -2465,9 +2469,9 @@ fn going_back_reruns_no_cached_build_script() {
     assert!(first.success, "{}", first.stderr);
     let (_, _, other) = build_counting_runs(&b, &cache, &[]);
     assert!(other.success, "{}", other.stderr);
-    // On macOS a build script, being a linked executable, is compiled, never served
-    // (TEST-2026-0019 F-2); everywhere else B reuses A's.
-    let expected = if cfg!(target_os = "macos") {
+    // On macOS and Windows a build script, being a linked executable, is compiled, never served
+    // (TEST-2026-0019 F-2, PLAN-2026-0023 N-7); on Linux B reuses A's.
+    let expected = if !rust_shared_cache::infra::platform::linked_outputs_reproducible() {
         "uncacheable (linked-output-unreproducible)"
     } else {
         ": hit build_script_build"

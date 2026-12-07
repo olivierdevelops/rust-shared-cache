@@ -733,8 +733,12 @@ pub fn render_access_times(maintained: Option<bool>) -> String {
     match maintained {
         Some(true) => "access times        updated\n".to_string(),
         Some(false) => {
-            "access times        not updated (noatime) \u{2014} trim judges use by build time\n"
-                .to_string()
+            let cause = if cfg!(windows) {
+                "NTFS last-access updates off"
+            } else {
+                "noatime"
+            };
+            format!("access times        not updated ({cause}) \u{2014} trim judges use by build time\n")
         }
         None => "access times        unknown\n".to_string(),
     }

@@ -30,10 +30,13 @@ resolved=0; lookup=""
 for sym in $(comm -12 "$W/rlib.syms" "$W/app.syms" | head -5); do
   addr=$(nm "$W/t2/debug/app" | awk -v s="$sym" '$3==s{print $1; exit}')
   lookup=$(lldb -b -o "image lookup -v -a 0x$addr" "$W/t2/debug/app" 2>&1)
-  if echo "$lookup" | grep -qE 'LineEntry:.*registry/src/.*/memchr-2[^/]*/src/'; then resolved=1; break; fi
+  # The compile unit is the restored rlib's own (memchr's codegen unit) and a line entry resolves;
+  # the line may be in core when the symbol is a generic instantiated in memchr (Rust 1.100).
+  if echo "$lookup" | grep -qE 'CompileUnit:.*registry/src/.*/memchr-2[^/]*/' &&
+     echo "$lookup" | grep -qE 'LineEntry: \['; then resolved=1; break; fi
 done
 if [ "$hits" -ge 1 ] && [ "$resolved" = 1 ]; then
-  echo "E-01 PASS: memchr restored from the cache ($hits hit); lldb resolves $sym to $(echo "$lookup" | grep -oE 'registry/src/[^ ]*/memchr-2[^ ]*' | head -1)"
+  echo "E-01 PASS: memchr restored from the cache ($hits hit); lldb resolves $sym to $(echo "$lookup" | grep -E 'LineEntry:' | grep -oE '[^ ]+:[0-9]+:[0-9]+$' | head -1) in compile unit $(echo "$lookup" | grep -oE 'memchr-2[^ /]*/src/[^ "]*' | head -1)"
 else
   echo "E-01 FAIL: hits=$hits, rlib symbols in the binary: $(comm -12 "$W/rlib.syms" "$W/app.syms" | wc -l | tr -d ' ')"
   echo "--- t2 build:"; tail -20 "$W/t2.log"; echo "--- lldb:"; echo "$lookup" | tail -15; rc=1
