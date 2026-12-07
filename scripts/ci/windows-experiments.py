@@ -99,6 +99,7 @@ def e03():
           f"[dependencies]\ne03dep = {{ path = '{dep}' }}\n")
     write(os.path.join(app, "src", "main.rs"), 'fn main() { println!("{}", e03dep::value()); }\n')
 
+    print("E-03 with " + run(["cargo", "--version"], app, plain).stdout.strip())
     for mode in ("rustc", "native", "forward", "verbatim"):
         target = os.path.join(W, f"t-{mode}")
         env = dict(os.environ, RUSTC_WRAPPER=wrapper, E03_MODE=mode, E03_VAR="one",
@@ -140,9 +141,12 @@ def e03():
             if mode == "native":
                 rc = 1
         if mode == "rustc":
-            d = [f for f in os.listdir(os.path.join(target, "debug", "deps")) if f.startswith("e03dep") and f.endswith(".d")]
-            with open(os.path.join(target, "debug", "deps", d[0])) as f:
-                print(f"--- rustc's own dep-info:\n{f.read().rstrip()}")
+            # debug/deps/ up to Rust 1.99, debug/build/e03dep/<hash>/out/ from 1.100 (PROP-2026-0019).
+            found = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(target, "debug"))
+                     for f in fs if f.startswith("e03dep") and f.endswith(".d")]
+            if found:
+                with open(found[0]) as f:
+                    print(f"--- rustc's own dep-info ({found[0]}):\n{f.read().rstrip()}")
 
 
 def e04():

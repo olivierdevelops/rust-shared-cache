@@ -680,11 +680,13 @@ pub fn render_trim(report: &crate::domain::TrimReport, home: Option<&str>) -> St
             out.push_str(&format!("{dir}: nothing to trim\n"));
         }
         for skipped in &target.skipped {
-            if !skipped.ends_with("/tmp") {
+            if !(skipped.ends_with("/tmp") || skipped.ends_with("\\tmp")) {
                 skipped_profiles += 1;
             }
+            // Either separator: a profile is joined with the platform's (`\` on Windows).
             let relative = skipped
-                .strip_prefix(&format!("{}/", target.target_dir))
+                .strip_prefix(target.target_dir.as_str())
+                .and_then(|rest| rest.strip_prefix(['/', '\\']))
                 .unwrap_or(skipped);
             out.push_str(&format!("{dir}: skipped {relative} (build running)\n"));
         }

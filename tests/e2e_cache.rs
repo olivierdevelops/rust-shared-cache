@@ -16,6 +16,17 @@ fn app_binary(app: &Path) -> PathBuf {
     app.join(format!("target/debug/app{}", std::env::consts::EXE_SUFFIX))
 }
 
+/// The canonical path as Cargo and rustc spell it: on Windows without the verbatim prefix `\\?\`
+/// that `canonicalize` adds (it would not match the paths in Cargo's arguments and output).
+fn real_path(path: &Path) -> PathBuf {
+    let canonical = path.canonicalize().unwrap();
+    let text = canonical.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if cfg!(windows) => PathBuf::from(rest),
+        _ => canonical,
+    }
+}
+
 fn wrapper() -> PathBuf {
     // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
     PathBuf::from(env!("CARGO_BIN_EXE_rust-cache-rustc"))
@@ -1357,7 +1368,7 @@ fn out_dir_dep_info(app: &Path, crate_prefix: &str) -> String {
 fn out_dir_reader_shares_across_projects() {
     let dir = tempfile::tempdir().unwrap();
     // The real path: on macOS /var is a link to /private/var, and Cargo sees the latter.
-    let root = dir.path().canonicalize().unwrap();
+    let root = real_path(dir.path());
     let cache = root.as_path().join("cache");
     let (cargo_home, a, b) = generated_fixture(root.as_path(), "gen-share", "");
 
@@ -1382,7 +1393,7 @@ fn out_dir_reader_shares_across_projects() {
 fn out_dir_embedding_is_not_stored() {
     let dir = tempfile::tempdir().unwrap();
     // The real path: on macOS /var is a link to /private/var, and Cargo sees the latter.
-    let root = dir.path().canonicalize().unwrap();
+    let root = real_path(dir.path());
     let cache = root.as_path().join("cache");
     let (cargo_home, a, b) = generated_fixture(
         root.as_path(),
@@ -1687,9 +1698,9 @@ fn internal_panic_falls_back_to_rustc() {
         .output()
         .unwrap();
     assert!(stock.status.success());
-    // ld64 records object-file times in the debug map, so two macOS links never match byte for
-    // byte (TEST-2026-0019 F-2); the comparison holds on Linux and Windows.
-    if !cfg!(target_os = "macos") {
+    // ld64 records object-file times in the debug map (TEST-2026-0019 F-2) and MSVC's linker a
+    // time stamp and a PDB GUID, so two links match byte for byte only on Linux.
+    if rust_shared_cache::infra::platform::linked_outputs_reproducible() {
         assert_eq!(
             std::fs::read(app_binary(&app)).unwrap(),
             fallback_binary,

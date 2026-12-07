@@ -180,7 +180,9 @@ pub fn access_times_maintained(_path: &Path) -> Option<bool> {
     None
 }
 
-/// Whether the linker reproduces linked outputs byte for byte, so they may be cached.
+/// MSVC's linker writes a time stamp into the PE header and a fresh GUID into the PDB reference, so a
+/// build script, proc-macro or binary differs between two links (the second Windows CI run,
+/// 2026-12-07: `CACHE DIVERGENCE` for build scripts under `RUST_CACHE_VERIFY=1`): never cached.
 pub fn linked_outputs_reproducible() -> bool {
-    true
+    false
 }

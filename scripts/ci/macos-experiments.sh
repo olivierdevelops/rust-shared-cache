@@ -22,7 +22,8 @@ hits=$(grep -c ': hit memchr' "$W/t2.log")
 # defined in libmemchr-*.rlib and linked into the binary. (A name lookup is not enough: std carries its
 # own copy of memchr, and #[inline] functions may be instantiated in the app's crate.) On macOS lldb
 # reads that code's line table from the object file inside the restored rlib (the debug map).
-rlib=$(ls "$W"/t2/debug/deps/libmemchr-*.rlib | head -1)
+# Up to Rust 1.99 the rlib is in debug/deps/, from 1.100 under debug/build/memchr/<hash>/ (PROP-2026-0019).
+rlib=$(find "$W/t2/debug" -name 'libmemchr-*.rlib' | head -1)
 nm -gU "$rlib" 2>/dev/null | awk '$2=="T"{print $3}' | grep '6memchr' | sort -u > "$W/rlib.syms"
 nm "$W/t2/debug/app" | awk '$2 ~ /^[Tt]$/ {print $3}' | sort -u > "$W/app.syms"
 resolved=0; lookup=""

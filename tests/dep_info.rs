@@ -168,12 +168,19 @@ fn paths_escape_spaces_and_deduplicate() {
     );
 }
 
-// vhco:test closure.render_dep_info -- every character rustc and Cargo cannot share an escape for is refused, as are empty paths and empty lists
+// vhco:test closure.render_dep_info -- every character rustc and Cargo cannot share an escape for is refused, as are empty paths and empty lists; on Windows backslash separators and the drive colon are representable (PROP-2026-0017 C-07)
 #[test]
 fn unrepresentable_paths_are_refused() {
-    for bad in [
-        "", "a\0b", "a\nb", "a\rb", "a\tb", "a#b", "a$b", "a:b", "a\\b",
-    ] {
+    let platform_bad: &[&str] = if cfg!(windows) {
+        &["a:b", "C:", "a\\"]
+    } else {
+        &["a:b", "a\\b"]
+    };
+    for bad in ["", "a\0b", "a\nb", "a\rb", "a\tb", "a#b", "a$b"]
+        .iter()
+        .chain(platform_bad)
+    {
+        let bad = *bad;
         assert_eq!(
             render_dep_info(&paths(&[bad]), &paths(&["s.rs"]), &[]),
             Err(DepInfoError::InvalidPath),
