@@ -2459,11 +2459,14 @@ fn going_back_reruns_no_cached_build_script() {
     assert!(first.success, "{}", first.stderr);
     let (_, _, other) = build_counting_runs(&b, &cache, &[]);
     assert!(other.success, "{}", other.stderr);
-    assert!(
-        count(&other.stderr, ": hit build_script_build") > 0,
-        "{}",
-        other.stderr
-    );
+    // On macOS a build script, being a linked executable, is compiled, never served
+    // (TEST-2026-0019 F-2); everywhere else B reuses A's.
+    let expected = if cfg!(target_os = "macos") {
+        "uncacheable (linked-output-unreproducible)"
+    } else {
+        ": hit build_script_build"
+    };
+    assert!(count(&other.stderr, expected) > 0, "{}", other.stderr);
 
     let (_, runs, back) = build_counting_runs(&a, &cache, &[]);
     assert!(back.success, "{}", back.stderr);

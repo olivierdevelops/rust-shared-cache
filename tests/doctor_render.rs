@@ -291,13 +291,9 @@ fn lines_are_inserted_after_their_neighbour() {
 fn doctor_in_a_closed_pipe() {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
-    let mut path = std::env::current_exe().unwrap();
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
     let cache = tempfile::tempdir().unwrap();
-    let mut child = Command::new(path.join("cargo-shared-cache"))
+    // Cargo's own path to the binary (its directory differs between Cargo versions).
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cargo-shared-cache"))
         .arg("doctor")
         .env("XDG_CACHE_HOME", cache.path())
         .stdout(Stdio::piped())

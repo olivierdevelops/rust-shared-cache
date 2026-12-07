@@ -6,7 +6,7 @@
 # Usage: scripts/ci/macos-experiments.sh <dir with rust-cache-rustc and cargo-shared-cache>
 set -u
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
-B="$1"; W=$(mktemp -d); rc=0
+B=$(cd "$1" && pwd); W=$(mktemp -d); rc=0
 export XDG_CACHE_HOME="$W/cache" RUST_CACHE_NO_AUTO_GC=1 RUST_CACHE_VERBOSE=1
 cargo new -q --name app "$W/app"
 printf 'memchr = "2"\n' >> "$W/app/Cargo.toml"
