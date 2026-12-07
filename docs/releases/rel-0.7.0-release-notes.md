@@ -2,10 +2,10 @@
 document_id: REL-0.7.0
 title: Release Notes — rust-shared-cache v0.7.0
 document_type: release
-status: draft
+status: released
 created_date: 2026-12-07
 last_updated: 2026-12-07
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -25,7 +25,7 @@ affected_versions:
   to: "0.7.0"
 version: "0.7.0"
 git_tag: v0.7.0
-commit_sha: null
+commit_sha: 92e80c504769c2fb6f7748f125018c60fa619524
 release_date: 2026-12-07
 source_branch: master
 previous_version: "0.6.1"
@@ -74,7 +74,7 @@ next_review_date: 2026-12-31
 
 # Release Notes — v0.7.0
 
-> **Status:** Draft, ready to tag on the owner's request (2026-12-07).
+> **Status:** Released: annotated tag `v0.7.0` on `92e80c5`, on the owner's request (2026-12-07). Installed on this machine from the tag (`cargo-shared-cache` sha256 55040cc7…, `rust-cache-rustc` 992a55c3…). Tag not pushed.
 > **Previous:** [REL-0.6.1](rel-0.6.1-release-notes.md) · **Plans:** PLAN-2026-0022, PLAN-2026-0024
 > **Owner:** Oliver Luo
 
@@ -83,7 +83,7 @@ next_review_date: 2026-12-31
 | Field | Value |
 |---|---|
 | Version | 0.7.0 |
-| Git tag | `v0.7.0` (annotated), commit recorded after tagging |
+| Git tag | `v0.7.0` (annotated) on `92e80c5` |
 | Owner approval | PROP-2026-0017 r2 and PROP-2026-0019 r2 (2026-12-07); tag requested 2026-12-07 |
 | Key schema | 7 (unchanged) |
 | Minimum Rust | 1.89 |
@@ -149,4 +149,5 @@ PLAN-2026-0023, INC-2026-0009.
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-12-07 | Claude | Released; identity recorded |
 | 1 | 2026-12-07 | Claude | Draft, ready to tag |
