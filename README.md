@@ -41,14 +41,15 @@ runs. On Rust 1.100 rust-shared-cache restores the same compiles (after `cargo c
 
 What the tools cache differs, and that explains most of the gap:
 
-- **kache** caches every rustc call, including your own crates and the linking of binaries, and rewrites
-  paths so a new location hits; a rebuild after `cargo clean` hardly compiles anything. Its outputs are not
+- **kache** caches every rustc call, including your own crates and the linking of binaries, and the
+  C/C++ that build scripts compile (the `cc` crate, from version 1.2.66, sends it through kache when kache
+  is `RUSTC_WRAPPER`). It rewrites paths so a new location hits; a rebuild after `cargo clean` hardly compiles anything. Its outputs are not
   byte-identical to a normal build (a restored ripgrep binary works, but differs from stock Cargo's in the
   same directory), and it used the most disk here.
-- **sccache** caches every rustc call it can, including your own crates, and, when it is also set as
-  the C compiler (`CC="sccache cc"`, not done here), the C/C++ that build scripts compile. Its keys include paths, so a new location partly misses unless `SCCACHE_BASEDIRS` lists
+- **sccache** caches every rustc call it can, including your own crates, and the C/C++ that build
+  scripts compile (the `cc` crate sends it through sccache when sccache is `RUSTC_WRAPPER`). Its keys include paths, so a new location partly misses unless `SCCACHE_BASEDIRS` lists
   the directories to strip.
-- **rust-shared-cache** caches only dependencies, in a form byte-identical to a normal build (every hit
+- **rust-shared-cache** caches only dependencies' Rust (not your own crates, not C), in a form byte-identical to a normal build (every hit
   can be checked with `RUST_CACHE_VERIFY=1`), and hard-links them into each `target/` instead of
   copying, so it is the only tool here that uses less disk than stock Cargo.
 
@@ -154,7 +155,7 @@ once a day.
 
 | | rust-shared-cache | sccache 0.21 (local disk) | kache 2.5.1 (local) | one shared `CARGO_TARGET_DIR` |
 |---|---|---|---|---|
-| What is cached | dependencies' rustc outputs | every cacheable rustc call, and C/C++ from build scripts when set as `CC` | every rustc call, including your own crates and linked binaries | everything, while flags and features agree |
+| What is cached | dependencies' rustc outputs | every cacheable rustc call, and C/C++ from build scripts (`cc` crate) | every rustc call, including your own crates and linked binaries, and C/C++ from build scripts (`cc` ≥ 1.2.66) | everything, while flags and features agree |
 | Same dependency in another project, checkout or worktree | reused (paths are not in the key) | partly missed (here 939 of 1,697 restored) unless `SCCACHE_BASEDIRS` lists the directories | reused (paths rewritten) | reused only while every project agrees on features and flags; otherwise rebuilt and overwritten |
 | Output of a hit | byte-identical to a normal build; `RUST_CACHE_VERIFY=1` checks it | — | differs from a normal build (paths) | — |
 | Disk | one copy, hard-linked into each `target/` | a second copy in its cache, plus every `target/` | a second copy in its cache, plus every `target/` | one directory |
