@@ -5,12 +5,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn bin_dir() -> PathBuf {
-    let mut path = std::env::current_exe().unwrap();
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    path
+    // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
+    PathBuf::from(env!("CARGO_BIN_EXE_cargo-shared-cache"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 fn cli() -> PathBuf {

@@ -7,12 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn wrapper() -> PathBuf {
-    let mut path = std::env::current_exe().unwrap();
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    path.join("rust-cache-rustc")
+    // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
+    PathBuf::from(env!("CARGO_BIN_EXE_rust-cache-rustc"))
 }
 
 /// A project with one tiny, dependency-free local crate plus a real dependency.
@@ -330,12 +326,8 @@ fn caller_remapped_projects_reuse_within_one_project_only() {
 }
 
 fn cli() -> PathBuf {
-    let mut path = std::env::current_exe().unwrap();
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    path.join("cargo-shared-cache")
+    // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
+    PathBuf::from(env!("CARGO_BIN_EXE_cargo-shared-cache"))
 }
 
 fn files_under(root: &Path) -> Vec<PathBuf> {

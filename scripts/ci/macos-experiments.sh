@@ -7,7 +7,8 @@
 set -u
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 B=$(cd "$1" && pwd); W=$(mktemp -d); rc=0
-export XDG_CACHE_HOME="$W/cache" RUST_CACHE_NO_AUTO_GC=1 RUST_CACHE_VERBOSE=1
+# Threshold 0: E-01 is about debug info, and memchr compiles faster than the default on fast runners.
+export XDG_CACHE_HOME="$W/cache" RUST_CACHE_NO_AUTO_GC=1 RUST_CACHE_VERBOSE=1 RUST_CACHE_MIN_COMPILE_MS=0
 cargo new -q --name app "$W/app"
 printf 'memchr = "2"\n' >> "$W/app/Cargo.toml"
 echo 'fn main() { let hay = std::env::args().collect::<Vec<_>>().join(" "); println!("{:?}", memchr::memchr(b'"'"'x'"'"', hay.as_bytes())); }' > "$W/app/src/main.rs"
@@ -20,13 +21,17 @@ lookup=$(lldb -b -o "image lookup -v -r -n 'memchr::memchr::memchr$'" "$W/t2/deb
 if [ "$hits" -ge 1 ] && echo "$lookup" | grep -q 'LineEntry:.*memchr'; then
   echo "E-01 PASS: memchr restored from the cache ($hits hit) and lldb resolves its source lines"
 else
-  echo "E-01 FAIL: hits=$hits"; echo "$lookup" | tail -15; rc=1
+  echo "E-01 FAIL: hits=$hits"; echo "--- t2 build:"; tail -20 "$W/t2.log"; echo "--- lldb:"; echo "$lookup" | tail -15; rc=1
 fi
 
 # E-02: age every fingerprint file, rebuild with nothing to do, check the kind files were read.
 fp="$W/t2/debug/.fingerprint"
 find "$fp" -type f -exec touch -a -t 202001010000 {} +
+probe=$(find "$fp" -type f -name 'lib-memchr' | head -1)
+times() { if stat -f '%Sa' / >/dev/null 2>&1; then stat -f 'atime %Sa  mtime %Sm' "$1"; else stat -c 'atime %x  mtime %y' "$1"; fi; }
+echo "E-02 before: $(times "$probe")"
 ( cd "$W/app" && CARGO_TARGET_DIR="$W/t2" RUSTC_WRAPPER="$B/rust-cache-rustc" cargo build -q ) || rc=1
+echo "E-02 after:  $(times "$probe")"
 fresh=$(find "$fp" -type f -name 'lib-memchr' -newerat 2021-01-01 | wc -l | tr -d ' ')
 noatime=$(mount | grep -c ' / .*noatime')
 if [ "$fresh" -ge 1 ]; then

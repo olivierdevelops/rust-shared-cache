@@ -8,12 +8,12 @@ use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
 fn bin(name: &str) -> PathBuf {
-    let mut path = std::env::current_exe().unwrap();
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
+    // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
+    match name {
+        "cargo-shared-cache" => PathBuf::from(env!("CARGO_BIN_EXE_cargo-shared-cache")),
+        "rust-cache-rustc" => PathBuf::from(env!("CARGO_BIN_EXE_rust-cache-rustc")),
+        other => panic!("unknown binary {other}"),
     }
-    path.join(name)
 }
 
 /// A crate with a feature, a unit test and a real dependency.

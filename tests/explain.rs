@@ -178,12 +178,8 @@ fn reference_variant_order() {
 }
 
 fn cli() -> PathBuf {
-    let mut path = std::env::current_exe().unwrap();
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    path.join("cargo-shared-cache")
+    // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
+    PathBuf::from(env!("CARGO_BIN_EXE_cargo-shared-cache"))
 }
 
 // vhco:test explain.compare_variants -- T-04: an unknown crate prints "not in the cache" and exits 0; an invalid name exits 2 with the exact error; an empty cache says so
