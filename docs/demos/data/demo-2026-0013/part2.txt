@@ -1,0 +1,16 @@
+$ cargo build -q && cargo build -q --features extra     # two configurations of app
+$ ls target/debug/build/app/
+019ac7dc257e8393
+0b40c137eb262709
+$ touch -a -m -d '3 days ago' target/debug/build/app/019ac7dc257e8393/fingerprint target/debug/build/app/019ac7dc257e8393/fingerprint/*     # the first configuration, unused for 3 days
+$ cargo shared-cache trim --dry-run .
+<demo>/t/target: would remove 1 superseded units, 0 incremental dirs, 0 tmp entries (52.0 KiB freed on disk)
+trim: would free 52.0 KiB in 1 target dirs (0 profiles skipped; units unused for 2 days)
+$ cargo shared-cache trim .
+<demo>/t/target: removed 1 superseded units, 0 incremental dirs, 0 tmp entries (52.0 KiB freed on disk)
+trim: freed 52.0 KiB in 1 target dirs (0 profiles skipped; units unused for 2 days)
+exit 0
+$ ls target/debug/build/app/
+0b40c137eb262709
+$ cargo build --features extra -v 2>&1 | grep -cE "^ +(Compiling|Dirty)"    # the current configuration
+0

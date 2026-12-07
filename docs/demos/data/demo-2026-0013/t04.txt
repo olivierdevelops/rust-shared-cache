@@ -1,0 +1,58 @@
+== g with CARGO_BUILD_BUILD_DIR=<demo>/bd-g
+      5 rust-cache-rustc: miss build_script_build
+      1 rust-cache-rustc: miss libc
+      1 rust-cache-rustc: miss memchr
+      1 rust-cache-rustc: miss proc_macro2
+      1 rust-cache-rustc: miss quote
+      1 rust-cache-rustc: miss serde
+      1 rust-cache-rustc: miss serde_core
+      1 rust-cache-rustc: miss serde_derive
+      1 rust-cache-rustc: miss syn
+      1 rust-cache-rustc: miss unicode_ident
+      1 rust-cache-rustc: uncacheable (incremental)
+== h with CARGO_BUILD_BUILD_DIR=<demo>/bd-h
+      5 rust-cache-rustc: hit build_script_build
+      1 rust-cache-rustc: hit libc
+      1 rust-cache-rustc: hit memchr
+      1 rust-cache-rustc: hit proc_macro2
+      1 rust-cache-rustc: hit quote
+      1 rust-cache-rustc: hit serde
+      1 rust-cache-rustc: hit serde_core
+      1 rust-cache-rustc: hit serde_derive
+      1 rust-cache-rustc: hit syn
+      1 rust-cache-rustc: hit unicode_ident
+      1 rust-cache-rustc: uncacheable (incremental)
+== h again (no change)
+     10        Fresh
+== layout
+<demo>/bd-h:
+.
+..
+CACHEDIR.TAG
+debug
+.rustc_info.json
+
+<demo>/bd-h/debug:
+.
+..
+h/target:
+.
+..
+CACHEDIR.TAG
+debug
+
+h/target/debug:
+.
+..
+.cargo-artifact-lock
+.cargo-lock
+examples
+== trim dry run on the build dir and on target
+<demo>/bd-h: nothing to trim
+trim: would free 0 B in 1 target dirs (0 profiles skipped; units unused for 2 days)
+exit 0
+error: h is not a Cargo target directory and has no target/ that is
+exit 0
+== recorded target dirs
+<demo>/bd-g
+<demo>/bd-h

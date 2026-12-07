@@ -1,0 +1,22 @@
+$ cargo --version
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+
+$ (cd a && cargo build)        # first project fills the cache
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.46s
+
+$ (cd b && RUST_CACHE_VERBOSE=1 cargo build 2>&1 | grep -c "rust-cache-rustc: hit")   # second project
+14
+
+$ (cd b && RUST_CACHE_VERBOSE=1 cargo build 2>&1 | grep -E "uncacheable|Finished")
+rust-cache-rustc: uncacheable (incremental)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.01s
+
+$ (cd b && touch src/main.rs 2>/dev/null; touch src/*.rs; cargo build -v 2>&1 | grep -E "^ +(Fresh|Dirty|Compiling)" | sort | uniq -c | sort -rn | head -3)   # restored crates stay fresh
+      1 Compiling
+      1 Dirty
+      9 Fresh
+
+$ ls b/target/debug/build/libc/
+4bd5f95d93d206e0
+ab72ffa6b83115cf
+e435725de5327f27
