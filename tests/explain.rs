@@ -48,6 +48,7 @@ fn entry(
             .collect(),
         output_digests: vec![format!("{key:0<16}")[..16].to_string()],
         compile_ms: None,
+        own_crate: false,
     }
 }
 
@@ -682,6 +683,8 @@ fn summarize_reuse_counts_other_target_dirs_only() {
             restored_bytes: 2010,
             avoided_ms: 3000,
             timed_reused_entries: 1,
+            own_crate_entries: 0,
+            own_crate_bytes: 0,
         }
     );
 
@@ -708,6 +711,14 @@ fn summarize_reuse_counts_other_target_dirs_only() {
         ..Default::default()
     };
     assert!(render_reuse_summary(&long).contains("at least 1h 2m 3s"));
+    // PROP-2026-0012 C-06: own-crate entries are counted apart, and the line appears only with them.
+    let own = summarize_reuse(&[ExplainedEntry {
+        own_crate: true,
+        ..entry("o", None, 2048, &[("/p", 1)])
+    }]);
+    assert_eq!((own.own_crate_entries, own.own_crate_bytes), (1, 2048));
+    assert!(render_reuse_summary(&own).contains("  of them own crates       1  (2.0 KiB)\n"));
+    assert!(!text.contains("own crates"));
     assert_eq!(
         render_reuse_summary(&ReuseSummary::default()),
         "Cache reuse (from the cache; all projects):\n  no entries yet — build a project with the cache enabled\n"

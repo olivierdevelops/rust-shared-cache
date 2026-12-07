@@ -30,14 +30,15 @@ pub struct Manifest {
     pub outputs: Vec<OutputFile>,
 }
 
-// vhco:domain StorePlan { build_key: BuildKey; files: Vec<OutputFile> }
-// vhco:about What to write into the cache for one compilation.
+// vhco:domain StorePlan { build_key: BuildKey; files: Vec<OutputFile>; diagnostics: Option<Vec<String>> }
+// vhco:about What to write into the cache for one compilation. `diagnostics`: for an own crate, the stderr lines its compile printed (artifact notifications left out), stored with the entry and replayed on a hit (PROP-2026-0012 IO-02); `None` for dependencies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorePlan {
     pub build_key: BuildKey,
     pub crate_name: String,
     pub files: Vec<OutputFile>,
     pub source_dir: PathBuf,
+    pub diagnostics: Option<Vec<String>>,
 }
 
 // vhco:domain Placement { relative_name: String; destination: PathBuf; mode: u32 }

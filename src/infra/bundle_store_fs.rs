@@ -191,6 +191,9 @@ fn digest_prefix(digest: &str) -> Option<String> {
     (digest.len() >= 16 && digest.is_char_boundary(16)).then(|| digest[..16].to_string())
 }
 
+/// An own crate's recorded stderr lines, inside its entry (PROP-2026-0012 IO-02).
+const DIAGNOSTICS_FILE: &str = "diagnostics.jsonl";
+
 impl BundleStore for BundleStoreFs {
     fn load_manifest(&self, key: &BuildKey) -> Option<Manifest> {
         let text = std::fs::read_to_string(self.manifest_path(key)).ok()?;
@@ -239,6 +242,16 @@ impl BundleStore for BundleStoreFs {
             });
         }
 
+        // An own crate's diagnostics record goes in with the files, so the entry is published
+        // with its record or not at all (PROP-2026-0012 R4).
+        if let Some(lines) = &plan.diagnostics {
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            if let Err(error) = std::fs::write(staging.join(DIAGNOSTICS_FILE), text) {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(format!("writing the diagnostics record: {error}"));
+            }
+        }
+
         std::fs::create_dir_all(entry.parent().unwrap_or(&self.root)).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_dir_all(&entry);
         std::fs::rename(&staging, &entry).map_err(|e| e.to_string())?;
@@ -268,6 +281,11 @@ impl BundleStore for BundleStoreFs {
             .iter()
             .map(|name| (name.clone(), hash_file(&files_dir.join(name))))
             .collect()
+    }
+
+    fn load_diagnostics(&self, key: &BuildKey) -> Option<Vec<String>> {
+        let text = std::fs::read_to_string(self.entry_dir(key).join(DIAGNOSTICS_FILE)).ok()?;
+        Some(text.lines().map(String::from).collect())
     }
 
     fn discard(&self, key: &BuildKey) -> bool {

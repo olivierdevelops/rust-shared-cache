@@ -1,7 +1,7 @@
 use crate::domain::{BuildKey, Manifest, ObservedDigests, OutputFile, RestorePlan, StorePlan};
 use std::path::Path;
 
-// vhco:port BundleStore { load_manifest(BuildKey) -> Option<Manifest>; store(StorePlan) -> bool; restore(RestorePlan) -> bool; digest_outputs(BuildKey, Vec<String>) -> Vec<String>; discard(BuildKey) -> bool }
+// vhco:port BundleStore { load_manifest(BuildKey) -> Option<Manifest>; store(StorePlan) -> bool; restore(RestorePlan) -> bool; digest_outputs(BuildKey, Vec<String>) -> Vec<String>; discard(BuildKey) -> bool; load_diagnostics(BuildKey) -> Option<Vec<String>> }
 // vhco:about Durable storage of cached compilation outputs, keyed by build key.
 pub trait BundleStore {
     fn load_manifest(&self, key: &BuildKey) -> Option<Manifest>;
@@ -12,6 +12,9 @@ pub trait BundleStore {
     fn digest_outputs(&self, key: &BuildKey, names: &[String]) -> ObservedDigests;
     /// Remove one entry. Returns whether it is gone.
     fn discard(&self, key: &BuildKey) -> bool;
+    /// The diagnostics record stored with an own crate's entry, one string per line; `None` when
+    /// there is none or it cannot be read (PROP-2026-0012 IO-02).
+    fn load_diagnostics(&self, key: &BuildKey) -> Option<Vec<String>>;
 }
 
 // vhco:port OutputScanner { scan(PathBuf) -> Vec<OutputFile> }

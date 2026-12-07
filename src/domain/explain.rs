@@ -60,7 +60,7 @@ pub struct Consumer {
     pub last_used: i64,
 }
 
-// vhco:domain ExplainedEntry { key: String; crate_name: String; allocated_bytes: u64; explanation: Option<Explanation>; consumers: Vec<Consumer>; output_digests: Vec<String>; compile_ms: Option<u64> }
+// vhco:domain ExplainedEntry { key: String; crate_name: String; allocated_bytes: u64; explanation: Option<Explanation>; consumers: Vec<Consumer>; output_digests: Vec<String>; compile_ms: Option<u64>; own_crate: bool }
 // vhco:about One cache entry as why/align/stats see it: its manifest's crate and output digests (16-hex prefixes, sorted), its allocated bytes, its explanation if one was recorded, its consumers, and how long the stored compilation took when that was recorded (PROP-2026-0010 TYPE-02; absent for entries stored before v0.5.0).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExplainedEntry {
@@ -71,9 +71,12 @@ pub struct ExplainedEntry {
     pub consumers: Vec<Consumer>,
     pub output_digests: Vec<String>,
     pub compile_ms: Option<u64>,
+    /// The entry holds one of the user's own crates (it has a diagnostics record; PROP-2026-0012).
+    #[serde(default)]
+    pub own_crate: bool,
 }
 
-// vhco:domain ReuseSummary { entries: u64; entry_bytes: u64; reused_entries: u64; reused_bytes: u64; restores: u64; restored_bytes: u64; avoided_ms: u64; timed_reused_entries: u64 }
+// vhco:domain ReuseSummary { entries: u64; entry_bytes: u64; reused_entries: u64; reused_bytes: u64; restores: u64; restored_bytes: u64; avoided_ms: u64; timed_reused_entries: u64; own_crate_entries: u64; own_crate_bytes: u64 }
 // vhco:about What the cache has served, read from the cache itself (PROP-2026-0010 TYPE-01). Every figure is a lower bound: restores count once per (entry, other target directory), never per rebuild.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReuseSummary {
@@ -85,6 +88,9 @@ pub struct ReuseSummary {
     pub restored_bytes: u64,
     pub avoided_ms: u64,
     pub timed_reused_entries: u64,
+    /// Entries of the user's own crates (RUST_CACHE_WORKSPACE), included in `entries`.
+    pub own_crate_entries: u64,
+    pub own_crate_bytes: u64,
 }
 
 // vhco:domain Difference { field: String; added: Vec<String>; removed: Vec<String> }

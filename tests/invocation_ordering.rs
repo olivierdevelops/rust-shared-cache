@@ -38,7 +38,8 @@ fn parsed_for(out_dir: &str) -> ParsedInvocation {
 
 fn key_for(args: &[&str], parsed: &ParsedInvocation) -> String {
     let argv = argv(args);
-    let normalized = normalize_arguments(parsed, &argv, &ConstantDigester, &TestRegistry, None);
+    let normalized =
+        normalize_arguments(parsed, &argv, &ConstantDigester, &TestRegistry, None, false);
     compute_key(&normalized, &compiler(), &[]).hex
 }
 

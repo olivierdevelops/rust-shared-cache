@@ -30,7 +30,8 @@ fn parsed_for(out_dir: &str) -> ParsedInvocation {
 
 fn key_for(args: &[&str], parsed: &ParsedInvocation) -> String {
     let argv = argv(args);
-    let normalized = normalize_arguments(parsed, &argv, &ConstantDigester, &TestRegistry, None);
+    let normalized =
+        normalize_arguments(parsed, &argv, &ConstantDigester, &TestRegistry, None, false);
     compute_key(&normalized, &compiler(), &[]).hex
 }
 
@@ -70,7 +71,14 @@ fn key_changes_per_compilation_flag() {
 fn key_changes_on_compiler() {
     let args = argv(&["--crate-name", "serde"]);
     let parsed = parsed_for("/p/deps");
-    let normalized = normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry, None);
+    let normalized = normalize_arguments(
+        &parsed,
+        &args,
+        &ConstantDigester,
+        &TestRegistry,
+        None,
+        false,
+    );
     let a = compute_key(&normalized, &compiler(), &[]);
     let b = compute_key(
         &normalized,
@@ -89,12 +97,19 @@ fn key_follows_source_contents() {
     let args = argv(&["--crate-name", "serde"]);
     let parsed = parsed_for("/p/deps");
     let with_constant = compute_key(
-        &normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry, None),
+        &normalize_arguments(
+            &parsed,
+            &args,
+            &ConstantDigester,
+            &TestRegistry,
+            None,
+            false,
+        ),
         &compiler(),
         &[],
     );
     let with_path = compute_key(
-        &normalize_arguments(&parsed, &args, &PathDigester, &TestRegistry, None),
+        &normalize_arguments(&parsed, &args, &PathDigester, &TestRegistry, None, false),
         &compiler(),
         &[],
     );
@@ -106,7 +121,14 @@ fn key_follows_source_contents() {
 fn key_changes_on_environment() {
     let args = argv(&["--crate-name", "serde"]);
     let parsed = parsed_for("/p/deps");
-    let normalized = normalize_arguments(&parsed, &args, &ConstantDigester, &TestRegistry, None);
+    let normalized = normalize_arguments(
+        &parsed,
+        &args,
+        &ConstantDigester,
+        &TestRegistry,
+        None,
+        false,
+    );
     let bare = compute_key(&normalized, &compiler(), &[]);
     let with_env = compute_key(
         &normalized,
@@ -135,6 +157,37 @@ fn diagnostic_flags_do_not_change_the_key() {
         &parsed,
     );
     assert_eq!(plain, noisy);
+}
+
+// vhco:test invocation.normalize_arguments -- PROP-2026-0012 T-02 (R3): for an own crate the diagnostic flags stay in the key, because its hit replays messages rendered as they asked; a dependency's key still ignores them
+#[test]
+fn own_crates_key_their_diagnostic_flags() {
+    let parsed = parsed_for("/p/deps");
+    let own = |args: &[&str]| {
+        let normalized = normalize_arguments(
+            &parsed,
+            &argv(args),
+            &ConstantDigester,
+            &TestRegistry,
+            None,
+            true,
+        );
+        compute_key(&normalized, &compiler(), &[]).hex
+    };
+    let base = ["--crate-name", "app", "--error-format=json"];
+    let short = own(&[&base[..], &["--diagnostic-width=80"]].concat());
+    let wide = own(&[&base[..], &["--diagnostic-width=120"]].concat());
+    let ansi = own(&[&base[..], &["--json=diagnostic-rendered-ansi"]].concat());
+    assert_ne!(short, wide);
+    assert_ne!(own(&base), ansi);
+    assert_eq!(
+        short,
+        own(&[&base[..], &["--diagnostic-width=80"]].concat())
+    );
+    assert_eq!(
+        key_for(&[&base[..], &["--diagnostic-width=80"]].concat(), &parsed),
+        key_for(&[&base[..], &["--diagnostic-width=120"]].concat(), &parsed)
+    );
 }
 
 // vhco:test invocation.normalize_arguments -- reordering equivalent flags does not change the key
@@ -170,7 +223,8 @@ fn out_dir_is_keyed_when_paths_are_not_remapped() {
 }
 
 fn key_owned(args: &[String], parsed: &ParsedInvocation, owned: Option<&RemapRule>) -> String {
-    let normalized = normalize_arguments(parsed, args, &ConstantDigester, &TestRegistry, owned);
+    let normalized =
+        normalize_arguments(parsed, args, &ConstantDigester, &TestRegistry, owned, false);
     compute_key(&normalized, &compiler(), &[]).hex
 }
 

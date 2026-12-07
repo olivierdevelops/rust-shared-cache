@@ -13,6 +13,8 @@ pub fn resolve_policy(overrides: &PolicyOverrides) -> PolicyResolution {
     let mut policy = CachePolicy {
         read_only: overrides.read_only,
         cache_linked_outputs: overrides.linked_outputs_reproducible,
+        // vhco:todo own-crates-opt-in -- own crates are cached only when the user asked for it with RUST_CACHE_WORKSPACE; without it nothing changes (PROP-2026-0012 R1)
+        cache_project_crates: overrides.workspace,
         ..CachePolicy::default()
     };
     let mut threshold_source = PolicySource::Default;

@@ -96,6 +96,7 @@ impl FsExplainStore {
             consumers,
             output_digests,
             compile_ms,
+            own_crate: dir.join("diagnostics.jsonl").is_file(),
         })
     }
 }

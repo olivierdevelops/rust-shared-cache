@@ -58,7 +58,7 @@ struct ClassifiedToken {
     position: usize,
 }
 
-// vhco:usecase invocation.normalize_arguments(parsed: ParsedInvocation, argv: Vec<String>, owned_remap: Option<RemapRule>) -> NormalizedInvocation needs SourceDigester, FlagRegistry
+// vhco:usecase invocation.normalize_arguments(parsed: ParsedInvocation, argv: Vec<String>, owned_remap: Option<RemapRule>, keep_diagnostic_flags: bool) -> NormalizedInvocation needs SourceDigester, FlagRegistry
 // vhco:label Normalize an invocation for keying
 // vhco:about Produces a canonical, path-free view of the command line plus digests of everything it reads. Two projects compiling identical code must reach the same result — but two DIFFERENT compilations must not, which is why ordering is preserved per flag rather than sorted away.
 pub fn normalize_arguments(
@@ -67,6 +67,7 @@ pub fn normalize_arguments(
     digester: &dyn SourceDigester,
     registry: &dyn FlagRegistry,
     owned_remap: Option<&RemapRule>,
+    keep_diagnostic_flags: bool,
 ) -> NormalizedInvocation {
     // vhco:todo validate-owned-remap -- treat the injected rule as owned only if it is absolute, maps onto /__rust_cache_target__, contains the output directory, and is the ONLY remap in argv, written exactly as injected; only then is its source side replaced by the destination identity. Any other shape keeps full path identity
     let owned = owned_token(parsed, argv, owned_remap);
@@ -111,7 +112,8 @@ pub fn normalize_arguments(
         }
 
         // vhco:todo drop-diagnostic-flags -- these change how messages are rendered, never the artifacts produced
-        if DIAGNOSTIC_FLAGS.contains(&name.as_str()) {
+        // vhco:todo key-diagnostic-flags-of-own-crates -- an own crate's hit replays the messages its compile printed, and those are rendered as these flags asked; so they stay in its key (PROP-2026-0012 R3). Dependencies compile with --cap-lints allow, print nothing, and keep dropping them
+        if DIAGNOSTIC_FLAGS.contains(&name.as_str()) && !keep_diagnostic_flags {
             index += if has_inline { 1 } else { 2 };
             continue;
         }

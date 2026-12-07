@@ -34,7 +34,7 @@ impl CachePolicy {
     pub const MAX_MINIMUM_COMPILE_MS: u64 = 600_000;
 }
 
-// vhco:domain PolicyOverrides { read_only: bool; min_compile_ms: Option<String>; linked_outputs_reproducible: bool }
+// vhco:domain PolicyOverrides { read_only: bool; min_compile_ms: Option<String>; linked_outputs_reproducible: bool; workspace: bool }
 // vhco:about The raw policy inputs read from the environment at the edge, before any validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyOverrides {
@@ -42,6 +42,9 @@ pub struct PolicyOverrides {
     pub min_compile_ms: Option<String>,
     /// The platform's linker reproduces linked outputs byte for byte (false on macOS).
     pub linked_outputs_reproducible: bool,
+    /// `RUST_CACHE_WORKSPACE` is set to a non-empty value other than `0`: own crates are cached
+    /// too, when compiled without `-C incremental` (PROP-2026-0012).
+    pub workspace: bool,
 }
 
 impl Default for PolicyOverrides {
@@ -50,6 +53,7 @@ impl Default for PolicyOverrides {
             read_only: false,
             min_compile_ms: None,
             linked_outputs_reproducible: true,
+            workspace: false,
         }
     }
 }

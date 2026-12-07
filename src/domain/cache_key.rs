@@ -101,6 +101,9 @@ pub enum UncacheableReason {
     /// A linked output (proc-macro, dylib, cdylib, bin) on a platform whose linker does not
     /// reproduce it byte for byte (macOS; PROP-2026-0017, TEST-2026-0019 F-2).
     LinkedOutputUnreproducible,
+    /// An own crate's compile printed something that could not be recorded (not UTF-8, or
+    /// stderr unreadable); without its record the entry is not stored (PROP-2026-0012 R4).
+    DiagnosticsUnrecorded,
 }
 
 impl UncacheableReason {
@@ -121,16 +124,18 @@ impl UncacheableReason {
             UncacheableReason::ModuleLayoutUnverified => "module-layout-unverified",
             UncacheableReason::EmbedsTargetPath => "embeds-target-path",
             UncacheableReason::LinkedOutputUnreproducible => "linked-output-unreproducible",
+            UncacheableReason::DiagnosticsUnrecorded => "diagnostics-unrecorded",
         }
     }
 }
 
-// vhco:domain KeyDecision { cacheable: bool; reason: Option<UncacheableReason> }
-// vhco:about Whether this invocation may be cached, and if not, why.
+// vhco:domain KeyDecision { cacheable: bool; reason: Option<UncacheableReason>; own_crate: bool }
+// vhco:about Whether this invocation may be cached, and if not, why. `own_crate`: cacheable as the user's own code (RUST_CACHE_WORKSPACE), whose hits replay the compile's messages (PROP-2026-0012).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyDecision {
     pub cacheable: bool,
     pub reason: Option<UncacheableReason>,
+    pub own_crate: bool,
 }
 
 impl KeyDecision {
@@ -138,6 +143,15 @@ impl KeyDecision {
         KeyDecision {
             cacheable: true,
             reason: None,
+            own_crate: false,
+        }
+    }
+
+    /// Cacheable as the user's own crate (PROP-2026-0012).
+    pub fn own_crate() -> Self {
+        KeyDecision {
+            own_crate: true,
+            ..KeyDecision::cacheable()
         }
     }
 
@@ -145,6 +159,7 @@ impl KeyDecision {
         KeyDecision {
             cacheable: false,
             reason: Some(reason),
+            own_crate: false,
         }
     }
 }

@@ -100,6 +100,13 @@ pub fn render_reuse_summary(summary: &ReuseSummary) -> String {
         summary.entries,
         human_bytes(summary.entry_bytes)
     ));
+    if summary.own_crate_entries > 0 {
+        out.push_str(&format!(
+            "  of them own crates       {}  ({})\n",
+            summary.own_crate_entries,
+            human_bytes(summary.own_crate_bytes)
+        ));
+    }
     out.push_str(&format!(
         "  used by ≥ 2 target dirs  {}  ({})\n",
         summary.reused_entries,
@@ -308,8 +315,13 @@ pub fn render_doctor(report: &DoctorReport) -> String {
         crate::domain::PolicySource::Default => "default",
         crate::domain::PolicySource::Environment => "RUST_CACHE_MIN_COMPILE_MS",
     };
+    let own_crates = if report.policy.policy.cache_project_crates {
+        "on (RUST_CACHE_WORKSPACE)"
+    } else {
+        "off"
+    };
     out.push_str(&format!(
-        "store policy        min-compile-ms={} ({source})\n",
+        "store policy        min-compile-ms={} ({source}), own crates: {own_crates}\n",
         report.policy.policy.minimum_compile_time_ms
     ));
     // invariant report-remap (PROP-2026-0011) -- automatic remapping changes what a dependency's artifacts contain, so the report states whether it is active and, when it is, the exact debugger setting that maps the placeholder back to the real target directory

@@ -8,6 +8,7 @@ fn overrides(value: Option<&str>) -> PolicyOverrides {
         read_only: false,
         min_compile_ms: value.map(String::from),
         linked_outputs_reproducible: true,
+        workspace: false,
     }
 }
 
@@ -74,7 +75,28 @@ fn read_only_passes_through() {
         read_only: true,
         min_compile_ms: Some("250".into()),
         linked_outputs_reproducible: true,
+        workspace: false,
     });
     assert!(resolved.policy.read_only);
     assert_eq!(resolved.policy.minimum_compile_time_ms, 250);
+}
+
+// vhco:test cache.resolve_policy -- PROP-2026-0012 R1: own crates are cached only with RUST_CACHE_WORKSPACE; without it the policy is exactly the default
+#[test]
+fn own_crates_follow_the_workspace_setting() {
+    assert!(
+        !resolve_policy(&PolicyOverrides::default())
+            .policy
+            .cache_project_crates
+    );
+    assert_eq!(
+        resolve_policy(&PolicyOverrides::default()).policy,
+        CachePolicy::default()
+    );
+    let on = resolve_policy(&PolicyOverrides {
+        workspace: true,
+        ..PolicyOverrides::default()
+    });
+    assert!(on.policy.cache_project_crates);
+    assert!(on.policy.cache_dependencies);
 }

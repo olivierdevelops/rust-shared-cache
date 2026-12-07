@@ -61,7 +61,11 @@ pub fn classify_invocation(
         return KeyDecision::refuse(UncacheableReason::LinkedOutputUnreproducible);
     }
 
-    KeyDecision::cacheable()
+    if is_dependency {
+        KeyDecision::cacheable()
+    } else {
+        KeyDecision::own_crate()
+    }
 }
 
 /// Registry and git sources live under the Cargo home Cargo reports;

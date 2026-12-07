@@ -13,6 +13,13 @@ pub fn summarize_reuse(entries: &[ExplainedEntry]) -> ReuseSummary {
         // vhco:todo saturate -- every sum saturates instead of overflowing
         summary.entries = summary.entries.saturating_add(1);
         summary.entry_bytes = summary.entry_bytes.saturating_add(entry.allocated_bytes);
+        // vhco:todo count-own-crates -- entries of the user's own crates are counted apart as well, so the share own-crate caching takes is visible (PROP-2026-0012 C-06)
+        if entry.own_crate {
+            summary.own_crate_entries = summary.own_crate_entries.saturating_add(1);
+            summary.own_crate_bytes = summary
+                .own_crate_bytes
+                .saturating_add(entry.allocated_bytes);
+        }
         if restores == 0 {
             continue;
         }

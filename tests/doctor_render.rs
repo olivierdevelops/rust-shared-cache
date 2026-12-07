@@ -85,12 +85,22 @@ fn doctor_shows_the_store_policy() {
 
     let mut r = report();
     r.policy = resolve_policy(&PolicyOverrides::default());
-    assert!(render_doctor(&r).contains("store policy        min-compile-ms=0 (default)"));
+    assert!(render_doctor(&r)
+        .contains("store policy        min-compile-ms=0 (default), own crates: off\n"));
+
+    r.policy = resolve_policy(&PolicyOverrides {
+        workspace: true,
+        ..PolicyOverrides::default()
+    });
+    assert!(render_doctor(&r).contains(
+        "store policy        min-compile-ms=0 (default), own crates: on (RUST_CACHE_WORKSPACE)\n"
+    ));
 
     r.policy = resolve_policy(&PolicyOverrides {
         read_only: false,
         min_compile_ms: Some("250".into()),
         linked_outputs_reproducible: true,
+        workspace: false,
     });
     assert!(render_doctor(&r)
         .contains("store policy        min-compile-ms=250 (RUST_CACHE_MIN_COMPILE_MS)"));
@@ -107,6 +117,7 @@ fn doctor_warns_about_a_rejected_override() {
         read_only: false,
         min_compile_ms: Some("abc".into()),
         linked_outputs_reproducible: true,
+        workspace: false,
     });
     let diagnosed = diagnose_cache(
         std::path::Path::new("/cache"),

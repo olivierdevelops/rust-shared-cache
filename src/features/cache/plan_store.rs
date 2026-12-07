@@ -19,5 +19,7 @@ pub fn plan_store(key: &BuildKey, parsed: &ParsedInvocation, produced: &[OutputF
         crate_name: parsed.crate_name.clone(),
         files,
         source_dir: parsed.out_dir.clone(),
+        // Set by the caller for an own crate, from the compile's captured stderr.
+        diagnostics: None,
     }
 }

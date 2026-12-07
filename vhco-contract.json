@@ -514,6 +514,10 @@
         {
           "name": "reason",
           "type": "Option<UncacheableReason>"
+        },
+        {
+          "name": "own_crate",
+          "type": "bool"
         }
       ]
     },
@@ -907,6 +911,10 @@
         {
           "name": "files",
           "type": "Vec<OutputFile>"
+        },
+        {
+          "name": "diagnostics",
+          "type": "Option<Vec<String>>"
         }
       ]
     },
@@ -967,6 +975,10 @@
         },
         {
           "name": "linked_outputs_reproducible",
+          "type": "bool"
+        },
+        {
+          "name": "workspace",
           "type": "bool"
         }
       ]
@@ -1275,6 +1287,10 @@
         {
           "name": "compile_ms",
           "type": "Option<u64>"
+        },
+        {
+          "name": "own_crate",
+          "type": "bool"
         }
       ]
     },
@@ -1311,6 +1327,14 @@
         },
         {
           "name": "timed_reused_entries",
+          "type": "u64"
+        },
+        {
+          "name": "own_crate_entries",
+          "type": "u64"
+        },
+        {
+          "name": "own_crate_bytes",
           "type": "u64"
         }
       ]
@@ -2047,6 +2071,10 @@
               {
                 "id": "linked-outputs-per-platform",
                 "todo": "linked outputs are cached only where the platform reproduces them byte for byte; on macOS the debug map records object-file paths and times, so a cached proc-macro or binary would differ from a fresh compile (TEST-2026-0019 F-2)"
+              },
+              {
+                "id": "own-crates-opt-in",
+                "todo": "own crates are cached only when the user asked for it with RUST_CACHE_WORKSPACE; without it nothing changes (PROP-2026-0012 R1)"
               }
             ]
           },
@@ -2701,6 +2729,10 @@
               {
                 "name": "owned_remap",
                 "type": "Option<RemapRule>"
+              },
+              {
+                "name": "keep_diagnostic_flags",
+                "type": "bool"
               }
             ],
             "out": "NormalizedInvocation",
@@ -2791,6 +2823,10 @@
               {
                 "id": "hash-sysroot-identity",
                 "todo": "digest the sysroot's library directory so a swapped standard library changes the key even when the rustc driver binary is byte-identical; the driver hash alone cannot distinguish them"
+              },
+              {
+                "id": "key-diagnostic-flags-of-own-crates",
+                "todo": "an own crate's hit replays the messages its compile printed, and those are rendered as these flags asked; so they stay in its key (PROP-2026-0012 R3). Dependencies compile with --cap-lints allow, print nothing, and keep dropping them"
               }
             ]
           },
@@ -3516,6 +3552,10 @@
               {
                 "id": "saturate",
                 "todo": "every sum saturates instead of overflowing"
+              },
+              {
+                "id": "count-own-crates",
+                "todo": "entries of the user's own crates are counted apart as well, so the share own-crate caching takes is visible (PROP-2026-0012 C-06)"
               }
             ]
           }
@@ -4622,6 +4662,10 @@
         {
           "name": "owned_remap",
           "type": "Option<RemapRule>"
+        },
+        {
+          "name": "keep_diagnostic_flags",
+          "type": "bool"
         }
       ],
       "through": [

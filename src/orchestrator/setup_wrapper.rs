@@ -153,8 +153,14 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
     // (PROP-2026-0007 C-01): the fast key is project-independent, so a record
     // holding absolute paths would make one project digest another's files.
     let target_dir: Option<&Path> = owned_remap.map(|rule| Path::new(rule.from.as_str()));
-    let normalized =
-        invocation::normalize_arguments(&parsed, &call.args, &digester, &registry, owned_remap);
+    let normalized = invocation::normalize_arguments(
+        &parsed,
+        &call.args,
+        &digester,
+        &registry,
+        owned_remap,
+        decision.own_crate,
+    );
     // Identifying the compiler costs ~16.8 ms — measured, and 96% of it is the
     // `rustc -vV` process spawn rather than hashing the 646 KB binary. The
     // wrapper is a fresh process per crate, so that was paid once per crate on
@@ -174,7 +180,28 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
     };
 
     // PHASE 1 — the fast key: everything except the files the compilation reads.
-    let fast_key = invocation::compute_key(&normalized, &compiler, &env_digests());
+    // An own crate is keyed on the directory it is compiled in (the workspace root). Cargo
+    // names its sources relative to it, and the compiled code records it (debug info, panic
+    // paths), so the same sources at another path are another compilation: same path only
+    // (PROP-2026-0012 R5, PLAN-2026-0025 N-4).
+    let mut key_inputs = env_digests();
+    if decision.own_crate {
+        match std::env::current_dir() {
+            Ok(dir) => key_inputs.push(crate::domain::InputDigest {
+                role: "workspace-dir".to_string(),
+                hash: crate::domain::ContentHash::new(
+                    blake3::hash(dir.as_os_str().as_encoded_bytes())
+                        .to_hex()
+                        .to_string(),
+                ),
+            }),
+            Err(_) => {
+                record_skip(Some(UncacheableReason::ClosureUnavailable));
+                return passthrough(&rustc, &call.args);
+            }
+        }
+    }
+    let fast_key = invocation::compute_key(&normalized, &compiler, &key_inputs);
 
     // PHASE 2 — fold in the source closure.
     //
@@ -258,7 +285,17 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
     // Try a hit first. An unknown closure never has a manifest, so this is
     // skipped rather than probed.
     if closure_known {
-        if let Some(manifest) = cache::ports::BundleStore::load_manifest(&store, &key)
+        // An own crate's hit replays what its compile printed; without that record it is a
+        // miss (PROP-2026-0012 R4). Dependencies have none and need none.
+        let replay = if decision.own_crate {
+            cache::ports::BundleStore::load_diagnostics(&store, &key)
+        } else {
+            Some(Vec::new())
+        };
+        if let Some(manifest) = replay
+            .is_some()
+            .then(|| cache::ports::BundleStore::load_manifest(&store, &key))
+            .flatten()
             .filter(|manifest| integrity_holds(&store, &key, manifest, &parsed.crate_name))
         {
             // A .d file is never cached (it names the producing project's
@@ -319,6 +356,9 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
                 // An incomplete entry falls through to a real compile: a damaged
                 // cache entry is a miss, never a failure.
                 if restored {
+                    // After the restore, so a restore that fails and compiles instead does not
+                    // print the messages twice (PLAN-2026-0025 N-2).
+                    replay_diagnostics(replay.as_deref().unwrap_or_default());
                     report("hit", &parsed.crate_name);
                     // Entries stored before v0.5.3 have no digest index records;
                     // add them on first use so build scripts can find them.
@@ -330,7 +370,14 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
                     // gc's age pass (PROP-2026-0009 C-05).
                     ClosureStore::touch(&closure_store, &fast_key.hex, now_unix_secs());
                     if std::env::var_os("RUST_CACHE_VERIFY").is_some() {
-                        return verify_against_real_compile(&rustc, &call, &parsed, &key, &remap);
+                        return verify_against_real_compile(
+                            &rustc,
+                            &call,
+                            &parsed,
+                            &key,
+                            &remap,
+                            replay.as_deref().filter(|_| decision.own_crate),
+                        );
                     }
                     return 0;
                 }
@@ -340,13 +387,28 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
 
     // Miss: compile for real, then consider storing the result.
     let started = Instant::now();
-    let code = passthrough(&rustc, &call.args);
+    // An own crate's messages are shown live and recorded, to be replayed by its hits.
+    let (code, diagnostics) = if decision.own_crate {
+        match RealRustc.run_captured(&rustc, &call.args, true) {
+            Ok(result) => result,
+            Err(error) => {
+                eprintln!("rust-cache-rustc: could not execute rustc: {error}");
+                return 1;
+            }
+        }
+    } else {
+        (passthrough(&rustc, &call.args), None)
+    };
     let elapsed_ms = started.elapsed().as_millis() as u64;
     if code != 0 {
         return code;
     }
 
     report("miss", &parsed.crate_name);
+    if decision.own_crate && diagnostics.is_none() {
+        record_skip(Some(UncacheableReason::DiagnosticsUnrecorded));
+        return code;
+    }
     let store_decision = cache::decide_cacheability(&decision, elapsed_ms, &policy);
     if !store_decision.store {
         record_skip(store_decision.reason);
@@ -395,7 +457,8 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
     let scanner = FsOutputScanner;
     let produced =
         cache::ports::OutputScanner::scan(&scanner, &parsed.out_dir, &parsed.extra_filename);
-    let plan = cache::plan_store(&key, &parsed, &produced);
+    let mut plan = cache::plan_store(&key, &parsed, &produced);
+    plan.diagnostics = diagnostics;
     // An `env!("OUT_DIR")` literal survives --remap-path-prefix. If a relocated
     // value went into the key, an entry containing the absolute target path
     // would hand this project's path to another: store nothing instead
@@ -475,6 +538,8 @@ pub fn policy_overrides() -> crate::domain::PolicyOverrides {
         read_only: std::env::var_os("RUST_CACHE_READ_ONLY").is_some(),
         min_compile_ms: std::env::var("RUST_CACHE_MIN_COMPILE_MS").ok(),
         linked_outputs_reproducible: crate::infra::platform::linked_outputs_reproducible(),
+        workspace: std::env::var("RUST_CACHE_WORKSPACE")
+            .is_ok_and(|value| !value.is_empty() && value != "0"),
     }
 }
 
@@ -733,6 +798,7 @@ fn verify_against_real_compile(
     parsed: &crate::domain::ParsedInvocation,
     key: &BuildKey,
     remap: &crate::domain::RemapPlan,
+    replayed: Option<&[String]>,
 ) -> i32 {
     let scratch = std::env::temp_dir().join(format!("rust-cache-verify-{}", key.short()));
     let _ = std::fs::remove_dir_all(&scratch);
@@ -755,9 +821,28 @@ fn verify_against_real_compile(
             ));
         }
     }
-    if passthrough(rustc, &args) != 0 {
+    // An own crate's second compile prints nothing (its messages were just replayed); what it
+    // would have printed must equal the record, or the key missed something (PROP-2026-0012).
+    let (code, printed) = match replayed {
+        Some(_) => RealRustc
+            .run_captured(rustc, &args, false)
+            .unwrap_or((1, None)),
+        None => (passthrough(rustc, &args), None),
+    };
+    if code != 0 {
         let _ = std::fs::remove_dir_all(&scratch);
         return 0;
+    }
+    if let (Some(recorded), Some(printed)) = (replayed, &printed) {
+        if recorded != printed.as_slice() {
+            let _ = std::fs::remove_dir_all(&scratch);
+            eprintln!(
+                "rust-cache-rustc: CACHE DIVERGENCE for {} ({}): diagnostics differ from the record",
+                parsed.crate_name,
+                key.short()
+            );
+            return 101;
+        }
     }
 
     let scanner = FsOutputScanner;
@@ -782,6 +867,20 @@ fn verify_against_real_compile(
         return 101;
     }
     0
+}
+
+/// Write an own crate's recorded stderr lines, in order, each ending in a newline. Cargo reads
+/// them as it reads a compile's (PROP-2026-0012 CMD-02).
+fn replay_diagnostics(lines: &[String]) {
+    use std::io::Write;
+    if lines.is_empty() {
+        return;
+    }
+    let mut out = std::io::stderr().lock();
+    for line in lines {
+        let _ = writeln!(out, "{line}");
+    }
+    let _ = out.flush();
 }
 
 fn redirect_out_dir(args: &mut [String], scratch: &Path) {
