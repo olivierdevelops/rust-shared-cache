@@ -20,9 +20,20 @@ fn cli() -> PathBuf {
 
 fn wrapper() -> String {
     bin_dir()
-        .join("rust-cache-rustc")
+        .join(format!("rust-cache-rustc{}", std::env::consts::EXE_SUFFIX))
         .to_string_lossy()
         .to_string()
+}
+
+/// The wrapper as the config holds it: a TOML basic string, or a literal string when the path has
+/// backslashes (Windows), as toml_edit writes it.
+fn wrapper_toml() -> String {
+    let path = wrapper();
+    if path.contains('\\') {
+        format!("'{path}'")
+    } else {
+        format!("\"{path}\"")
+    }
 }
 
 struct Run {
@@ -82,7 +93,7 @@ fn enable_creates_config_and_cargo_uses_the_wrapper() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("[build]"), "{text}");
     assert!(
-        text.contains(&format!("rustc-wrapper = \"{}\"", wrapper())),
+        text.contains(&format!("rustc-wrapper = {}", wrapper_toml())),
         "{text}"
     );
     assert!(!home.join("config.toml.rust-shared-cache.bak").exists());
@@ -132,7 +143,7 @@ fn enable_preserves_config_and_is_idempotent() {
     let text = std::fs::read_to_string(config(home)).unwrap();
     let expected = EXISTING.replace(
         "jobs = 4\n",
-        &format!("jobs = 4\nrustc-wrapper = \"{}\"\n", wrapper()),
+        &format!("jobs = 4\nrustc-wrapper = {}\n", wrapper_toml()),
     );
     assert_eq!(text, expected, "only the one key may change");
     assert_eq!(
@@ -185,7 +196,7 @@ fn enable_refuses_a_foreign_wrapper_without_force() {
     );
     assert_eq!(
         std::fs::read_to_string(config(home)).unwrap(),
-        format!("[build]\nrustc-wrapper = \"{}\"\n", wrapper())
+        format!("[build]\nrustc-wrapper = {}\n", wrapper_toml())
     );
 
     // An older install of this tool is replaced without --force.

@@ -119,6 +119,21 @@ pub fn mode_of(metadata: &Metadata) -> u32 {
     }
 }
 
+/// Set a file's (or directory's) modification time. Windows needs a handle opened for
+/// `FILE_WRITE_ATTRIBUTES` (a read-only `File::open` is refused with "Access is denied", found by the
+/// first Windows CI run); the right is granted on files with the read-only attribute too.
+pub fn set_modified(path: &Path, time: std::time::SystemTime) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+    };
+    OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?
+        .set_times(std::fs::FileTimes::new().set_modified(time))
+}
+
 /// Files under the user's profile are private by the profile's default ACL; nothing to add.
 pub fn private(options: &mut OpenOptions) -> &mut OpenOptions {
     options

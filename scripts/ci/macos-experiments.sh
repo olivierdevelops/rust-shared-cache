@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # PROP-2026-0017 phase A gate, run by the macOS CI job (and by hand on any Mac).
 #   E-01  a dependency restored from the cache (into a new target dir) keeps debug info lldb can read
+#         for code compiled into the restored rlib
 #   E-02  a no-change build refreshes fingerprint access times on APFS (trim's "last use", PROP-2026-0016)
 # Prints one PASS/FAIL line per experiment; exits 1 if any fails.
 # Usage: scripts/ci/macos-experiments.sh <dir with rust-cache-rustc and cargo-shared-cache>
@@ -17,11 +18,24 @@ echo 'fn main() { let hay = std::env::args().collect::<Vec<_>>().join(" "); prin
 ( cd "$W/app" && CARGO_TARGET_DIR="$W/t1" RUSTC_WRAPPER="$B/rust-cache-rustc" cargo build -q ) || rc=1
 ( cd "$W/app" && CARGO_TARGET_DIR="$W/t2" RUSTC_WRAPPER="$B/rust-cache-rustc" cargo build 2> "$W/t2.log" ) || rc=1
 hits=$(grep -c ': hit memchr' "$W/t2.log")
-lookup=$(lldb -b -o "image lookup -v -r -n 'memchr::memchr::memchr$'" "$W/t2/debug/app" 2>&1)
-if [ "$hits" -ge 1 ] && echo "$lookup" | grep -q 'LineEntry:.*memchr'; then
-  echo "E-01 PASS: memchr restored from the cache ($hits hit) and lldb resolves its source lines"
+# Look up code that was compiled into the restored rlib itself: a text symbol of memchr's own namespace
+# defined in libmemchr-*.rlib and linked into the binary. (A name lookup is not enough: std carries its
+# own copy of memchr, and #[inline] functions may be instantiated in the app's crate.) On macOS lldb
+# reads that code's line table from the object file inside the restored rlib (the debug map).
+rlib=$(ls "$W"/t2/debug/deps/libmemchr-*.rlib | head -1)
+nm -gU "$rlib" 2>/dev/null | awk '$2=="T"{print $3}' | grep '6memchr' | sort -u > "$W/rlib.syms"
+nm "$W/t2/debug/app" | awk '$2 ~ /^[Tt]$/ {print $3}' | sort -u > "$W/app.syms"
+resolved=0; lookup=""
+for sym in $(comm -12 "$W/rlib.syms" "$W/app.syms" | head -5); do
+  addr=$(nm "$W/t2/debug/app" | awk -v s="$sym" '$3==s{print $1; exit}')
+  lookup=$(lldb -b -o "image lookup -v -a 0x$addr" "$W/t2/debug/app" 2>&1)
+  if echo "$lookup" | grep -qE 'LineEntry:.*registry/src/.*/memchr-2[^/]*/src/'; then resolved=1; break; fi
+done
+if [ "$hits" -ge 1 ] && [ "$resolved" = 1 ]; then
+  echo "E-01 PASS: memchr restored from the cache ($hits hit); lldb resolves $sym to $(echo "$lookup" | grep -oE 'registry/src/[^ ]*/memchr-2[^ ]*' | head -1)"
 else
-  echo "E-01 FAIL: hits=$hits"; echo "--- t2 build:"; tail -20 "$W/t2.log"; echo "--- lldb:"; echo "$lookup" | tail -15; rc=1
+  echo "E-01 FAIL: hits=$hits, rlib symbols in the binary: $(comm -12 "$W/rlib.syms" "$W/app.syms" | wc -l | tr -d ' ')"
+  echo "--- t2 build:"; tail -20 "$W/t2.log"; echo "--- lldb:"; echo "$lookup" | tail -15; rc=1
 fi
 
 # E-02: age every fingerprint file, rebuild with nothing to do, check the kind files were read.

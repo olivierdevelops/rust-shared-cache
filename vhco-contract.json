@@ -2201,7 +2201,7 @@
               },
               {
                 "id": "refuse-unrepresentable-paths",
-                "todo": "accept only nonempty paths without NUL, LF, CR, tab, '#', '$', ':' or backslash; Cargo and rustc share no escaping for those, so inventing one would write a file Cargo misreads. Refusing costs one real compile"
+                "todo": "accept only nonempty paths without NUL, LF, CR, tab, '#' or '$'; on Unix also without ':' or backslash, on Windows with backslash as a separator (never last) and ':' only as the drive colon, written as rustc writes them there (PROP-2026-0017 C-07, E-03). Cargo and rustc share no escaping for anything else, so inventing one would write a file Cargo misreads. Refusing costs one real compile"
               },
               {
                 "id": "escape-spaces",

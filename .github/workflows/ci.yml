@@ -106,7 +106,7 @@ jobs:
           exit $rc
 
   # Experimental until Windows support passes its gate (PROP-2026-0017 phase B: E-03..E-06; then
-  # required). Dependency-info for C:\ paths is still refused, so builds compile instead of hitting.
+  # required). E-05 (locks) is the e2e test busy_profile_is_skipped.
   windows:
     name: test (Windows, experimental)
     runs-on: windows-latest
@@ -121,3 +121,42 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --no-fail-fast
+      # PROP-2026-0017 phase B: E-03 (Cargo reads hand-written dep-info with Windows paths; decides
+      # C-07), E-04 (hard-link limit, a running program's file), E-06 (NTFS access times).
+      - name: Windows experiments (E-03, E-04, E-06)
+        if: success() || failure()
+        run: |
+          cargo build --release --locked
+          python scripts/ci/windows-experiments.py target/release
+
+  # PROP-2026-0017 T-14: fd, bat and ripgrep built by stock Cargo and through the cache on a macOS and
+  # a Windows runner, 3 repeats plus a RUST_CACHE_VERIFY=1 pass (about an hour per runner). Weekly,
+  # on dispatch, or for a pushed commit whose message contains "[t14]". Not required.
+  t14:
+    name: T-14 (${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[t14]')
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup toolchain install 1.96.0 --profile minimal --no-self-update
+      - name: Build
+        run: cargo build --release --locked
+      - name: T-14
+        shell: bash
+        run: |
+          PY=python3; command -v python3 >/dev/null || PY=python
+          $PY scripts/ci/t14.py --bin target/release --work "$RUNNER_TEMP/t14" --repeats 3 | tee t14.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t14-${{ matrix.os }}
+          path: t14.jsonl

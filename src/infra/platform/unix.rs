@@ -54,6 +54,12 @@ pub fn mode_of(metadata: &Metadata) -> u32 {
     metadata.mode() & 0o7777
 }
 
+/// Set a file's modification time. A read-only handle suffices for the owner, also on a read-only
+/// (0444) cache object.
+pub fn set_modified(path: &Path, time: std::time::SystemTime) -> std::io::Result<()> {
+    std::fs::File::open(path)?.set_times(std::fs::FileTimes::new().set_modified(time))
+}
+
 /// Files the cache writes for itself are readable by the owner only (mode 0600).
 pub fn private(options: &mut OpenOptions) -> &mut OpenOptions {
     use std::os::unix::fs::OpenOptionsExt;

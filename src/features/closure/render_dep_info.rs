@@ -55,15 +55,16 @@ pub fn render_dep_info(
 fn render_paths(paths: &[PathBuf]) -> Result<Vec<String>, DepInfoError> {
     let mut rendered: Vec<String> = Vec::with_capacity(paths.len());
     for path in paths {
-        // vhco:todo refuse-unrepresentable-paths -- accept only nonempty paths without NUL, LF, CR, tab, '#', '$', ':' or backslash; Cargo and rustc share no escaping for those, so inventing one would write a file Cargo misreads. Refusing costs one real compile
+        // vhco:todo refuse-unrepresentable-paths -- accept only nonempty paths without NUL, LF, CR, tab, '#' or '$'; on Unix also without ':' or backslash, on Windows with backslash as a separator (never last) and ':' only as the drive colon, written as rustc writes them there (PROP-2026-0017 C-07, E-03). Cargo and rustc share no escaping for anything else, so inventing one would write a file Cargo misreads. Refusing costs one real compile
         let Some(text) = path.to_str() else {
             return Err(DepInfoError::InvalidPath);
         };
-        if text.is_empty()
-            || text
-                .chars()
-                .any(|c| matches!(c, '\0' | '\n' | '\r' | '\t' | '#' | '$' | ':' | '\\'))
-        {
+        let representable = if cfg!(windows) {
+            representable_on_windows(text)
+        } else {
+            representable_on_unix(text)
+        };
+        if !representable {
             return Err(DepInfoError::InvalidPath);
         }
         // vhco:todo escape-spaces -- write a space in a path as '\ ', the one path escape rustc and Cargo share
@@ -73,6 +74,37 @@ fn render_paths(paths: &[PathBuf]) -> Result<Vec<String>, DepInfoError> {
         }
     }
     Ok(rendered)
+}
+
+/// Characters no dep-info file can carry on any platform.
+fn has_unrepresentable_char(text: &str) -> bool {
+    text.is_empty()
+        || text
+            .chars()
+            .any(|c| matches!(c, '\0' | '\n' | '\r' | '\t' | '#' | '$'))
+}
+
+/// Unix: no ':' (a rule separator) and no backslash (an escape).
+fn representable_on_unix(text: &str) -> bool {
+    !has_unrepresentable_char(text) && !text.contains([':', '\\'])
+}
+
+/// Windows: rustc writes `C:\dir\file.rs` as is, and Cargo splits a rule at the first `": "` and
+/// its prerequisites at whitespace, reading a trailing backslash as an escaped space. So backslashes
+/// are kept (never last), and a colon only as the drive colon right before a separator: `C:\`,
+/// `C:/`, or the same after the verbatim prefix `\\?\`.
+fn representable_on_windows(text: &str) -> bool {
+    if has_unrepresentable_char(text) || text.ends_with('\\') {
+        return false;
+    }
+    let body = text.strip_prefix(r"\\?\").unwrap_or(text);
+    let bytes = body.as_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    let rest = if drive { &body[2..] } else { body };
+    !rest.contains(':')
 }
 
 /// Validate the environment, collapse identical duplicates and sort by name.
@@ -108,4 +140,48 @@ fn escape_env(text: &str) -> String {
         }
     }
     escaped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{representable_on_unix, representable_on_windows};
+
+    #[test]
+    fn windows_accepts_drive_and_backslash_paths() {
+        for ok in [
+            r"C:\Users\me\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\memchr-2.8.4\src\lib.rs",
+            r"D:\a\target\debug\deps\libmemchr-abc.rlib",
+            "C:/Users/me/src/lib.rs",
+            r"\\?\C:\Users\me\src\lib.rs",
+            r"src\lib.rs",
+            r"C:\Program Files\x\lib.rs",
+        ] {
+            assert!(representable_on_windows(ok), "{ok}");
+        }
+    }
+
+    #[test]
+    fn windows_refuses_what_cargo_would_misread() {
+        for bad in [
+            "",
+            r"C:\dir\",
+            r"C:\a:b\lib.rs",
+            "C:lib.rs",
+            r"C:\a#b\lib.rs",
+            r"C:\a$b\lib.rs",
+            "C:\\a\tb",
+            r"\\?\C:",
+        ] {
+            assert!(!representable_on_windows(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn unix_rule_is_unchanged() {
+        assert!(representable_on_unix("/home/me/src/lib.rs"));
+        assert!(representable_on_unix("/home/me/my dir/lib.rs"));
+        for bad in ["", "/a:b", r"/a\b", "/a#b", "/a$b", "/a\nb"] {
+            assert!(!representable_on_unix(bad), "{bad:?}");
+        }
+    }
 }

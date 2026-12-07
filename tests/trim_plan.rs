@@ -2,12 +2,14 @@
 //! synthetic target directories.
 #![cfg_attr(not(unix), allow(unused_imports, dead_code))] // Unix-only tests below (symlinks, modes)
 
+mod layout;
+
 use rust_shared_cache::domain::{
     AgedEntry, ProfileSnapshot, TargetCandidate, TargetSnapshot, UnitRecord,
 };
 use rust_shared_cache::features::trim::{plan_trim, select_trim_targets, TargetDirScanner};
 use rust_shared_cache::infra::FsTargetDirScanner;
-use std::fs::{self, File, FileTimes};
+use std::fs::{self, FileTimes};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -176,7 +178,7 @@ fn selection_rules() {
 fn age(path: &Path, days: u64) {
     let time = SystemTime::now() - Duration::from_secs(days * 86_400);
     let times = FileTimes::new().set_accessed(time).set_modified(time);
-    File::open(path).unwrap().set_times(times).unwrap();
+    layout::set_times(path, times);
 }
 
 /// Ages a symlink itself, not what it points to.

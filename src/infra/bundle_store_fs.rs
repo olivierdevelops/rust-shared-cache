@@ -368,8 +368,7 @@ fn raise_mtime(path: &Path, not_before_ns: i128) {
     if current >= not_before {
         return;
     }
-    let _ = std::fs::File::open(path)
-        .and_then(|file| file.set_times(std::fs::FileTimes::new().set_modified(not_before)));
+    let _ = crate::infra::platform::set_modified(path, not_before);
 }
 
 fn mtime_ns(path: &Path) -> Option<i128> {
@@ -394,9 +393,7 @@ fn copy_with_mtime(source: &Path, destination: &Path, mode: u32, not_before_ns: 
         std::process::id()
     ));
     let placed = std::fs::copy(source, &scratch).is_ok()
-        && std::fs::File::open(&scratch)
-            .and_then(|file| file.set_times(std::fs::FileTimes::new().set_modified(time)))
-            .is_ok()
+        && crate::infra::platform::set_modified(&scratch, time).is_ok()
         && {
             set_mode(&scratch, mode);
             std::fs::rename(&scratch, destination).is_ok()

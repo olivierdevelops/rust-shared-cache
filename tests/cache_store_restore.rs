@@ -1,3 +1,4 @@
+mod layout;
 mod support;
 
 use rust_shared_cache::domain::{
@@ -564,10 +565,7 @@ fn mtime_ns(path: &std::path::Path) -> i128 {
 
 fn set_mtime_ns(path: &std::path::Path, ns: i128) {
     let time = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(ns as u64);
-    std::fs::File::open(path)
-        .unwrap()
-        .set_times(std::fs::FileTimes::new().set_modified(time))
-        .unwrap();
+    layout::set_times(path, std::fs::FileTimes::new().set_modified(time));
 }
 
 /// Store one entry by hard link, set the cache object's mtime, restore it with `not_before`

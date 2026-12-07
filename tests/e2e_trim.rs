@@ -84,7 +84,7 @@ fn age_tree(path: &Path, days: u64) {
     }
     let time = SystemTime::now() - Duration::from_secs(days * 86_400);
     let times = FileTimes::new().set_accessed(time).set_modified(time);
-    File::open(path).unwrap().set_times(times).unwrap();
+    layout::set_times(path, times);
 }
 
 /// Builds the tests without and then with `extra`; returns the fingerprint
@@ -249,12 +249,11 @@ fn target_dirs_are_recorded() {
     let files: Vec<_> = fs::read_dir(&records).unwrap().flatten().collect();
     assert_eq!(files.len(), 1);
     let recorded = fs::read_to_string(files[0].path()).unwrap();
+    // The record holds the path as Cargo spelled it (on Windows possibly with 8.3 short names);
+    // the scanner canonicalizes when it reads records.
     assert_eq!(
-        recorded.trim_end(),
-        fs::canonicalize(app.join("target"))
-            .unwrap()
-            .to_str()
-            .unwrap()
+        fs::canonicalize(recorded.trim_end()).unwrap(),
+        fs::canonicalize(app.join("target")).unwrap()
     );
 
     let json = cli(&cache, &["trim", "--dry-run", "--json"], &[]);

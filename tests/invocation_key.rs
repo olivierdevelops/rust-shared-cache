@@ -174,6 +174,16 @@ fn key_owned(args: &[String], parsed: &ParsedInvocation, owned: Option<&RemapRul
     compute_key(&normalized, &compiler(), &[]).hex
 }
 
+/// An absolute project root on this platform: the owned remap must be absolute, and "/a" is not
+/// on Windows.
+fn project(name: &str) -> String {
+    if cfg!(windows) {
+        format!("C:\\{name}")
+    } else {
+        format!("/{name}")
+    }
+}
+
 fn injected(project: &str) -> (Vec<String>, ParsedInvocation, RemapRule) {
     let rule = RemapRule {
         from: format!("{project}/target"),
@@ -193,8 +203,8 @@ fn injected(project: &str) -> (Vec<String>, ParsedInvocation, RemapRule) {
 // vhco:test invocation.normalize_arguments -- T-06: the wrapper's OWN injected remap, proven owned, takes the output directory out of the key, so two projects share one key
 #[test]
 fn owned_remap_shares_across_projects() {
-    let (a_args, a_parsed, a_rule) = injected("/a");
-    let (b_args, b_parsed, b_rule) = injected("/b");
+    let (a_args, a_parsed, a_rule) = injected(&project("a"));
+    let (b_args, b_parsed, b_rule) = injected(&project("b"));
     assert_eq!(
         key_owned(&a_args, &a_parsed, Some(&a_rule)),
         key_owned(&b_args, &b_parsed, Some(&b_rule))
@@ -204,8 +214,8 @@ fn owned_remap_shares_across_projects() {
 // vhco:test invocation.normalize_arguments -- T-06: without an ownership proof the very same argv keeps full path identity — None, a rule that differs from the token, a destination other than the wrapper's, a relative source, an output directory outside the rule, or a second remap beside it
 #[test]
 fn unproven_remaps_keep_path_identity() {
-    let (a_args, a_parsed, a_rule) = injected("/a");
-    let (b_args, b_parsed, b_rule) = injected("/b");
+    let (a_args, a_parsed, a_rule) = injected(&project("a"));
+    let (b_args, b_parsed, b_rule) = injected(&project("b"));
     let differ = |a: Option<&RemapRule>,
                   b: Option<&RemapRule>,
                   a_args: &[String],

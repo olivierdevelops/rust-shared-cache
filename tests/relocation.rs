@@ -24,6 +24,15 @@ fn paths(closure: &SourceClosure) -> Vec<String> {
         .collect()
 }
 
+/// Paths compared by component: the use cases join with the platform separator, so on Windows
+/// "/b/target\\debug/x" is the same path as "/b/target/debug/x".
+fn as_paths<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> Vec<PathBuf> {
+    items
+        .into_iter()
+        .map(|s| PathBuf::from(s.as_ref()))
+        .collect()
+}
+
 // vhco:test closure.anchor_closure -- T-02 a/b: members under the target become token-relative, members outside (registry sources) are kept, order and other fields kept
 #[test]
 fn closure_members_under_target_are_anchored() {
@@ -34,12 +43,12 @@ fn closure_members_under_target_are_anchored() {
     ]);
     let anchored = anchor_closure(recorded.clone(), Some(Path::new("/p/target"))).unwrap();
     assert_eq!(
-        paths(&anchored),
-        [
+        as_paths(paths(&anchored)),
+        as_paths([
             "/home/u/.cargo/registry/src/x/lib.rs",
             "/__rust_cache_target__/debug/build/x-1/out/gen.rs",
             TOKEN,
-        ]
+        ])
     );
     assert_eq!(anchored.fast_key, "fk");
     assert_eq!(anchored.env, recorded.env);
@@ -69,12 +78,12 @@ fn closure_tokens_resolve_to_the_current_target() {
     .unwrap();
     let resolved = resolve_closure(anchored, Some(Path::new("/b/target"))).unwrap();
     assert_eq!(
-        paths(&resolved),
-        [
+        as_paths(paths(&resolved)),
+        as_paths([
             "/r/lib.rs",
             "/b/target/debug/build/x-1/out/gen.rs",
             "/b/target"
-        ]
+        ])
     );
 }
 

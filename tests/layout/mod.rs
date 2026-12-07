@@ -145,3 +145,23 @@ pub fn cargo_command() -> Command {
         .env_remove("CARGO_BUILD_BUILD_DIR");
     command
 }
+
+/// Set a file's or directory's times. Windows refuses this through a read-only `File::open`
+/// ("Access is denied") and needs `FILE_WRITE_ATTRIBUTES`, plus `FILE_FLAG_BACKUP_SEMANTICS` for a
+/// directory; the product does the same in `infra::platform::set_modified`.
+pub fn set_times(path: &Path, times: fs::FileTimes) {
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+    };
+    #[cfg(not(windows))]
+    let file = fs::File::open(path);
+    file.and_then(|f| f.set_times(times))
+        .unwrap_or_else(|e| panic!("set times of {}: {e}", path.display()));
+}

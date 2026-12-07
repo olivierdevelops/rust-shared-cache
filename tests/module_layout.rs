@@ -69,8 +69,8 @@ fn derives_and_probes_each_alternative_in_order() {
     );
     assert_eq!(verdict, ModuleLayoutVerdict::reusable());
     assert_eq!(
-        probe.calls(),
-        vec!["/p/src/bar.rs", "/p/src/foo/mod.rs", "/p/src/lib/mod.rs"]
+        as_paths(probe.calls()),
+        as_paths(["/p/src/bar.rs", "/p/src/foo/mod.rs", "/p/src/lib/mod.rs"])
     );
 }
 
@@ -106,7 +106,10 @@ fn dotted_relative_and_non_rust_paths() {
         ]),
         &probe,
     );
-    assert_eq!(probe.calls(), vec!["src/a.b/mod.rs", "src/v1.2.rs"]);
+    assert_eq!(
+        as_paths(probe.calls()),
+        as_paths(["src/a.b/mod.rs", "src/v1.2.rs"])
+    );
 }
 
 // vhco:test closure.guard_module_layout -- a closure of only non-.rs files is reusable with no probes (its digests still gate the key)
@@ -207,4 +210,13 @@ fn unsearchable_directory_is_unknown() {
         return;
     }
     assert_eq!(probe, PathPresence::Unknown);
+}
+
+/// Paths compared by component: the use case joins with the platform separator, so on Windows
+/// "/p/src\\bar.rs" is the same path as "/p/src/bar.rs".
+fn as_paths<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> Vec<PathBuf> {
+    items
+        .into_iter()
+        .map(|s| PathBuf::from(s.as_ref()))
+        .collect()
 }

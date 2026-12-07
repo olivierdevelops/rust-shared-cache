@@ -8,6 +8,14 @@ use std::process::Command;
 
 mod layout;
 
+/// A character dep-info cannot express in a path, and the platform allows in a file name.
+const UNREPRESENTABLE: char = if cfg!(windows) { '#' } else { ':' };
+
+/// The fixture app's binary in its target directory.
+fn app_binary(app: &Path) -> PathBuf {
+    app.join(format!("target/debug/app{}", std::env::consts::EXE_SUFFIX))
+}
+
 fn wrapper() -> PathBuf {
     // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
     PathBuf::from(env!("CARGO_BIN_EXE_rust-cache-rustc"))
@@ -121,7 +129,7 @@ fn restored_build_produces_a_working_binary() {
     std::fs::remove_dir_all(app.join("target")).unwrap();
     assert!(build(&app, &cache, &[]).success);
 
-    let run = Command::new(app.join("target/debug/app"))
+    let run = Command::new(app_binary(&app))
         .output()
         .expect("run the built binary");
     assert!(run.status.success());
@@ -169,7 +177,7 @@ fn disabled_cache_is_transparent() {
     let result = build(&app, &cache, &[("RUST_CACHE_DISABLE", "1")]);
     assert!(result.success, "disabled build failed: {}", result.stderr);
     assert_eq!(count(&result.stderr, ": hit"), 0);
-    assert!(app.join("target/debug/app").exists());
+    assert!(app_binary(&app).exists());
 }
 
 // vhco:test cache.decide_cacheability -- read-only mode consumes the cache without writing new entries
@@ -645,7 +653,7 @@ fn env_reading_fixture(root: &Path) -> (PathBuf, PathBuf) {
         app.join("Cargo.toml"),
         format!(
             "[package]\nname = \"research-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
-             [dependencies]\nresearch-dep = {{ path = \"{}\" }}\n",
+             [dependencies]\nresearch-dep = {{ path = '{}' }}\n",
             dep.display()
         ),
     )
@@ -811,7 +819,7 @@ fn produced(dir: &Path) -> Vec<String> {
     names
 }
 
-// vhco:test closure.render_dep_info -- T-12: a hit whose dep-info cannot be written (the output path holds ':', which dep-info cannot express) is declined with `dep-info-unavailable` and compiled for real: no hit is reported, and the status and output files match a direct rustc compile
+// vhco:test closure.render_dep_info -- T-12: a hit whose dep-info cannot be written (the output path holds ':' on Unix or '#' on Windows, which dep-info cannot express) is declined with `dep-info-unavailable` and compiled for real: no hit is reported, and the status and output files match a direct rustc compile
 #[test]
 fn dep_info_failure_runs_rustc() {
     let dir = tempfile::tempdir().unwrap();
@@ -834,7 +842,7 @@ fn dep_info_failure_runs_rustc() {
     );
 
     // The same entry, but this project's dep-info cannot be rendered.
-    let unsupported = dir.path().join("t3:unsupported");
+    let unsupported = dir.path().join(format!("t3{UNREPRESENTABLE}unsupported"));
     let (code, stderr) = wrapper_compile(&lib, &unsupported, &cargo_home, &cache, true);
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(count(&stderr, ": hit demo"), 0, "{stderr}");
@@ -844,7 +852,7 @@ fn dep_info_failure_runs_rustc() {
     );
 
     // Oracle: real rustc into an equally unsupported directory.
-    let oracle = dir.path().join("t4:oracle");
+    let oracle = dir.path().join(format!("t4{UNREPRESENTABLE}oracle"));
     let (oracle_code, oracle_stderr) = wrapper_compile(&lib, &oracle, &cargo_home, &cache, false);
     assert_eq!(code, oracle_code, "{oracle_stderr}");
     assert_eq!(
@@ -995,7 +1003,7 @@ fn path_dep_named_registry_is_not_cached() {
     project(
         &app,
         "app",
-        &format!("local-dep = {{ path = \"{}\" }}", dep.display()),
+        &format!("local-dep = {{ path = '{}' }}", dep.display()),
     );
 
     let result = build(&app, &cache, &[("CARGO_INCREMENTAL", "0")]);
@@ -1156,10 +1164,10 @@ fn refusal_diagnostics() {
 
         // module-layout-unverified: the #[path] file has an alternative.
         let first = run("t1", &[]);
-        // dep-info-unavailable: a clean layout, a stored entry, then a ':' path.
+        // dep-info-unavailable: a clean layout, a stored entry, then a path dep-info cannot express.
         std::fs::remove_dir_all(src.join("impl_a")).unwrap();
         run("t2", &[]);
-        let unavailable = run("t3:x", &[]);
+        let unavailable = run(&format!("t3{UNREPRESENTABLE}x"), &[]);
 
         let label =
             |text: &str, l: &str| count(text, &format!("rust-cache-rustc: uncacheable ({l})"));
@@ -1219,7 +1227,7 @@ fn generated_fixture(root: &Path, name: &str, lib_extra: &str) -> (PathBuf, Path
             dir.join("Cargo.toml"),
             format!(
                 "[package]\nname = \"app-{app}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
-                 [dependencies]\n{name} = {{ path = \"{}\" }}\n",
+                 [dependencies]\n{name} = {{ path = '{}' }}\n",
                 dep.display()
             ),
         )
@@ -1660,7 +1668,7 @@ fn internal_panic_falls_back_to_rustc() {
         0,
         "a fallback compile must not be stored"
     );
-    let fallback_binary = std::fs::read(app.join("target/debug/app")).unwrap();
+    let fallback_binary = std::fs::read(app_binary(&app)).unwrap();
 
     let clean = layout::cargo_command()
         // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
@@ -1683,7 +1691,7 @@ fn internal_panic_falls_back_to_rustc() {
     // byte (TEST-2026-0019 F-2); the comparison holds on Linux and Windows.
     if !cfg!(target_os = "macos") {
         assert_eq!(
-            std::fs::read(app.join("target/debug/app")).unwrap(),
+            std::fs::read(app_binary(&app)).unwrap(),
             fallback_binary,
             "the fallback binary differs from a stock build"
         );
@@ -1705,7 +1713,7 @@ fn unusable_cache_location_does_not_fail_the_build() {
         "an unusable cache location failed the build:\n{}",
         result.stderr
     );
-    let run = Command::new(app.join("target/debug/app")).output().unwrap();
+    let run = Command::new(app_binary(&app)).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout), "ok\n");
 }
 
