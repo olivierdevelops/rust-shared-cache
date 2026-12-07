@@ -63,6 +63,10 @@
         {
           "name": "read_only",
           "type": "bool"
+        },
+        {
+          "name": "cache_linked_outputs",
+          "type": "bool"
         }
       ]
     },
@@ -960,6 +964,10 @@
         {
           "name": "min_compile_ms",
           "type": "Option<String>"
+        },
+        {
+          "name": "linked_outputs_reproducible",
+          "type": "bool"
         }
       ]
     },
@@ -2027,6 +2035,10 @@
               {
                 "id": "reject-invalid",
                 "todo": "an unusable value keeps the default and is recorded with its raw text and a fixed reason, so the user is told what was ignored and why, and the build proceeds"
+              },
+              {
+                "id": "linked-outputs-per-platform",
+                "todo": "linked outputs are cached only where the platform reproduces them byte for byte; on macOS the debug map records object-file paths and times, so a cached proc-macro or binary would differ from a fresh compile (TEST-2026-0019 F-2)"
               }
             ]
           },
@@ -2659,6 +2671,10 @@
               {
                 "id": "reject-unclassified-ordering",
                 "todo": "any recognised flag with no declared ordering class makes the invocation uncacheable: we cannot prove that sorting its occurrences preserves meaning, so we refuse rather than guess. Refusing costs one recompile; guessing costs correctness"
+              },
+              {
+                "id": "reject-unreproducible-linked",
+                "todo": "where the platform's linker does not reproduce linked outputs byte for byte (macOS), a proc-macro, dylib, cdylib or binary is compiled, never served: refusing costs one link, serving a different file would break verification and debug info"
               }
             ]
           },

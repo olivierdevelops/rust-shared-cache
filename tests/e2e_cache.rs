@@ -37,6 +37,8 @@ struct Build {
 
 fn build(dir: &Path, cache: &Path, extra_env: &[(&str, &str)]) -> Build {
     let mut command = Command::new("cargo");
+    // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+    command.env("CARGO_TERM_COLOR", "never");
     command
         .arg("build")
         .current_dir(dir)
@@ -141,6 +143,8 @@ fn cargo_accepts_restored_artifacts_as_fresh() {
     assert!(build(&app, &cache, &[]).success);
 
     let output = Command::new("cargo")
+        // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+        .env("CARGO_TERM_COLOR", "never")
         .args(["build", "-v"])
         .current_dir(&app)
         .env("RUSTC_WRAPPER", wrapper())
@@ -427,7 +431,8 @@ fn cold_build_shares_inodes_with_the_cache() {
         .filter(|p| p.extension().is_some_and(|e| e == "rlib"))
         .collect();
     assert!(!cached.is_empty(), "nothing was stored");
-    for path in &cached {
+    // On macOS restores are APFS clones (PROP-2026-0017 C-03): one link each, blocks shared.
+    for path in cached.iter().filter(|_| !cfg!(target_os = "macos")) {
         assert!(
             facts(path).links >= 2,
             "{} was copied, not linked",
@@ -532,7 +537,8 @@ fn projects_share_dependencies_without_any_configuration() {
     let shared = files_under(&b.join("target/debug/deps"))
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "rlib"))
-        .filter(|p| facts(p).links >= 2)
+        // macOS restores by APFS clone: shared blocks, one link (PROP-2026-0017 C-03).
+        .filter(|p| facts(p).links >= 2 || cfg!(target_os = "macos"))
         .count();
     assert!(
         shared > 0,
@@ -672,6 +678,8 @@ fn cargo_with_env(
     maybe: Option<&str>,
 ) -> (bool, String, String) {
     let mut command = Command::new("cargo");
+    // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+    command.env("CARGO_TERM_COLOR", "never");
     command
         .args([verb, "-q"])
         .current_dir(app)
@@ -869,13 +877,15 @@ fn legacy_dep_info_migration() {
     std::fs::write(
         &legacy,
         format!(
-            "#!/bin/sh\n\"$@\" || exit $?\nfor f in '{}'/target/debug/deps/*.d; do\n  [ -f \"$f\" ] && sed -i '/^# env-dep:/d' \"$f\"\ndone\nexit 0\n",
+            "#!/bin/sh\n\"$@\" || exit $?\nfor f in '{}'/target/debug/deps/*.d; do\n  [ -f \"$f\" ] && sed -i.bak '/^# env-dep:/d' \"$f\" && rm -f \"$f.bak\"\ndone\nexit 0\n",
             app.display()
         ),
     )
     .unwrap();
     std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o755)).unwrap();
     let status = Command::new("cargo")
+        // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+        .env("CARGO_TERM_COLOR", "never")
         .args(["build", "-q"])
         .current_dir(&app)
         .env("CARGO_HOME", &cargo_home)
@@ -901,6 +911,8 @@ fn legacy_dep_info_migration() {
 
     // The documented migration: one `cargo clean`, then build as usual.
     let status = Command::new("cargo")
+        // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+        .env("CARGO_TERM_COLOR", "never")
         .args(["clean", "-q"])
         .current_dir(&app)
         .env("CARGO_HOME", &cargo_home)
@@ -1243,6 +1255,8 @@ fn run_generated(
     extra: &[(&str, &str)],
 ) -> (bool, String, String) {
     let mut command = Command::new("cargo");
+    // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+    command.env("CARGO_TERM_COLOR", "never");
     command
         .args(["run", "-q"])
         .current_dir(app)
@@ -1290,6 +1304,8 @@ fn cross_project_build_script_change_rebuilds() {
 
     // A restored hit in A must name only A's own target directory in its .d.
     let clean = Command::new("cargo")
+        // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+        .env("CARGO_TERM_COLOR", "never")
         .args(["clean", "-q"])
         .current_dir(&a)
         .env("CARGO_HOME", &cargo_home)
@@ -1345,8 +1361,10 @@ fn out_dir_dep_info(app: &Path, crate_prefix: &str) -> String {
 #[test]
 fn out_dir_reader_shares_across_projects() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = dir.path().join("cache");
-    let (cargo_home, a, b) = generated_fixture(dir.path(), "gen-share", "");
+    // The real path: on macOS /var is a link to /private/var, and Cargo sees the latter.
+    let root = dir.path().canonicalize().unwrap();
+    let cache = root.as_path().join("cache");
+    let (cargo_home, a, b) = generated_fixture(root.as_path(), "gen-share", "");
 
     let (ok, out, err) = run_generated(&a, &cargo_home, &cache, "1", &[]);
     assert!(ok && out == "1", "a: {out}\n{err}");
@@ -1368,9 +1386,11 @@ fn out_dir_reader_shares_across_projects() {
 #[test]
 fn out_dir_embedding_is_not_stored() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = dir.path().join("cache");
+    // The real path: on macOS /var is a link to /private/var, and Cargo sees the latter.
+    let root = dir.path().canonicalize().unwrap();
+    let cache = root.as_path().join("cache");
     let (cargo_home, a, b) = generated_fixture(
-        dir.path(),
+        root.as_path(),
         "gen-embed",
         "pub const DIR: &str = env!(\"OUT_DIR\");\n",
     );
@@ -1555,6 +1575,8 @@ fn gc_scrubs_closure_values() {
     std::fs::remove_file(&names_only).unwrap();
     std::fs::remove_file(&corrupt).unwrap();
     let clean = Command::new("cargo")
+        // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+        .env("CARGO_TERM_COLOR", "never")
         .args(["clean", "-q"])
         .current_dir(&app)
         .env("CARGO_HOME", &cargo_home)
@@ -1654,23 +1676,31 @@ fn internal_panic_falls_back_to_rustc() {
     let fallback_binary = std::fs::read(app.join("target/debug/app")).unwrap();
 
     let clean = Command::new("cargo")
+        // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+        .env("CARGO_TERM_COLOR", "never")
         .args(["clean", "-q"])
         .current_dir(&app)
         .status()
         .unwrap();
     assert!(clean.success());
     let stock = Command::new("cargo")
+        // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+        .env("CARGO_TERM_COLOR", "never")
         .arg("build")
         .current_dir(&app)
         .env_remove("RUSTC_WRAPPER")
         .output()
         .unwrap();
     assert!(stock.status.success());
-    assert_eq!(
-        std::fs::read(app.join("target/debug/app")).unwrap(),
-        fallback_binary,
-        "the fallback binary differs from a stock build"
-    );
+    // ld64 records object-file times in the debug map, so two macOS links never match byte for
+    // byte (TEST-2026-0019 F-2); the comparison holds on Linux and Windows.
+    if !cfg!(target_os = "macos") {
+        assert_eq!(
+            std::fs::read(app.join("target/debug/app")).unwrap(),
+            fallback_binary,
+            "the fallback binary differs from a stock build"
+        );
+    }
 }
 
 // vhco:test cache.plan_store -- PROP-2026-0009 T-08: an unusable cache location never fails the build
@@ -1715,6 +1745,8 @@ fn kill_switch_creates_no_cache() {
 /// A build with automatic gc left on (every other helper turns it off).
 fn build_with_auto_gc(dir: &Path, cache: &Path, extra_env: &[(&str, &str)]) -> Build {
     let mut command = Command::new("cargo");
+    // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+    command.env("CARGO_TERM_COLOR", "never");
     command
         .arg("build")
         .current_dir(dir)
@@ -1904,6 +1936,8 @@ fn unused_closure_records_are_deleted() {
     }
     let clean = |dir: &Path| {
         assert!(Command::new("cargo")
+            // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+            .env("CARGO_TERM_COLOR", "never")
             .args(["clean", "-q"])
             .current_dir(dir)
             .status()
@@ -2219,7 +2253,8 @@ fn returning_to_a_checkout_rebuilds_only_its_own_crates() {
     let shared = files_under(&b.join("target/debug/deps"))
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "rlib"))
-        .filter(|p| facts(p).links >= 2)
+        // macOS restores by APFS clone: shared blocks, one link (PROP-2026-0017 C-03).
+        .filter(|p| facts(p).links >= 2 || cfg!(target_os = "macos"))
         .count();
     assert!(
         shared > 0,
@@ -2301,6 +2336,8 @@ fn build_counting_runs(
     extra_env: &[(&str, &str)],
 ) -> (usize, usize, Build) {
     let mut command = Command::new("cargo");
+    // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+    command.env("CARGO_TERM_COLOR", "never");
     command
         .args(["build", "-v"])
         .current_dir(dir)

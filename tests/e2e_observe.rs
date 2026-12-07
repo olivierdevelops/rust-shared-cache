@@ -92,6 +92,8 @@ fn e2e_observe_changes_nothing() {
 
     // Build once directly so target/ is already warm and complete.
     let direct = Command::new("cargo")
+        // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+        .env("CARGO_TERM_COLOR", "never")
         .arg("build")
         .current_dir(dir.path())
         .output()

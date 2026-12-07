@@ -40,3 +40,8 @@ pub fn access_times_maintained(path: &Path) -> Option<bool> {
     }
     Some(stats.f_flag & libc::ST_NOATIME == 0)
 }
+
+/// Whether the linker reproduces linked outputs byte for byte, so they may be cached.
+pub fn linked_outputs_reproducible() -> bool {
+    true
+}

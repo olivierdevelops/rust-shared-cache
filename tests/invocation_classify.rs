@@ -188,3 +188,30 @@ fn mixed_roots_are_local() {
     ]);
     assert!(refused_as_local(&parsed, cargo_home()));
 }
+
+// vhco:test invocation.classify_invocation -- PROP-2026-0017 / TEST-2026-0019 F-2: where linked outputs are not reproducible (macOS), a proc-macro, dylib, cdylib or binary is refused with its own reason; libraries stay cacheable, and elsewhere nothing changes
+#[test]
+fn unreproducible_linked_outputs_are_refused() {
+    let macos_like = CachePolicy {
+        cache_linked_outputs: false,
+        ..CachePolicy::default()
+    };
+    for kind in ["proc-macro", "dylib", "cdylib", "bin"] {
+        let parsed = ParsedInvocation {
+            crate_types: vec![kind.to_string()],
+            ..dependency()
+        };
+        let decision = classify_invocation(&parsed, &macos_like, cargo_home());
+        assert!(!decision.cacheable, "{kind}");
+        assert_eq!(
+            decision.reason,
+            Some(rust_shared_cache::domain::UncacheableReason::LinkedOutputUnreproducible)
+        );
+        assert!(classify_invocation(&parsed, &CachePolicy::default(), cargo_home()).cacheable);
+    }
+    let library = ParsedInvocation {
+        crate_types: vec!["lib".to_string()],
+        ..dependency()
+    };
+    assert!(classify_invocation(&library, &macos_like, cargo_home()).cacheable);
+}

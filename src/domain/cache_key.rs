@@ -98,6 +98,9 @@ pub enum UncacheableReason {
     /// (or could not be searched). Shared, it would carry this project's path
     /// into another (PROP-2026-0007 C-03).
     EmbedsTargetPath,
+    /// A linked output (proc-macro, dylib, cdylib, bin) on a platform whose linker does not
+    /// reproduce it byte for byte (macOS; PROP-2026-0017, TEST-2026-0019 F-2).
+    LinkedOutputUnreproducible,
 }
 
 impl UncacheableReason {
@@ -117,6 +120,7 @@ impl UncacheableReason {
             UncacheableReason::DepInfoUnavailable => "dep-info-unavailable",
             UncacheableReason::ModuleLayoutUnverified => "module-layout-unverified",
             UncacheableReason::EmbedsTargetPath => "embeds-target-path",
+            UncacheableReason::LinkedOutputUnreproducible => "linked-output-unreproducible",
         }
     }
 }

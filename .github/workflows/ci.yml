@@ -68,6 +68,8 @@ jobs:
         run: cargo test --no-fail-fast
       # PROP-2026-0017 phase A gate: E-01 (debug info of restored crates) and E-02 (APFS access times).
       - name: macOS experiments (E-01, E-02)
+        # Run even when a test failed: the experiments are evidence of their own.
+        if: success() || failure()
         run: |
           cargo build --release --locked
           scripts/ci/macos-experiments.sh target/release

@@ -9,8 +9,10 @@ const THRESHOLD_REASON: &str = "expected a whole number of milliseconds from 0 t
 // vhco:label Resolve the effective cache policy
 // vhco:about Builds the cache policy from its defaults and the overrides the environment supplied. An override that cannot be used is reported, never fatal: a typo in a tuning variable must not stop a build.
 pub fn resolve_policy(overrides: &PolicyOverrides) -> PolicyResolution {
+    // vhco:todo linked-outputs-per-platform -- linked outputs are cached only where the platform reproduces them byte for byte; on macOS the debug map records object-file paths and times, so a cached proc-macro or binary would differ from a fresh compile (TEST-2026-0019 F-2)
     let mut policy = CachePolicy {
         read_only: overrides.read_only,
+        cache_linked_outputs: overrides.linked_outputs_reproducible,
         ..CachePolicy::default()
     };
     let mut threshold_source = PolicySource::Default;

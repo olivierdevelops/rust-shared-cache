@@ -17,3 +17,8 @@ pub fn prefer_clone() -> bool {
 pub fn access_times_maintained(_path: &Path) -> Option<bool> {
     None
 }
+
+/// Whether the linker reproduces linked outputs byte for byte, so they may be cached.
+pub fn linked_outputs_reproducible() -> bool {
+    true
+}

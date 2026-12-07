@@ -95,6 +95,8 @@ fn enable_creates_config_and_cargo_uses_the_wrapper() {
     .unwrap();
     std::fs::write(app.join("src/main.rs"), "fn main() {}\n").unwrap();
     let build = Command::new("cargo")
+        // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+        .env("CARGO_TERM_COLOR", "never")
         .arg("build")
         .current_dir(&app)
         .env("CARGO_HOME", &home)

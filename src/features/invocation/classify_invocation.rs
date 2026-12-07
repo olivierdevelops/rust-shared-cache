@@ -51,6 +51,16 @@ pub fn classify_invocation(
         return KeyDecision::refuse(UncacheableReason::WorkspaceLocal);
     }
 
+    // vhco:todo reject-unreproducible-linked -- where the platform's linker does not reproduce linked outputs byte for byte (macOS), a proc-macro, dylib, cdylib or binary is compiled, never served: refusing costs one link, serving a different file would break verification and debug info
+    if !policy.cache_linked_outputs
+        && parsed
+            .crate_types
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "proc-macro" | "dylib" | "cdylib" | "bin"))
+    {
+        return KeyDecision::refuse(UncacheableReason::LinkedOutputUnreproducible);
+    }
+
     KeyDecision::cacheable()
 }
 

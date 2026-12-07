@@ -33,6 +33,8 @@ fn project(root: &Path) {
 
 fn cargo(dir: &Path, cache: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut command = Command::new("cargo");
+    // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
+    command.env("CARGO_TERM_COLOR", "never");
     command
         .args(args)
         .current_dir(dir)
@@ -175,11 +177,12 @@ fn superseded_unit_is_removed() {
         assert_eq!(deps_with(&target, hash_of(name)), 0, "{name}");
     }
 
+    // Cargo's fingerprint log says why, should the current configuration recompile.
     let current = cargo(
         &app,
         &cache,
         &["test", "--no-run", "--features", "extra"],
-        &[],
+        &[("CARGO_LOG", "cargo::core::compiler::fingerprint=info")],
     );
     assert!(
         !text(&current.stderr).contains("Compiling"),

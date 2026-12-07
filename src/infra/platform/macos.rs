@@ -35,3 +35,9 @@ pub fn access_times_maintained(path: &Path) -> Option<bool> {
     }
     Some(stats.f_flags & (libc::MNT_NOATIME as u32) == 0)
 }
+
+/// ld64's debug map (N_OSO stabs) records each object file's path and modification time, so a
+/// proc-macro or binary differs between two compiles (TEST-2026-0019 F-2): never cached.
+pub fn linked_outputs_reproducible() -> bool {
+    false
+}

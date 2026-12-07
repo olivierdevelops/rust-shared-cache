@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-// vhco:domain CachePolicy { cache_project_crates: bool; cache_dependencies: bool; minimum_compile_time_ms: u64; read_only: bool }
+// vhco:domain CachePolicy { cache_project_crates: bool; cache_dependencies: bool; minimum_compile_time_ms: u64; read_only: bool; cache_linked_outputs: bool }
 // vhco:about Caching policy. Dependencies are cached and workspace-local crates are not. The minimum compile time defaults to 0 (store every successful dependency compile): since a stored miss is a hard link, storing a fast crate costs a hash and a link, and refusing it cost disk and hits (RPT-2026-0008).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachePolicy {
@@ -8,6 +8,10 @@ pub struct CachePolicy {
     pub cache_dependencies: bool,
     pub minimum_compile_time_ms: u64,
     pub read_only: bool,
+    /// Linked outputs (`proc-macro`, `dylib`, `cdylib`, `bin`) may be cached. False where the
+    /// platform's linker does not reproduce them byte for byte (macOS: the debug map records
+    /// object-file paths and times; TEST-2026-0019 F-2).
+    pub cache_linked_outputs: bool,
 }
 
 impl Default for CachePolicy {
@@ -18,6 +22,7 @@ impl Default for CachePolicy {
             cache_dependencies: true,
             minimum_compile_time_ms: CachePolicy::DEFAULT_MINIMUM_COMPILE_MS,
             read_only: false,
+            cache_linked_outputs: true,
         }
     }
 }
@@ -29,12 +34,24 @@ impl CachePolicy {
     pub const MAX_MINIMUM_COMPILE_MS: u64 = 600_000;
 }
 
-// vhco:domain PolicyOverrides { read_only: bool; min_compile_ms: Option<String> }
+// vhco:domain PolicyOverrides { read_only: bool; min_compile_ms: Option<String>; linked_outputs_reproducible: bool }
 // vhco:about The raw policy inputs read from the environment at the edge, before any validation.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyOverrides {
     pub read_only: bool,
     pub min_compile_ms: Option<String>,
+    /// The platform's linker reproduces linked outputs byte for byte (false on macOS).
+    pub linked_outputs_reproducible: bool,
+}
+
+impl Default for PolicyOverrides {
+    fn default() -> Self {
+        PolicyOverrides {
+            read_only: false,
+            min_compile_ms: None,
+            linked_outputs_reproducible: true,
+        }
+    }
 }
 
 // vhco:domain PolicySource { source: String }

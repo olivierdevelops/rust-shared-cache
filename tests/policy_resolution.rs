@@ -7,6 +7,7 @@ fn overrides(value: Option<&str>) -> PolicyOverrides {
     PolicyOverrides {
         read_only: false,
         min_compile_ms: value.map(String::from),
+        linked_outputs_reproducible: true,
     }
 }
 
@@ -72,6 +73,7 @@ fn read_only_passes_through() {
     let resolved = resolve_policy(&PolicyOverrides {
         read_only: true,
         min_compile_ms: Some("250".into()),
+        linked_outputs_reproducible: true,
     });
     assert!(resolved.policy.read_only);
     assert_eq!(resolved.policy.minimum_compile_time_ms, 250);

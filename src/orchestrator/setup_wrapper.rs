@@ -470,6 +470,7 @@ pub fn policy_overrides() -> crate::domain::PolicyOverrides {
     crate::domain::PolicyOverrides {
         read_only: std::env::var_os("RUST_CACHE_READ_ONLY").is_some(),
         min_compile_ms: std::env::var("RUST_CACHE_MIN_COMPILE_MS").ok(),
+        linked_outputs_reproducible: crate::infra::platform::linked_outputs_reproducible(),
     }
 }
 
