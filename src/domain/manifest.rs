@@ -50,7 +50,7 @@ pub struct Placement {
 }
 
 // vhco:domain RestorePlan { build_key: BuildKey; placements: Vec<Placement>; not_before_ns: Option<i128>; isolate: bool }
-// vhco:about Where every file of a cache hit must be written for this invocation, and the oldest mtime the restored files may keep: the newest of the inputs Cargo compares them against (PROP-2026-0013). `None` when no input time is known, and then no mtime is changed. `isolate` is set for an entry that feeds a build script: a file of it that needs a newer mtime becomes this target directory's own copy (PROP-2026-0014).
+// vhco:about Where every file of a cache hit must be written for this invocation, and the oldest mtime the restored files may keep: the newest of the inputs Cargo compares them against (PROP-2026-0013). `None` when no input time is known, and then no mtime is changed. `isolate` is set for an entry that feeds a build script, and for every entry where linked outputs are compiled per target directory (Windows, PLAN-2026-0023 W-1): a file of it that needs a newer mtime becomes this target directory's own copy (PROP-2026-0014).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestorePlan {
     pub build_key: BuildKey,

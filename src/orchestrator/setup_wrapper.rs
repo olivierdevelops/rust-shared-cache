@@ -290,6 +290,9 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
                 // A build script's own binary feeds its run just as its
                 // dependencies do, so it is isolated too; a cached registry
                 // build script is otherwise a shared inode B's build raises.
+                // Where linked outputs are compiled in each target directory
+                // (Windows), every raise is isolated: a raised shared rlib made
+                // the other checkouts' own proc macros look stale (W-1).
                 let feeds_build_script =
                     parsed.crate_name.starts_with("build_script_") || store.is_marked(&key);
                 let plan = cache::plan_restore(
@@ -297,6 +300,7 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
                     &parsed.out_dir,
                     &input_mtimes,
                     feeds_build_script,
+                    !crate::infra::platform::linked_outputs_reproducible(),
                 );
 
                 // Declare that we are reading this entry BEFORE reading it.

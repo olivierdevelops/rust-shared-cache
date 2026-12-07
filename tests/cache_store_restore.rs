@@ -63,7 +63,13 @@ fn restore_plan_reconstructs_paths() {
         crate_name: "serde".into(),
         outputs: vec![output("libserde.rlib", OutputRole::Rlib)],
     };
-    let plan = plan_restore(&manifest, &PathBuf::from("/other/project/deps"), &[], false);
+    let plan = plan_restore(
+        &manifest,
+        &PathBuf::from("/other/project/deps"),
+        &[],
+        false,
+        false,
+    );
     assert_eq!(
         plan.placements[0].destination,
         PathBuf::from("/other/project/deps/libserde.rlib")
@@ -85,7 +91,7 @@ fn restore_plan_preserves_mode() {
             digest: String::new(),
         }],
     };
-    let plan = plan_restore(&manifest, &PathBuf::from("/p"), &[], false);
+    let plan = plan_restore(&manifest, &PathBuf::from("/p"), &[], false, false);
     assert_eq!(plan.placements[0].mode, 0o755);
 }
 
@@ -219,7 +225,7 @@ fn store_and_restore_round_trip() {
 
     let manifest = store.load_manifest(&key).expect("manifest");
     store
-        .restore(&plan_restore(&manifest, &restore_dir, &[], false))
+        .restore(&plan_restore(&manifest, &restore_dir, &[], false, false))
         .unwrap();
 
     assert_eq!(
@@ -263,6 +269,7 @@ fn incomplete_entry_is_refused() {
         &manifest,
         &dir.path().join("dest"),
         &[],
+        false,
         false,
     ));
     assert!(result.is_err(), "a partial entry must not be restored");
@@ -543,11 +550,29 @@ fn not_before_is_the_newest_input() {
         outputs: vec![output("libx.rlib", OutputRole::Rlib)],
     };
     let p = PathBuf::from("/p");
-    assert_eq!(plan_restore(&manifest, &p, &[], false).not_before_ns, None);
     assert_eq!(
-        plan_restore(&manifest, &p, &[30, 10, 20], false).not_before_ns,
+        plan_restore(&manifest, &p, &[], false, false).not_before_ns,
+        None
+    );
+    assert_eq!(
+        plan_restore(&manifest, &p, &[30, 10, 20], false, false).not_before_ns,
         Some(30)
     );
+}
+
+// vhco:test cache.plan_restore -- PLAN-2026-0023 W-1: where linked outputs are compiled in each target directory, every plan isolates (a raised shared rlib made another checkout's own proc macro look stale); elsewhere only entries feeding a build script do
+#[test]
+fn isolates_every_raise_where_links_are_compiled_locally() {
+    let manifest = Manifest {
+        schema_version: BuildKey::SCHEMA_VERSION,
+        build_key: BuildKey::new("k"),
+        crate_name: "x".into(),
+        outputs: vec![output("libx.rlib", OutputRole::Rlib)],
+    };
+    let p = PathBuf::from("/p");
+    assert!(!plan_restore(&manifest, &p, &[30], false, false).isolate);
+    assert!(plan_restore(&manifest, &p, &[30], true, false).isolate);
+    assert!(plan_restore(&manifest, &p, &[30], false, true).isolate);
 }
 
 const SECOND: i128 = 1_000_000_000;
@@ -604,7 +629,13 @@ fn restore_with_bound(object_ns: i128, not_before: &[i128]) -> (i128, i128) {
     set_mtime_ns(&object, object_ns);
     let manifest = store.load_manifest(&key).unwrap();
     store
-        .restore(&plan_restore(&manifest, &restore_dir, not_before, false))
+        .restore(&plan_restore(
+            &manifest,
+            &restore_dir,
+            not_before,
+            false,
+            false,
+        ))
         .unwrap();
     (mtime_ns(&restore_dir.join("libx.rlib")), mtime_ns(&object))
 }
@@ -788,7 +819,13 @@ fn restore_isolated(object_ns: i128, bound: &[i128], isolate: bool) -> (i128, i1
     let restore_dir = dir.path().join("other");
     let manifest = store.load_manifest(&key).unwrap();
     store
-        .restore(&plan_restore(&manifest, &restore_dir, bound, isolate))
+        .restore(&plan_restore(
+            &manifest,
+            &restore_dir,
+            bound,
+            isolate,
+            false,
+        ))
         .unwrap();
     let restored = restore_dir.join("libx.rlib");
     assert_eq!(std::fs::read(&restored).unwrap(), b"artifact-bytes");
