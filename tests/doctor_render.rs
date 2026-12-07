@@ -261,9 +261,15 @@ fn access_times_line() {
         render_access_times(Some(true)),
         "access times        updated\n"
     );
-    assert!(render_access_times(Some(false)).contains("not updated (noatime)"));
+    let cause = if cfg!(windows) {
+        "not updated (NTFS last-access updates off)"
+    } else {
+        "not updated (noatime)"
+    };
+    assert!(render_access_times(Some(false)).contains(cause));
     assert_eq!(render_access_times(None), "access times        unknown\n");
-    #[cfg(target_os = "linux")]
+    // Linux reads the mount flags, Windows the NTFS setting (PLAN-2026-0023 N-10).
+    #[cfg(any(target_os = "linux", windows))]
     {
         let dir = tempfile::tempdir().unwrap();
         assert!(rust_shared_cache::infra::access_times_maintained(dir.path()).is_some());
