@@ -5,7 +5,7 @@ document_type: release
 status: released
 created_date: 2026-12-07
 last_updated: 2026-12-07
-document_revision: 2
+document_revision: 3
 authors:
   - Claude
 owner: Oliver Luo
@@ -74,7 +74,7 @@ next_review_date: 2026-12-31
 
 # Release Notes — v0.7.0
 
-> **Status:** Released: annotated tag `v0.7.0` on `92e80c5`, on the owner's request (2026-12-07). Installed on this machine from the tag (`cargo-shared-cache` sha256 55040cc7…, `rust-cache-rustc` 992a55c3…). Tag not pushed.
+> **Status:** Released: annotated tag `v0.7.0` on `92e80c5`, on the owner's request (2026-12-07). Installed on this machine from the tag (`cargo-shared-cache` sha256 55040cc7…, `rust-cache-rustc` 992a55c3…). Tag pushed on the owner's request (2026-12-07) as export tag `400923f` on export commit `33ad8c7`; the Release workflow (run 47778456189) builds the Linux and macOS archives and publishes the GitHub release.
 > **Previous:** [REL-0.6.1](rel-0.6.1-release-notes.md) · **Plans:** PLAN-2026-0022, PLAN-2026-0024
 > **Owner:** Oliver Luo
 
@@ -149,5 +149,6 @@ PLAN-2026-0023, INC-2026-0009.
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 3 | 2026-12-07 | Claude | Tag pushed; Release workflow started |
 | 2 | 2026-12-07 | Claude | Released; identity recorded |
 | 1 | 2026-12-07 | Claude | Draft, ready to tag |
