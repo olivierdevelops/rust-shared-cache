@@ -417,3 +417,148 @@ fn failure_reason_reported() {
     assert!(text.contains(": failed to remove "), "{text}");
     assert!(text.contains(": Permission denied"), "{text}");
 }
+
+/// A synthetic Cargo 1.100 profile (PROP-2026-0019): units are `build/<crate>/<hash>/`
+/// with `fingerprint/` and `out/`. Two variants of `app`'s test unit (old `aaaa…`, new
+/// `bbbb…`), a build-script run unit, a hash directory without a fingerprint, and, when
+/// `mixed`, an old-layout `.fingerprint` unit of another package beside them.
+#[cfg(unix)]
+fn fake_new_layout_target(root: &Path, mixed: bool) -> std::path::PathBuf {
+    let target = root.join("target");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(
+        target.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+    let debug = target.join("debug");
+    for (hash, days) in [("aaaaaaaaaaaaaaaa", 10), ("bbbbbbbbbbbbbbbb", 0)] {
+        let unit = debug.join(format!("build/app/{hash}"));
+        let fingerprint = unit.join("fingerprint");
+        // Cargo 1.100 writes cached messages (output-*) and invoked.timestamp for every unit.
+        for file in [
+            "test-lib-app",
+            "test-lib-app.json",
+            "dep-test-lib-app",
+            "output-test-lib-app",
+            "invoked.timestamp",
+        ] {
+            write(&fingerprint.join(file), 16);
+        }
+        write(&unit.join(format!("out/app-{hash}")), 64 * 1024);
+        write(&unit.join(format!("out/app-{hash}.d")), 10);
+        if days > 0 {
+            for file in [
+                "test-lib-app",
+                "test-lib-app.json",
+                "dep-test-lib-app",
+                "output-test-lib-app",
+                "invoked.timestamp",
+            ] {
+                age(&fingerprint.join(file), days);
+            }
+            age(&fingerprint, days);
+        }
+    }
+    // The newest variant has no cached-messages file: same kind set all the same.
+    fs::remove_file(debug.join("build/app/bbbbbbbbbbbbbbbb/fingerprint/output-test-lib-app"))
+        .unwrap();
+    let run = debug.join("build/libc/cccccccccccccccc");
+    write(
+        &run.join("fingerprint/run-build-script-build-script-build"),
+        16,
+    );
+    write(&run.join("run/invoked.timestamp"), 16);
+    write(&run.join("out/generated.rs"), 100);
+    // A hash directory Cargo made without a fingerprint: not a unit, never touched.
+    write(&debug.join("build/app/dddddddddddddddd/out/keep"), 10);
+    write(&debug.join("app"), 10);
+    if mixed {
+        let fingerprint = debug.join(".fingerprint/old-eeeeeeeeeeeeeeee");
+        write(&fingerprint.join("lib-old"), 16);
+        write(&debug.join("deps/libold-eeeeeeeeeeeeeeee.rlib"), 1024);
+    }
+    target
+}
+
+// vhco:test trim.plan_trim -- PROP-2026-0019 T-05: in Cargo 1.100's layout the scanner finds build/<crate>/<hash>/ units (fingerprint first), the old variant goes whole, the newest and the build-script run stay, a hash directory without a fingerprint is untouched, cached-message files do not split a kind group, and the report counts the unit once
+#[cfg(unix)]
+#[test]
+fn new_layout_units_are_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = fake_new_layout_target(dir.path(), false);
+    let scanner = FsTargetDirScanner::new(&dir.path().join("cache"));
+    let candidate = scanner.candidate(dir.path().to_str().unwrap());
+    assert!(candidate.valid, "a 1.100 target dir is a Cargo target dir");
+    let snap = scanner.snapshot(&candidate.path);
+    assert_eq!(snap.profiles.len(), 1, "{snap:?}");
+    let units = &snap.profiles[0].units;
+    assert_eq!(units.len(), 3, "{units:?}");
+    let old = units.iter().find(|u| u.hash == "aaaaaaaaaaaaaaaa").unwrap();
+    assert_eq!(old.package, "app");
+    assert_eq!(old.kinds, vec!["test-lib-app".to_string()]);
+    assert!(
+        old.paths[0].ends_with("build/app/aaaaaaaaaaaaaaaa/fingerprint"),
+        "{:?}",
+        old.paths
+    );
+    assert!(
+        old.paths[1].ends_with("build/app/aaaaaaaaaaaaaaaa"),
+        "{:?}",
+        old.paths
+    );
+    assert!(old.bytes >= 64 * 1024, "{}", old.bytes);
+
+    let plan = plan_trim(&snap, now_real(), 2 * DAY);
+    let failed = scanner.remove(&plan);
+    scanner.release(&candidate.path);
+    assert!(failed.is_empty(), "{failed:?}");
+    let debug = target.join("debug");
+    assert!(!debug.join("build/app/aaaaaaaaaaaaaaaa").exists());
+    assert!(debug
+        .join("build/app/bbbbbbbbbbbbbbbb/fingerprint")
+        .exists());
+    assert!(debug
+        .join("build/libc/cccccccccccccccc/run/invoked.timestamp")
+        .exists());
+    assert!(debug.join("build/app/dddddddddddddddd/out/keep").exists());
+    assert!(debug.join("app").exists(), "uplifted file untouched");
+    let report = rust_shared_cache::io::cli::trim_target_report(&plan, failed);
+    assert_eq!(report.units, 1, "one unit counted once");
+    assert!(report.freed_bytes >= 64 * 1024, "{}", report.freed_bytes);
+}
+
+// vhco:test trim.plan_trim -- PROP-2026-0019 T-05: a profile holding both layouts (a target dir shared by two toolchains) lists the units of both
+#[cfg(unix)]
+#[test]
+fn mixed_layout_profile_lists_both() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_new_layout_target(dir.path(), true);
+    let scanner = FsTargetDirScanner::new(&dir.path().join("cache"));
+    let candidate = scanner.candidate(dir.path().to_str().unwrap());
+    assert!(candidate.valid);
+    let snap = scanner.snapshot(&candidate.path);
+    scanner.release(&candidate.path);
+    assert_eq!(snap.profiles.len(), 1, "{snap:?}");
+    let mut packages: Vec<&str> = snap.profiles[0]
+        .units
+        .iter()
+        .map(|u| u.package.as_str())
+        .collect();
+    packages.sort();
+    assert_eq!(packages, vec!["app", "app", "libc", "old"]);
+    let old = snap.profiles[0]
+        .units
+        .iter()
+        .find(|u| u.package == "old")
+        .unwrap();
+    assert!(
+        old.paths[0].ends_with(".fingerprint/old-eeeeeeeeeeeeeeee"),
+        "{:?}",
+        old.paths
+    );
+    assert!(old
+        .paths
+        .iter()
+        .any(|p| p.ends_with("deps/libold-eeeeeeeeeeeeeeee.rlib")));
+}

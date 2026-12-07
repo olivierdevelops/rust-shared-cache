@@ -7,6 +7,19 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod layout;
+
+/// The observer, which runs `cargo build` itself: the fixture's own target dir, whatever
+/// the outer environment says (PROP-2026-0019 C-04; two tests sharing one target dir race).
+fn observer() -> Command {
+    let mut command = Command::new(binary());
+    command
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .env_remove("CARGO_BUILD_BUILD_DIR");
+    command
+}
+
 fn binary() -> PathBuf {
     // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
     PathBuf::from(env!("CARGO_BIN_EXE_cargo-shared-cache"))
@@ -60,7 +73,7 @@ fn e2e_observe_reports_duplication() {
     fixture(dir.path());
     let store = dir.path().join("cache");
 
-    let output = Command::new(binary())
+    let output = observer()
         .arg("observe")
         .arg("--path")
         .arg(dir.path())
@@ -87,7 +100,7 @@ fn e2e_observe_changes_nothing() {
     let store = dir.path().join("cache");
 
     // Build once directly so target/ is already warm and complete.
-    let direct = Command::new("cargo")
+    let direct = layout::cargo_command()
         // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
         .env("CARGO_TERM_COLOR", "never")
         .arg("build")
@@ -98,7 +111,7 @@ fn e2e_observe_changes_nothing() {
 
     let before = snapshot(&dir.path().join("target"));
 
-    let observed = Command::new(binary())
+    let observed = observer()
         .arg("observe")
         .arg("--path")
         .arg(dir.path())
@@ -132,7 +145,7 @@ fn e2e_forwards_failing_exit_code() {
     .unwrap();
     let store = dir.path().join("cache");
 
-    let output = Command::new(binary())
+    let output = observer()
         .arg("observe")
         .arg("--path")
         .arg(dir.path())
@@ -153,14 +166,14 @@ fn e2e_stats_reports_recorded_observations() {
     fixture(dir.path());
     let store = dir.path().join("cache");
 
-    Command::new(binary())
+    observer()
         .args(["observe", "--path"])
         .arg(dir.path())
         .env("XDG_CACHE_HOME", &store)
         .output()
         .expect("observe");
 
-    let output = Command::new(binary())
+    let output = observer()
         .arg("stats")
         .env("XDG_CACHE_HOME", &store)
         .output()

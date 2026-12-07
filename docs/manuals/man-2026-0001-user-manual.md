@@ -204,7 +204,7 @@ own artifacts, or the `# env-dep:` lines Cargo keeps in `target/**/*.d`.
 ### Trimming target directories (v0.6.0)
 
 Cargo never removes old build outputs from a `target/` directory. Every change of features, flags or code
-builds a new *unit* (`deps/<name>-<hash>`) and leaves the old one; tests leave scratch folders in
+builds a new *unit* (`deps/<name>-<hash>`, or `build/<crate>/<hash>/` from Rust 1.100) and leaves the old one; tests leave scratch folders in
 `target/tmp`. A project's `target/` grows until someone runs `cargo clean`, which also throws away the
 current build. `trim` removes only what has been replaced and left unused:
 
@@ -226,7 +226,7 @@ What goes, in each profile directory (`debug`, `release`, `<triple>/debug`, …)
 
 | What | Removed when | Always kept |
 |---|---|---|
-| A unit (its `.fingerprint/<pkg>-<hash>`, `deps/*-<hash>*`, `examples/*-<hash>*`, `build/<pkg>-<hash>`) | another unit of the same package and kind exists, and no build used this one for N days | the unit of each package and kind used last, however old: the current configuration never recompiles |
+| A unit: up to Rust 1.99 its `.fingerprint/<pkg>-<hash>`, `deps/*-<hash>*`, `examples/*-<hash>*`, `build/<pkg>-<hash>`; from Rust 1.100 its directory `build/<crate>/<hash>/` (fingerprint first). A target dir used by both is read in both layouts | another unit of the same package and kind exists, and no build used this one for N days | the unit of each package and kind used last, however old: the current configuration never recompiles |
 | `incremental/<crate>-<hash>` | another one of the same crate exists, and nothing in it changed for N days | the newest per crate |
 | an entry of `target/tmp` (`CARGO_TARGET_TMPDIR`) | nothing under it changed for N days | — |
 
@@ -237,7 +237,7 @@ the profile directory itself (`target/debug/app`), `doc/` and anything else are 
 symlinks are never followed.
 
 **Which directories count.** A path is trimmed only if Cargo marked it: it holds `.rustc_info.json`, or a
-profile directory with `.fingerprint/`. A `CACHEDIR.TAG` alone is not enough, because other tools (uv,
+profile directory with `.fingerprint/` (or, from Rust 1.100, `build/<crate>/<hash>/fingerprint/`). A `CACHEDIR.TAG` alone is not enough, because other tools (uv,
 virtualenv) write the same tag. Anything else is refused with exit 2. A target directory nested inside
 another one (a test project's own `target/`) is trimmed on its own, never as part of the outer one.
 

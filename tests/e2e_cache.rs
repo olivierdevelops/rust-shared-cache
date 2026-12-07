@@ -6,6 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod layout;
+
 fn wrapper() -> PathBuf {
     // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
     PathBuf::from(env!("CARGO_BIN_EXE_rust-cache-rustc"))
@@ -32,7 +34,7 @@ struct Build {
 }
 
 fn build(dir: &Path, cache: &Path, extra_env: &[(&str, &str)]) -> Build {
-    let mut command = Command::new("cargo");
+    let mut command = layout::cargo_command();
     // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
     command.env("CARGO_TERM_COLOR", "never");
     command
@@ -138,7 +140,7 @@ fn cargo_accepts_restored_artifacts_as_fresh() {
     std::fs::remove_dir_all(app.join("target")).unwrap();
     assert!(build(&app, &cache, &[]).success);
 
-    let output = Command::new("cargo")
+    let output = layout::cargo_command()
         // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
         .env("CARGO_TERM_COLOR", "never")
         .args(["build", "-v"])
@@ -526,7 +528,7 @@ fn projects_share_dependencies_without_any_configuration() {
         "the second project should hit the first one's regex entries with no RUSTFLAGS:\n{}",
         second.stderr
     );
-    let shared = files_under(&b.join("target/debug/deps"))
+    let shared = files_under(&b.join("target/debug"))
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "rlib"))
         // macOS restores by APFS clone: shared blocks, one link (PROP-2026-0017 C-03).
@@ -555,11 +557,8 @@ fn remapped_dependency_artifacts_are_byte_identical_across_locations() {
         assert!(built.success, "{}", built.stderr);
     }
     let mut compared = 0;
-    for entry in std::fs::read_dir(a.join("target/debug/deps"))
-        .unwrap()
-        .flatten()
-    {
-        let name = entry.file_name().to_string_lossy().to_string();
+    for path in layout::output_files(&a.join("target/debug")) {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
         let is_artifact = [".rlib", ".rmeta", ".so"]
             .iter()
             .any(|ext| name.ends_with(ext));
@@ -567,10 +566,10 @@ fn remapped_dependency_artifacts_are_byte_identical_across_locations() {
         if !is_artifact || name.contains("app") && !name.contains("serde") {
             continue;
         }
-        let other = b.join("target/debug/deps").join(&name);
-        assert!(other.exists(), "{name} missing from the second project");
+        let other = layout::output_file(&b.join("target/debug"), &name)
+            .unwrap_or_else(|| panic!("{name} missing from the second project"));
         assert_eq!(
-            std::fs::read(entry.path()).unwrap(),
+            std::fs::read(&path).unwrap(),
             std::fs::read(&other).unwrap(),
             "{name} differs between project locations: a path leaked through the remap"
         );
@@ -669,7 +668,7 @@ fn cargo_with_env(
     setting: &str,
     maybe: Option<&str>,
 ) -> (bool, String, String) {
-    let mut command = Command::new("cargo");
+    let mut command = layout::cargo_command();
     // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
     command.env("CARGO_TERM_COLOR", "never");
     command
@@ -869,13 +868,13 @@ fn legacy_dep_info_migration() {
     std::fs::write(
         &legacy,
         format!(
-            "#!/bin/sh\n\"$@\" || exit $?\nfor f in '{}'/target/debug/deps/*.d; do\n  [ -f \"$f\" ] && sed -i.bak '/^# env-dep:/d' \"$f\" && rm -f \"$f.bak\"\ndone\nexit 0\n",
+            "#!/bin/sh\n\"$@\" || exit $?\nfor f in '{0}'/target/debug/deps/*.d '{0}'/target/debug/build/*/*/out/*.d; do\n  [ -f \"$f\" ] && sed -i.bak '/^# env-dep:/d' \"$f\" && rm -f \"$f.bak\"\ndone\nexit 0\n",
             app.display()
         ),
     )
     .unwrap();
     std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let status = Command::new("cargo")
+    let status = layout::cargo_command()
         // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
         .env("CARGO_TERM_COLOR", "never")
         .args(["build", "-q"])
@@ -902,7 +901,7 @@ fn legacy_dep_info_migration() {
     );
 
     // The documented migration: one `cargo clean`, then build as usual.
-    let status = Command::new("cargo")
+    let status = layout::cargo_command()
         // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
         .env("CARGO_TERM_COLOR", "never")
         .args(["clean", "-q"])
@@ -1246,7 +1245,7 @@ fn run_generated(
     value: &str,
     extra: &[(&str, &str)],
 ) -> (bool, String, String) {
-    let mut command = Command::new("cargo");
+    let mut command = layout::cargo_command();
     // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
     command.env("CARGO_TERM_COLOR", "never");
     command
@@ -1295,7 +1294,7 @@ fn cross_project_build_script_change_rebuilds() {
     assert!(err.contains("miss gen_dep"), "expected a miss:\n{err}");
 
     // A restored hit in A must name only A's own target directory in its .d.
-    let clean = Command::new("cargo")
+    let clean = layout::cargo_command()
         // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
         .env("CARGO_TERM_COLOR", "never")
         .args(["clean", "-q"])
@@ -1310,10 +1309,8 @@ fn cross_project_build_script_change_rebuilds() {
         err.contains("hit gen_dep"),
         "expected A to hit its own entry:\n{err}"
     );
-    let deps = a.join("target/debug/deps");
-    let dep_info = std::fs::read_dir(&deps)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
+    let dep_info = layout::output_files(&a.join("target/debug"))
+        .into_iter()
         .find(|path| {
             let name = path.file_name().unwrap().to_string_lossy().to_string();
             name.starts_with("gen_dep-") && name.ends_with(".d")
@@ -1333,10 +1330,8 @@ fn cross_project_build_script_change_rebuilds() {
 
 /// The `# env-dep:OUT_DIR=` value in `app`'s `.d` for the dependency.
 fn out_dir_dep_info(app: &Path, crate_prefix: &str) -> String {
-    let deps = app.join("target/debug/deps");
-    let dep_info = std::fs::read_dir(&deps)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
+    let dep_info = layout::output_files(&app.join("target/debug"))
+        .into_iter()
         .find(|path| {
             let name = path.file_name().unwrap().to_string_lossy().to_string();
             name.starts_with(crate_prefix) && name.ends_with(".d")
@@ -1566,7 +1561,7 @@ fn gc_scrubs_closure_values() {
     // The scrubbed record still completes the key: a clean rebuild hits.
     std::fs::remove_file(&names_only).unwrap();
     std::fs::remove_file(&corrupt).unwrap();
-    let clean = Command::new("cargo")
+    let clean = layout::cargo_command()
         // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
         .env("CARGO_TERM_COLOR", "never")
         .args(["clean", "-q"])
@@ -1667,7 +1662,7 @@ fn internal_panic_falls_back_to_rustc() {
     );
     let fallback_binary = std::fs::read(app.join("target/debug/app")).unwrap();
 
-    let clean = Command::new("cargo")
+    let clean = layout::cargo_command()
         // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
         .env("CARGO_TERM_COLOR", "never")
         .args(["clean", "-q"])
@@ -1675,7 +1670,7 @@ fn internal_panic_falls_back_to_rustc() {
         .status()
         .unwrap();
     assert!(clean.success());
-    let stock = Command::new("cargo")
+    let stock = layout::cargo_command()
         // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
         .env("CARGO_TERM_COLOR", "never")
         .arg("build")
@@ -1736,7 +1731,7 @@ fn kill_switch_creates_no_cache() {
 
 /// A build with automatic gc left on (every other helper turns it off).
 fn build_with_auto_gc(dir: &Path, cache: &Path, extra_env: &[(&str, &str)]) -> Build {
-    let mut command = Command::new("cargo");
+    let mut command = layout::cargo_command();
     // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
     command.env("CARGO_TERM_COLOR", "never");
     command
@@ -1927,7 +1922,7 @@ fn unused_closure_records_are_deleted() {
         set_age(record, 2 * 86_400);
     }
     let clean = |dir: &Path| {
-        assert!(Command::new("cargo")
+        assert!(layout::cargo_command()
             // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
             .env("CARGO_TERM_COLOR", "never")
             .args(["clean", "-q"])
@@ -2242,7 +2237,7 @@ fn returning_to_a_checkout_rebuilds_only_its_own_crates() {
         bounce.stderr
     );
 
-    let shared = files_under(&b.join("target/debug/deps"))
+    let shared = files_under(&b.join("target/debug"))
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "rlib"))
         // macOS restores by APFS clone: shared blocks, one link (PROP-2026-0017 C-03).
@@ -2327,7 +2322,7 @@ fn build_counting_runs(
     cache: &Path,
     extra_env: &[(&str, &str)],
 ) -> (usize, usize, Build) {
-    let mut command = Command::new("cargo");
+    let mut command = layout::cargo_command();
     // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
     command.env("CARGO_TERM_COLOR", "never");
     command

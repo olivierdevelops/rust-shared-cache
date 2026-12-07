@@ -25,14 +25,16 @@ else
 fi
 
 # E-02: age every fingerprint file, rebuild with nothing to do, check the kind files were read.
-fp="$W/t2/debug/.fingerprint"
-find "$fp" -type f -exec touch -a -t 202001010000 {} +
-probe=$(find "$fp" -type f -name 'lib-memchr' | head -1)
+# Fingerprints are in debug/.fingerprint/ up to Rust 1.99 and in debug/build/<crate>/<hash>/fingerprint/
+# from Rust 1.100 (PROP-2026-0019); search both.
+fp="$W/t2/debug"
+find "$fp" -type f -path '*fingerprint*' -exec touch -a -t 202001010000 {} +
+probe=$(find "$fp" -type f -path '*fingerprint*' -name 'lib-memchr' | head -1)
 times() { if stat -f '%Sa' / >/dev/null 2>&1; then stat -f 'atime %Sa  mtime %Sm' "$1"; else stat -c 'atime %x  mtime %y' "$1"; fi; }
 echo "E-02 before: $(times "$probe")"
 ( cd "$W/app" && CARGO_TARGET_DIR="$W/t2" RUSTC_WRAPPER="$B/rust-cache-rustc" cargo build -q ) || rc=1
 echo "E-02 after:  $(times "$probe")"
-fresh=$(find "$fp" -type f -name 'lib-memchr' -newerat 2021-01-01 | wc -l | tr -d ' ')
+fresh=$(find "$fp" -type f -path '*fingerprint*' -name 'lib-memchr' -newerat 2021-01-01 | wc -l | tr -d ' ')
 noatime=$(mount | grep -c ' / .*noatime')
 if [ "$fresh" -ge 1 ]; then
   echo "E-02 PASS: a no-change build refreshed lib-memchr's access time (root mounted noatime: $noatime)"

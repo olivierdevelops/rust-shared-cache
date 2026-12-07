@@ -3,6 +3,18 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
+## Unreleased — Rust 1.100 support
+
+- **Works on Rust 1.100.** Cargo 1.100 passes a new rustc flag (`--force-warn`) on every compile, which
+  the cache refused as unknown: nothing was cached on current stable Rust (INC-2026-0009). It is now
+  part of the key, like the other lint flags; other unknown flags are still refused.
+- Cargo 1.100 puts each unit in its own `target/<profile>/build/<crate>/<hash>/` directory. Restored
+  crates with build scripts now stay fresh there (the build script's run files moved to `run/`), and
+  `trim` finds and removes old units in that layout. The old layout (Rust 1.89–1.99) works as before.
+- CI tests stable Rust as a required check and the next release (beta) weekly.
+
+Details: PROP-2026-0019.
+
 ## v0.6.1 — maintenance: install, figures, clearer diagnostics (2026-12-06)
 
 - **README:** install instructions that work (from source; the crate is not on crates.io yet); figures

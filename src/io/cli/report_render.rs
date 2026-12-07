@@ -605,6 +605,20 @@ pub fn render_disable(
     }
 }
 
+/// A unit's first path, its fingerprint directory: `<profile>/.fingerprint/<pkg>-<hash>`
+/// (Cargo up to 1.99) or `<profile>/build/<crate>/<hash>/fingerprint` (Cargo 1.100,
+/// PROP-2026-0019 C-03). Compared by path components.
+fn is_unit_head(path: &str) -> bool {
+    let parts: Vec<&std::ffi::OsStr> = std::path::Path::new(path)
+        .components()
+        .map(|component| component.as_os_str())
+        .collect();
+    let at = |back: usize| parts.len().checked_sub(back).map(|index| parts[index]);
+    at(2) == Some(std::ffi::OsStr::new(".fingerprint"))
+        || (at(1) == Some(std::ffi::OsStr::new("fingerprint"))
+            && at(4) == Some(std::ffi::OsStr::new("build")))
+}
+
 /// One target directory's result, from its plan and the paths that could not be
 /// removed (PROP-2026-0016 TYPE-03). A unit is counted by its fingerprint directory.
 pub fn trim_target_report(
@@ -619,7 +633,7 @@ pub fn trim_target_report(
         plan.actions
             .iter()
             .filter(|action| action.kind == kind)
-            .filter(|action| kind != "unit" || action.path.contains("/.fingerprint/"))
+            .filter(|action| kind != "unit" || is_unit_head(&action.path))
             .count() as u32
     };
     let freed_bytes = plan

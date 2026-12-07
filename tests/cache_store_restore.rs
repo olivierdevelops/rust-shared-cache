@@ -665,6 +665,31 @@ fn input_times_cover_externs_and_the_build_script_run() {
     assert_eq!(input_mtimes_ns(&[dep, missing], None), vec![YEAR_2000]);
 }
 
+// vhco:test cache.plan_restore -- PROP-2026-0019 T-02: in Cargo 1.100's layout the build-script run files are `run/stdout` and `run/invoked.timestamp` beside OUT_DIR, and they count as inputs
+#[test]
+fn input_times_cover_the_new_layout_run_files() {
+    use rust_shared_cache::infra::input_times::input_mtimes_ns;
+    let dir = tempfile::tempdir().unwrap();
+    let dep = dir.path().join("libdep.rlib");
+    let unit = dir.path().join("build/x/0123456789abcdef");
+    std::fs::create_dir_all(unit.join("out")).unwrap();
+    std::fs::create_dir_all(unit.join("run")).unwrap();
+    for (path, ns) in [
+        (dep.clone(), YEAR_2000),
+        (unit.join("run/stdout"), YEAR_2010),
+        (unit.join("run/invoked.timestamp"), YEAR_2020),
+        // Files Cargo also writes there that it does not compare: not inputs.
+        (unit.join("run/stderr"), YEAR_2020 + SECOND),
+        (unit.join("run/root-output"), YEAR_2020 + SECOND),
+    ] {
+        std::fs::write(&path, b"").unwrap();
+        set_mtime_ns(&path, ns);
+    }
+    let mut times = input_mtimes_ns(&[dep], Some(&unit.join("out")));
+    times.sort();
+    assert_eq!(times, vec![YEAR_2000, YEAR_2010, YEAR_2020]);
+}
+
 /// Store one entry by hard link with an explain record naming `externs`, and
 /// return its key and its output's 16-hex digest prefix.
 fn store_explained(

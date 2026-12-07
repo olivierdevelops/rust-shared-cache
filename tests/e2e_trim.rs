@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
+mod layout;
+
 fn bin(name: &str) -> PathBuf {
     // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
     match name {
@@ -32,9 +34,7 @@ fn project(root: &Path) {
 }
 
 fn cargo(dir: &Path, cache: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-    let mut command = Command::new("cargo");
-    // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
-    command.env("CARGO_TERM_COLOR", "never");
+    let mut command = layout::cargo_command();
     command
         .args(args)
         .current_dir(dir)
@@ -71,12 +71,9 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).to_string()
 }
 
+/// Fingerprint directories of the debug profile, relative to it, in either layout.
 fn fingerprints(target: &Path) -> BTreeSet<String> {
-    fs::read_dir(target.join("debug/.fingerprint"))
-        .unwrap()
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect()
+    layout::fingerprints(&target.join("debug"))
 }
 
 fn age_tree(path: &Path, days: u64) {
@@ -107,7 +104,7 @@ fn two_configurations(app: &Path, cache: &Path) -> Vec<String> {
     // new for the second one, the dependency's are shared by both.
     let only_first: Vec<String> = first
         .iter()
-        .filter(|name| name.starts_with("app-"))
+        .filter(|name| layout::package_of(name) == "app")
         .cloned()
         .collect();
     assert!(
@@ -119,26 +116,17 @@ fn two_configurations(app: &Path, cache: &Path) -> Vec<String> {
         "the second configuration added units"
     );
     for name in &only_first {
-        age_tree(&target.join("debug/.fingerprint").join(name), 3);
+        age_tree(&target.join("debug").join(name), 3);
     }
     only_first
 }
 
-fn hash_of(name: &str) -> &str {
-    name.rsplit_once('-').unwrap().1
+fn hash_of(name: &str) -> String {
+    layout::hash_of(name)
 }
 
 fn deps_with(target: &Path, hash: &str) -> usize {
-    fs::read_dir(target.join("debug/deps"))
-        .unwrap()
-        .flatten()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .contains(&format!("-{hash}"))
-        })
-        .count()
+    layout::unit_leftovers(&target.join("debug"), hash)
 }
 
 // vhco:test trim.plan_trim -- PROP-2026-0016 T-02, T-04, T-09: a superseded configuration unused for 3 days is removed (dry run first changes nothing), the current one then builds with nothing compiled, and the old one rebuilds correctly with 0 divergences
@@ -156,7 +144,7 @@ fn superseded_unit_is_removed() {
     let dry_out = text(&dry.stdout);
     assert!(dry_out.contains("would remove"), "{dry_out}");
     for name in &old {
-        assert!(target.join("debug/.fingerprint").join(name).exists());
+        assert!(target.join("debug").join(name).exists());
     }
 
     let real = cli(&cache, &["trim", app.to_str().unwrap()], &[]);
@@ -170,11 +158,8 @@ fn superseded_unit_is_removed() {
         "the dry run printed the same plan"
     );
     for name in &old {
-        assert!(
-            !target.join("debug/.fingerprint").join(name).exists(),
-            "{name}"
-        );
-        assert_eq!(deps_with(&target, hash_of(name)), 0, "{name}");
+        assert!(!target.join("debug").join(name).exists(), "{name}");
+        assert_eq!(deps_with(&target, &hash_of(name)), 0, "{name}");
     }
 
     // Cargo's fingerprint log says why, should the current configuration recompile.
@@ -226,7 +211,7 @@ fn busy_profile_is_skipped() {
     assert!(stdout.contains(": skipped tmp (build running)"), "{stdout}");
     assert!(stdout.contains("(1 profiles skipped;"), "{stdout}");
     for name in &old {
-        assert!(app.join("target/debug/.fingerprint").join(name).exists());
+        assert!(app.join("target/debug").join(name).exists());
     }
 }
 
@@ -305,7 +290,7 @@ fn auto_gc_trims() {
     );
     let text_off = fs::read_to_string(&log).unwrap();
     assert!(!text_off.contains("trim:"), "{text_off}");
-    assert!(app.join("target/debug/.fingerprint").join(&old[0]).exists());
+    assert!(app.join("target/debug").join(&old[0]).exists());
 
     let doctor = text(&cli(&cache, &["doctor"], &[]).stdout);
     assert!(
@@ -320,6 +305,6 @@ fn auto_gc_trims() {
     assert!(text_on.contains("trim: freed"), "{text_on}");
     assert!(text_on.contains("superseded units"), "{text_on}");
     for name in &old {
-        assert!(!app.join("target/debug/.fingerprint").join(name).exists());
+        assert!(!app.join("target/debug").join(name).exists());
     }
 }

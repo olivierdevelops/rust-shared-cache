@@ -4,6 +4,11 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  # Weekly, so a change in the next Rust release shows up here before it reaches users
+  # (PROP-2026-0019 C-05, INC-2026-0009): every job runs, and the beta job runs only then.
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
 
 jobs:
   test:
@@ -13,7 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         # The pinned toolchain (rust-toolchain.toml), the latest stable, and the
-        # declared minimum (Cargo.toml `rust-version`, PROP-2026-0009 D-1).
+        # declared minimum (Cargo.toml `rust-version`, PROP-2026-0009 D-1). `stable` is a
+        # required check (PROP-2026-0019 C-05): the cache must work on what users run.
         toolchain: ["1.96.0", stable, "1.89"]
     env:
       # Overrides rust-toolchain.toml for the matrix entry.
@@ -48,6 +54,23 @@ jobs:
           vhco validate .
           vhco sync .
 
+  # The next Rust release, weekly (PROP-2026-0019 C-05). Not required: a red run is a
+  # warning to look at before that release reaches stable, not a defect of this commit.
+  beta:
+    name: test (beta, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      RUSTUP_TOOLCHAIN: beta
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup toolchain install beta --profile minimal --no-self-update
+      - name: Test
+        run: cargo test --no-fail-fast
+
   # Experimental until macOS support passes its gate (PROP-2026-0015 C-03, PROP-2026-0017 phase A; then required): the result is
   # reported but cannot fail the workflow. macOS is not a supported platform.
   macos:
@@ -69,10 +92,18 @@ jobs:
       # PROP-2026-0017 phase A gate: E-01 (debug info of restored crates) and E-02 (APFS access times).
       - name: macOS experiments (E-01, E-02)
         # Run even when a test failed: the experiments are evidence of their own.
+        # On the pinned toolchain and on stable, whose Cargo may use another build-dir
+        # layout (PROP-2026-0019 C-05).
         if: success() || failure()
         run: |
           cargo build --release --locked
-          scripts/ci/macos-experiments.sh target/release
+          rustup toolchain install stable --profile minimal --no-self-update
+          rc=0
+          for tc in 1.96.0 stable; do
+            echo "=== experiments with $(RUSTUP_TOOLCHAIN=$tc cargo --version)"
+            RUSTUP_TOOLCHAIN=$tc scripts/ci/macos-experiments.sh target/release || rc=1
+          done
+          exit $rc
 
   # Experimental until Windows support passes its gate (PROP-2026-0017 phase B: E-03..E-06; then
   # required). Dependency-info for C:\ paths is still refused, so builds compile instead of hitting.

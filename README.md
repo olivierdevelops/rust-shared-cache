@@ -45,7 +45,7 @@ rust-shared-cache restored 1,090 of 1,097 dependency compiles (sccache 74 of 1,6
 
 ## Quick start
 
-Install from source (Linux, Rust 1.89 or newer). It is not on crates.io yet:
+Install from source (Linux, Rust 1.89 or newer; tested with 1.89, 1.96 and 1.100). It is not on crates.io yet:
 
 ```bash
 git clone <this repository> rust-shared-cache && cd rust-shared-cache

@@ -3850,7 +3850,7 @@
       },
       {
         "name": "input_times",
-        "about": "Reads the modification times of a compilation's inputs that Cargo compares a unit's outputs against: every --extern file, and the build-script run's output and invoked.timestamp beside OUT_DIR."
+        "about": "Reads the modification times of a compilation's inputs that Cargo compares a unit's outputs against: every --extern file, and the build-script run's files beside OUT_DIR (output and invoked.timestamp up to Rust 1.99; run/stdout and run/invoked.timestamp from Rust 1.100)."
       },
       {
         "name": "dep_info_writer",
@@ -3888,7 +3888,7 @@
       },
       {
         "name": "FsTargetDirScanner",
-        "about": "Reads a Cargo target directory under its build locks: profile directories, units by fingerprint hash, incremental directories, target/tmp entries, their last-use times and single-link bytes; removes a plan's paths without following symlinks; releases the locks."
+        "about": "Reads a Cargo target directory under its build locks: profile directories, units by fingerprint hash in either Cargo layout (.fingerprint/<pkg>-<hash> with deps/ up to Rust 1.99; build/<crate>/<hash>/ with fingerprint/ from Rust 1.100), incremental directories, target/tmp entries, their last-use times and single-link bytes; removes a plan's paths without following symlinks; releases the locks."
       },
       {
         "name": "FsTargetRegistry",

@@ -70,6 +70,9 @@ impl RustcFlagRegistry {
             ("--deny", true, Sequence),
             ("-F", true, Sequence),
             ("--forbid", true, Sequence),
+            // Cargo 1.100 passes --force-warn=unused_crate_dependencies on every call
+            // (PROP-2026-0019 C-01); a lint level, so keyed in order like the others.
+            ("--force-warn", true, Sequence),
             ("--cap-lints", true, LastWins),
             // Remap rules are applied in order with last-match semantics, so
             // overlapping prefixes are not interchangeable.

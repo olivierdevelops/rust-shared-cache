@@ -188,3 +188,46 @@ fn unclassified_flag_ordering_refuses_the_cache() {
         "the refusal must name why it happened"
     );
 }
+
+// vhco:test invocation.normalize_ordered -- PROP-2026-0019 T-01: --force-warn is a lint level like -W/-D, keyed in order with them: its value and its position relative to other lint flags change the key
+#[test]
+fn force_warn_is_keyed_in_order() {
+    let parsed = parsed_for("/p/deps");
+    let plain = key_for(&["--crate-name", "serde", "-A", "warnings"], &parsed);
+    let forced = key_for(
+        &[
+            "--crate-name",
+            "serde",
+            "-A",
+            "warnings",
+            "--force-warn=unused_crate_dependencies",
+        ],
+        &parsed,
+    );
+    let forced_first = key_for(
+        &[
+            "--crate-name",
+            "serde",
+            "--force-warn=unused_crate_dependencies",
+            "-A",
+            "warnings",
+        ],
+        &parsed,
+    );
+    let other_lint = key_for(
+        &[
+            "--crate-name",
+            "serde",
+            "-A",
+            "warnings",
+            "--force-warn=dead_code",
+        ],
+        &parsed,
+    );
+    assert_ne!(plain, forced, "--force-warn must be part of the key");
+    assert_ne!(
+        forced, forced_first,
+        "its position among lint flags is kept"
+    );
+    assert_ne!(forced, other_lint, "its value is kept");
+}

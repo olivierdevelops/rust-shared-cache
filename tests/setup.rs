@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod layout;
+
 fn bin_dir() -> PathBuf {
     // Cargo's own path to the binary: test binaries moved in newer Cargo (Rust 1.100).
     PathBuf::from(env!("CARGO_BIN_EXE_cargo-shared-cache"))
@@ -93,7 +95,7 @@ fn enable_creates_config_and_cargo_uses_the_wrapper() {
     )
     .unwrap();
     std::fs::write(app.join("src/main.rs"), "fn main() {}\n").unwrap();
-    let build = Command::new("cargo")
+    let build = layout::cargo_command()
         // Plain text: CI sets CARGO_TERM_COLOR=always, and the assertions match words.
         .env("CARGO_TERM_COLOR", "never")
         .arg("build")

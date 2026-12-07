@@ -23,8 +23,8 @@ const NOT_PROFILES: &[&str] = &[
 const NOT_KINDS: &[&str] = &["invoked.timestamp", "output", "stderr", "root-output"];
 
 // vhco:infra FsTargetDirScanner -- reads and trims a Cargo target directory under its build locks
-// vhco:file walk the target directory (profile directories at depth ≤ 3, fingerprints, deps, build, examples, incremental, tmp) without following symlinks; flock each <profile>/.cargo-lock; delete the planned paths
-// vhco:about A profile's build lock is taken with flock(LOCK_EX | LOCK_NB) before it is read and held until release, so Cargo cannot start in it meanwhile and a busy profile is never touched. Last use of a unit is the latest access or modification time of its fingerprint files, because a fresh build reads them (relatime refreshes daily). Bytes are allocated bytes of single-link files only (PROP-2026-0016 R2, R5, R9).
+// vhco:file walk the target directory (profile directories at depth ≤ 3, fingerprints, deps, build, examples, incremental, tmp; Cargo 1.100's build/<crate>/<hash>/ units) without following symlinks; flock each <profile>/.cargo-lock; delete the planned paths
+// vhco:about A profile's build lock is taken with flock(LOCK_EX | LOCK_NB) before it is read and held until release, so Cargo cannot start in it meanwhile and a busy profile is never touched. Last use of a unit is the latest access or modification time of its fingerprint files, because a fresh build reads them (relatime refreshes daily). Bytes are allocated bytes of single-link files only (PROP-2026-0016 R2, R5, R9). Both Cargo layouts are read: `.fingerprint/<pkg>-<hash>` with `deps/` (up to Rust 1.99) and `build/<crate>/<hash>/` holding `fingerprint/` (from Rust 1.100), in one profile if both are present (PROP-2026-0019 C-03).
 pub struct FsTargetDirScanner {
     cache_root: PathBuf,
     locks: Mutex<HashMap<String, Vec<File>>>,
@@ -69,7 +69,7 @@ impl FsTargetDirScanner {
         // invariant cargo-owned (PROP-2026-0018 R1, INC-2026-0008) -- the standard CACHEDIR.TAG
         // signature is not Cargo's: uv and virtualenv write it into every venv. Only Cargo's own
         // marks count: the .rustc_info.json it writes into every target directory it uses, or a
-        // profile directory holding .fingerprint/.
+        // profile directory holding .fingerprint/ or (Cargo 1.100) build/<crate>/<hash>/fingerprint/.
         if !dir.join(".rustc_info.json").is_file() && profile_dirs(dir).is_empty() {
             return None;
         }
@@ -186,7 +186,8 @@ impl TargetDirScanner for FsTargetDirScanner {
     }
 }
 
-/// Directories at depth ≤ 3 that hold `.fingerprint/`, without following symlinks. A nested
+/// Directories at depth ≤ 3 that hold `.fingerprint/` or a Cargo 1.100 unit
+/// (`build/<crate>/<hash>/fingerprint/`), without following symlinks. A nested
 /// directory that is a target directory of its own (it holds `.rustc_info.json` or a
 /// `CACHEDIR.TAG`) is not entered: it is trimmed on its own, so its bytes count once
 /// (PROP-2026-0018 R2, INC-2026-0008).
@@ -204,7 +205,7 @@ fn profile_dirs(root: &Path) -> Vec<PathBuf> {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name == ".fingerprint" {
+            if name == ".fingerprint" || (name == "build" && has_new_layout_unit(&entry.path())) {
                 is_profile = true;
             } else if !NOT_PROFILES.contains(&name.as_str()) && !is_own_target(&entry.path()) {
                 children.push(entry.path());
@@ -218,6 +219,31 @@ fn profile_dirs(root: &Path) -> Vec<PathBuf> {
     }
     found.sort();
     found
+}
+
+/// `build/<crate>/<hash>/fingerprint/` exists for some crate: a Cargo 1.100 profile.
+fn has_new_layout_unit(build: &Path) -> bool {
+    sorted_entries(build)
+        .iter()
+        .filter(|crate_dir| is_real_dir(crate_dir))
+        .any(|crate_dir| !new_layout_unit_dirs(crate_dir).is_empty())
+}
+
+/// The `<hash>/` directories of one `build/<crate>/` that hold `fingerprint/`. Hash
+/// directories without one are left alone.
+fn new_layout_unit_dirs(crate_dir: &Path) -> Vec<PathBuf> {
+    sorted_entries(crate_dir)
+        .into_iter()
+        .filter(|unit| is_hash(&file_name(unit)) && is_real_dir(unit))
+        .filter(|unit| is_real_dir(&unit.join("fingerprint")))
+        .collect()
+}
+
+/// A directory, not a symlink to one.
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| metadata.is_dir())
+        .unwrap_or(false)
 }
 
 /// A directory below a target directory that Cargo (or another tool) marked as a cache root
@@ -248,24 +274,7 @@ fn units(profile: &Path) -> Vec<UnitRecord> {
         if !is_dir {
             continue;
         }
-        let mut kinds = Vec::new();
-        let mut last_use = fs::symlink_metadata(&fingerprint)
-            .map(|metadata| platform::file_facts(&fingerprint, &metadata).modified_s)
-            .unwrap_or(0);
-        for file in sorted_entries(&fingerprint) {
-            let file_name = file_name(&file);
-            if let Ok(metadata) = fs::symlink_metadata(&file) {
-                let facts = platform::file_facts(&file, &metadata);
-                last_use = last_use.max(facts.accessed_s).max(facts.modified_s);
-            }
-            let is_kind = !file_name.ends_with(".json")
-                && !file_name.starts_with("dep-")
-                && !NOT_KINDS.contains(&file_name.as_str());
-            if is_kind {
-                kinds.push(file_name);
-            }
-        }
-        kinds.sort();
+        let (kinds, last_use) = read_fingerprint(&fingerprint);
         let mut paths = vec![fingerprint.clone()];
         let build = profile.join("build").join(&name);
         if fs::symlink_metadata(&build)
@@ -288,7 +297,62 @@ fn units(profile: &Path) -> Vec<UnitRecord> {
             bytes,
         });
     }
+    units.extend(new_layout_units(profile));
     units
+}
+
+/// Cargo 1.100's units: one directory `build/<crate>/<hash>/` per unit, holding
+/// `fingerprint/`, `out/` and, for a build-script run, `run/`. The fingerprint comes first
+/// in `paths`, so a partial removal leaves Cargo rebuilding the unit (PROP-2026-0019 C-03).
+fn new_layout_units(profile: &Path) -> Vec<UnitRecord> {
+    let mut units = Vec::new();
+    for crate_dir in sorted_entries(&profile.join("build")) {
+        if !is_real_dir(&crate_dir) {
+            continue;
+        }
+        for unit in new_layout_unit_dirs(&crate_dir) {
+            let fingerprint = unit.join("fingerprint");
+            let (kinds, last_use) = read_fingerprint(&fingerprint);
+            units.push(UnitRecord {
+                package: file_name(&crate_dir),
+                kinds,
+                hash: file_name(&unit),
+                last_use,
+                paths: vec![
+                    fingerprint.to_string_lossy().into_owned(),
+                    unit.to_string_lossy().into_owned(),
+                ],
+                bytes: tree_stats(&unit).1,
+            });
+        }
+    }
+    units
+}
+
+/// A fingerprint directory's kind files (sorted) and last use: the latest access or
+/// modification time of the directory and its files.
+fn read_fingerprint(fingerprint: &Path) -> (Vec<String>, i64) {
+    let mut kinds = Vec::new();
+    let mut last_use = fs::symlink_metadata(fingerprint)
+        .map(|metadata| platform::file_facts(fingerprint, &metadata).modified_s)
+        .unwrap_or(0);
+    for file in sorted_entries(fingerprint) {
+        let file_name = file_name(&file);
+        if let Ok(metadata) = fs::symlink_metadata(&file) {
+            let facts = platform::file_facts(&file, &metadata);
+            last_use = last_use.max(facts.accessed_s).max(facts.modified_s);
+        }
+        let is_kind = !file_name.ends_with(".json")
+            && !file_name.starts_with("dep-")
+            // Cached compiler messages (`output-lib-x`); Cargo 1.100 writes one for every unit.
+            && !file_name.starts_with("output-")
+            && !NOT_KINDS.contains(&file_name.as_str());
+        if is_kind {
+            kinds.push(file_name);
+        }
+    }
+    kinds.sort();
+    (kinds, last_use)
 }
 
 /// Incremental directories, grouped by crate name; newest = latest session.

@@ -125,3 +125,35 @@ fn flag_values_are_not_treated_as_sources() {
     assert_eq!(parsed.sources.len(), 1, "only lib.rs is a source");
     assert!(parsed.sources[0].to_string_lossy().ends_with("lib.rs"));
 }
+
+// vhco:test invocation.parse_invocation -- PROP-2026-0019 T-01: Cargo 1.100's --force-warn is a known flag in both spellings, so the invocation stays cacheable; a look-alike is still unknown
+#[test]
+fn force_warn_is_known() {
+    let parsed = parse_invocation(
+        &argv(&[
+            "--crate-name",
+            "x",
+            "--force-warn=unused_crate_dependencies",
+            "--force-warn",
+            "dead_code",
+            "--json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent",
+            "/src/lib.rs",
+        ]),
+        &TestRegistry,
+    );
+    assert!(
+        parsed.unknown_flags.is_empty(),
+        "{:?}",
+        parsed.unknown_flags
+    );
+    let parsed = parse_invocation(
+        &argv(&[
+            "--crate-name",
+            "x",
+            "--force-warnx=dead_code",
+            "/src/lib.rs",
+        ]),
+        &TestRegistry,
+    );
+    assert_eq!(parsed.unknown_flags.len(), 1, "{:?}", parsed.unknown_flags);
+}

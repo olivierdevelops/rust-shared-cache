@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 // vhco:domain UnitRecord { package: String; kinds: Vec<String>; hash: String; last_use: i64; paths: Vec<String>; bytes: u64 }
-// vhco:about One Cargo unit in a profile directory, found by its fingerprint directory `.fingerprint/<package>-<hash>`. `kinds` are the fingerprint's kind files (`lib-x`, `test-bin-x`, …); `last_use` is the latest access or modification time of its fingerprint files, in Unix seconds; `paths` are every file and directory of the unit, the fingerprint directory first; `bytes` are the allocated bytes of its single-link files.
+// vhco:about One Cargo unit in a profile directory, found by its fingerprint directory: `.fingerprint/<package>-<hash>` (Cargo up to 1.99) or `build/<crate>/<hash>/fingerprint` (Cargo 1.100, where the unit is that whole `build/<crate>/<hash>/` directory). `kinds` are the fingerprint's kind files (`lib-x`, `test-bin-x`, …; not cached-message `output-*` files); `last_use` is the latest access or modification time of its fingerprint files, in Unix seconds; `paths` are every file and directory of the unit, the fingerprint directory first; `bytes` are the allocated bytes of its single-link files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitRecord {
     pub package: String,
@@ -24,7 +24,7 @@ pub struct AgedEntry {
 }
 
 // vhco:domain ProfileSnapshot { dir: String; locked: bool; units: Vec<UnitRecord>; incremental: Vec<AgedEntry> }
-// vhco:about One profile directory (one holding `.fingerprint/`). `locked` means Cargo holds its build lock; then nothing in it is listed.
+// vhco:about One profile directory (one holding `.fingerprint/` or Cargo 1.100's `build/<crate>/<hash>/fingerprint/`). `locked` means Cargo holds its build lock; then nothing in it is listed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileSnapshot {
     pub dir: String,
