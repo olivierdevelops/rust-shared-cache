@@ -39,6 +39,17 @@ file cache. Every build succeeded (186 per tool), and the disk and hit figures w
 runs. On Rust 1.100 rust-shared-cache restores the same compiles (after `cargo clean` 1.8×, new location
 1.7×, two copies 7.05 GiB against 9.73; TEST-2026-0021).
 
+On macOS (GitHub's Apple-silicon runner, Rust 1.96, mean of three runs; TEST-2026-0019 in the project's records):
+
+| Project | Rebuild after `cargo clean` | New location | Disk for two copies (free space used) |
+|---|---:|---:|---:|
+| fd | 14.0 s → 4.6 s (3.1×) | 16.9 s → 5.8 s (2.9×) | 0.29 → 0.18 GiB |
+| bat | 64.6 s → 36.8 s (1.8×) | 71.1 s → 44.8 s (1.6×) | 1.29 → 0.99 GiB |
+| ripgrep | 12.1 s → 6.2 s (1.9×) | 11.1 s → 6.1 s (1.8×) | 0.37 → 0.25 GiB |
+
+Every hit was checked against a real compile there (468 hits, no difference). Linked binaries are not
+cached on macOS (the linker makes them differ on every link), so the gain is a little smaller than on Linux.
+
 What the tools cache differs, and that explains most of the gap:
 
 - **kache** caches every rustc call, including your own crates and the linking of binaries, and the
@@ -63,7 +74,7 @@ What the tools cache differs, and that explains most of the gap:
 
 ## Quick start
 
-Install from source (Linux, Rust 1.89 or newer; tested with 1.89, 1.96 and 1.100). It is not on crates.io yet:
+Install from source (Linux or macOS, Rust 1.89 or newer; tested with 1.89, 1.96 and 1.100). It is not on crates.io yet:
 
 ```bash
 git clone <this repository> rust-shared-cache && cd rust-shared-cache
@@ -167,7 +178,8 @@ Measured figures are in "What to expect" above.
 
 ## Limits
 
-- **Linux only** for now. macOS and Windows are not supported.
+- **Linux and macOS.** Windows works and passes the tests, but is not supported yet: returning to a
+  checkout after building another can recompile proc-macros and the crates that use them.
 - **Local only**: no remote or shared cache, no CI cache.
 - **Only `rustc` is cached.** Build-script runs and C/C++ code compiled by build scripts (`cc`, `cmake`)
   run every time. For projects dominated by C builds (jemalloc, libgit2), sccache does better.

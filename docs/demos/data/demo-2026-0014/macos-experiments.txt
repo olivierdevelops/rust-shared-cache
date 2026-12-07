@@ -1,0 +1,31 @@
+# GitHub Actions run 47766569631, job macos-latest (export cec9516), step 'macOS experiments' (scripts/ci/macos-experiments.sh).
+# Verbatim apart from the runner's temporary directory, shown as <tmp>.
+=== experiments with cargo 1.96.0 (30a34c682 2026-05-25)
+rust-cache-rustc: miss memchr
+rust-cache-rustc: uncacheable (incremental)
+E-01 PASS: memchr restored from the cache (1 hit); lldb resolves __ZN6memchr4arch7aarch644neon6memchr3One8find_raw28_$u7b$$u7b$closure$u7d$$u7d$17h1ba80e72f059c8c0E to  in compile unit memchr-2.8.4/src/lib.rs/@/memchr.5e56d5050d1d0852-cgu.0
+E-02 before: atime Jan  1 00:00:00 2020  mtime Dec  7 06:52:35 2026
+rust-cache-rustc: hit memchr
+rust-cache-rustc: uncacheable (incremental)
+E-02 after:  atime Dec  7 06:52:40 2026  mtime Dec  7 06:52:35 2026
+E-02 PASS: a no-change build refreshed lib-memchr's access time (root mounted noatime: 0)
+platform            macos aarch64
+cache directory     <tmp>/cache/rust-cache
+filesystem          same-device=true hardlink=true reflink=true clonefile=true
+access times        updated
+materialization     reflink
+=== experiments with cargo 1.100.1 (3acc79c0c 2026-11-05)
+rust-cache-rustc: miss memchr
+rust-cache-rustc: uncacheable (workspace-local)
+LLVM ERROR: IO failure on output stream: Broken pipe
+E-01 PASS: memchr restored from the cache (1 hit); lldb resolves __RINvMNtNtCsaHfKWZq67oM_4core3fmt2rtNtB3_8Argument11new_displayjECsfM6jmcyRboQ_6memchr to  in compile unit memchr-2.8.4/src/lib.rs/@/memchr.b7c03bfb3a53572a-cgu.0
+E-02 before: atime Jan  1 00:00:00 2020  mtime Dec  7 06:52:44 2026
+rust-cache-rustc: hit memchr
+rust-cache-rustc: uncacheable (workspace-local)
+E-02 after:  atime Dec  7 06:52:45 2026  mtime Dec  7 06:52:44 2026
+E-02 PASS: a no-change build refreshed lib-memchr's access time (root mounted noatime: 0)
+platform            macos aarch64
+cache directory     <tmp>/cache/rust-cache
+filesystem          same-device=true hardlink=true reflink=true clonefile=true
+access times        updated
+materialization     reflink

@@ -1,6 +1,6 @@
-# Manual — rust-shared-cache v0.6.1
+# Manual — rust-shared-cache v0.7.0
 
-**Version:** 0.6.1 (`doctor` shows whether access times are updated; trim says why a file could not be removed; no panic in a closed pipe; v0.6.0: `trim` removes superseded build outputs, old incremental data and old test scratch from target directories, by hand and daily; v0.5.3: going back to a checkout no longer re-runs build scripts another checkout's build disturbed; v0.5.2: a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.7.0 (macOS; Rust 1.100; v0.6.1: `doctor` shows whether access times are updated; trim says why a file could not be removed; no panic in a closed pipe; v0.6.0: `trim` removes superseded build outputs, old incremental data and old test scratch from target directories, by hand and daily; v0.5.3: going back to a checkout no longer re-runs build scripts another checkout's build disturbed; v0.5.2: a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -391,6 +391,26 @@ and v0.3.9 one more
 | `dep-info-unavailable` | this project's `.d` file could not be rendered or written (for example the output path contains `:`, `#`, `$`, a tab or a backslash, which dep-info cannot express); the wrapper compiled for real instead of restoring |
 | `module-layout-unverified` | see the table above |
 | `embeds-target-path` | (v0.3.9) the crate read a value naming the target directory (normally `OUT_DIR`) and a file to be stored contains the absolute target path, or could not be read; storing it would carry this project's path into another, so nothing is stored |
+
+### macOS (v0.7.0)
+
+The cache runs on macOS (tested on Apple silicon, APFS). What differs from Linux:
+
+| | Linux | macOS |
+|---|---|---|
+| Restored files | hard link (one copy on disk) | APFS clone (copy-on-write: no extra disk until a file changes) |
+| Linked binaries, build-script executables | cached | **not cached**: the linker writes time stamps into the debug map, so a restored binary would never be identical |
+| Debug info of a restored crate | in the rlib | the binary's debug map points to the object files inside the restored rlib; lldb reads them there |
+| trim's "last use" | access times, unless mounted `noatime` | access times (APFS updates them) |
+
+`cargo shared-cache doctor` shows `materialization     reflink` (APFS `clonefile`) and `access times        updated`. Install and `enable` as on Linux.
+Windows builds and passes the tests but is not supported yet (one known problem: returning to a checkout
+after building another can recompile proc-macros and the crates that use them).
+
+### Upgrading to v0.7.0 — nothing to do
+
+No change to the cache key schema or to what trim removes. On Rust 1.100 the first build after upgrading
+stores dependencies again (v0.6.1 refused every compile there, INC-2026-0009).
 
 ### Upgrading to v0.6.1 — nothing to do
 

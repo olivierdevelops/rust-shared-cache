@@ -3,8 +3,18 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
-## Unreleased — Rust 1.100 support
+## v0.7.0 — macOS, and Rust 1.100 (2026-12-07)
 
+- **macOS (Apple silicon; Intel Macs are untested).** The cache works on macOS: dependencies are restored by APFS clone
+  (copy-on-write, no extra disk until a file changes), trim judges use by access times (APFS updates
+  them), and a restored dependency keeps its debug information (lldb reads line tables from the restored
+  rlib). Linked binaries and build-script executables are not cached on macOS: the linker writes a debug
+  map with time stamps, so they are never byte-identical. Measured on GitHub's macOS runners with fd, bat
+  and ripgrep: rebuild after `cargo clean` 1.8–3.1×, new location 1.6–2.9×, 23–38% less disk for two
+  copies, 0 divergences in the verified hits. Release builds now include `aarch64-apple-darwin`.
+- **Windows: works, not yet supported.** Every test passes on Windows and the same measurement there is
+  ×1.9–3.3, but one known problem remains (returning to a checkout recompiles proc-macros after another
+  checkout's build); Windows is supported once it is fixed.
 - **Works on Rust 1.100.** Cargo 1.100 passes a new rustc flag (`--force-warn`) on every compile, which
   the cache refused as unknown: nothing was cached on current stable Rust (INC-2026-0009). It is now
   part of the key, like the other lint flags; other unknown flags are still refused.
@@ -13,7 +23,8 @@ Every release of rust-shared-cache, newest first. Each version has a full releas
   `trim` finds and removes old units in that layout. The old layout (Rust 1.89–1.99) works as before.
 - CI tests stable Rust as a required check and the next release (beta) weekly.
 
-Details: PROP-2026-0019.
+Details: PROP-2026-0017 (macOS, Windows),
+PROP-2026-0019 (Rust 1.100).
 
 ## v0.6.1 — maintenance: install, figures, clearer diagnostics (2026-12-06)
 

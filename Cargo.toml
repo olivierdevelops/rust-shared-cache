@@ -1,6 +1,6 @@
 [package]
 name = "rust-shared-cache"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 # Lowest rustc supported: 1.89 for std file locks (PROP-2026-0017 C-02); was 1.85 (PROP-2026-0009 D-1).
 rust-version = "1.89"

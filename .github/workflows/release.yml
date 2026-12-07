@@ -1,10 +1,10 @@
 name: Release
 
-# PROP-2026-0015 C-04. Builds x86_64 Linux binaries for a version tag and
-# attaches them to a GitHub release whose text is the tag's CHANGELOG section.
+# PROP-2026-0015 C-04, PROP-2026-0017 C-12. Builds Linux (x86_64) and macOS (Apple silicon) binaries for
+# a version tag and attaches them to a GitHub release whose text is the tag's CHANGELOG section.
 # A pushed v* tag runs it; so does a manual run for an existing tag
 # (`gh workflow run release.yml -f tag=v0.5.3`), for tags whose commit
-# predates this file (PLAN-2026-0018 N-3). Linux only: macOS is not supported.
+# predates this file (PLAN-2026-0018 N-3). Windows is added when its gate is met (PLAN-2026-0023 W-1).
 
 on:
   push:
@@ -18,41 +18,67 @@ on:
 permissions:
   contents: write
 
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
     env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      TARGET: x86_64-unknown-linux-gnu
-      CARGO_TERM_COLOR: always
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
       - name: Check the tag matches the crate version
+        shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           test "v$version" = "$TAG" || { echo "tag $TAG != Cargo.toml $version"; exit 1; }
       - name: Install toolchain
-        run: rustup toolchain install --profile minimal --no-self-update
+        run: rustup toolchain install --profile minimal --no-self-update && rustup target add "$TARGET"
       - name: Build
         run: cargo build --release --locked --target "$TARGET"
       - name: Package
+        shell: bash
         run: |
           name="rust-shared-cache-$TAG-$TARGET"
           mkdir -p "dist/$name"
           cp "target/$TARGET/release/cargo-shared-cache" "target/$TARGET/release/rust-cache-rustc" \
              README.md CHANGELOG.md LICENSE LICENSE-MIT LICENSE-APACHE "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
-          (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS)
           "dist/$name/cargo-shared-cache" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.gz
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: (cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS)
       - name: Release text from CHANGELOG.md
         run: |
           awk -v tag="$TAG" '
             /^## / { if (found) exit; if (index($0, "## " tag " ") == 1) found = 1 }
             found' CHANGELOG.md > notes.md
           test -s notes.md || { echo "no CHANGELOG section for $TAG"; exit 1; }
-          printf '\n---\nLinux x86_64 only; macOS and Windows are not supported. Verify with `sha256sum -c SHA256SUMS`.\n' >> notes.md
+          printf '\n---\nLinux x86_64 and macOS Apple silicon; Windows is not supported yet. Verify with `sha256sum -c SHA256SUMS`.\n' >> notes.md
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
