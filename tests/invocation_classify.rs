@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 fn dependency() -> ParsedInvocation {
     ParsedInvocation {
         crate_name: "serde".into(),
+        extra_filename: "-0123456789abcdef".into(),
         out_dir: PathBuf::from("/p/target/debug/deps"),
         sources: vec![PathBuf::from(
             "/home/u/.cargo/registry/src/index.crates.io-1/serde-1.0.0/src/lib.rs",
@@ -109,6 +110,27 @@ fn missing_out_dir_is_refused() {
     };
     let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home());
     assert_eq!(decision.reason, Some(UncacheableReason::NoOutputDir));
+}
+
+// vhco:test invocation.classify_invocation -- without -C extra-filename (a workspace cdylib, staticlib or binary) the outputs cannot be told from the rest of the output directory, so the invocation is refused, own crate or dependency (TEST-2026-0023 T-04)
+#[test]
+fn missing_extra_filename_is_refused() {
+    let policy = CachePolicy {
+        cache_project_crates: true,
+        ..CachePolicy::default()
+    };
+    for sources in [
+        dependency().sources,
+        vec![PathBuf::from("/home/u/work/app/src/lib.rs")],
+    ] {
+        let parsed = ParsedInvocation {
+            extra_filename: String::new(),
+            sources,
+            ..dependency()
+        };
+        let decision = classify_invocation(&parsed, &policy, cargo_home());
+        assert_eq!(decision.reason, Some(UncacheableReason::NoOutputSuffix));
+    }
 }
 
 // vhco:test invocation.classify_invocation -- disabling dependency caching is honoured

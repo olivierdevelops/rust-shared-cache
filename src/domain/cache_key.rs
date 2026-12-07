@@ -85,6 +85,10 @@ pub enum UncacheableReason {
     BelowThreshold,
     /// No output directory could be determined.
     NoOutputDir,
+    /// No `-C extra-filename`: Cargo leaves it out for a workspace member's `cdylib`,
+    /// `staticlib` or binary, so its outputs cannot be told from the other files in the output
+    /// directory, and storing them would take that whole directory (TEST-2026-0023 T-04).
+    NoOutputSuffix,
     /// A restored hit's dep-info could not be rendered or written, so Cargo
     /// could not be told what the compilation read; the hit is declined and
     /// the compiler runs instead.
@@ -120,6 +124,7 @@ impl UncacheableReason {
             UncacheableReason::DependenciesDisabled => "dependencies-disabled",
             UncacheableReason::BelowThreshold => "below-threshold",
             UncacheableReason::NoOutputDir => "no-output-dir",
+            UncacheableReason::NoOutputSuffix => "no-output-suffix",
             UncacheableReason::DepInfoUnavailable => "dep-info-unavailable",
             UncacheableReason::ModuleLayoutUnverified => "module-layout-unverified",
             UncacheableReason::EmbedsTargetPath => "embeds-target-path",

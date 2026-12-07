@@ -236,3 +236,46 @@ fn without_the_setting_nothing_changes() {
     }
     assert_eq!(own_entries(&cache), 0);
 }
+
+// vhco:test invocation.classify_invocation -- TEST-2026-0023 T-04 regression: an own library built as rlib and cdylib gets no -C extra-filename from Cargo, so it is uncacheable (no-output-suffix) and no entry stores the other crates' files from the output directory
+#[test]
+fn an_own_cdylib_is_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let app = dir.path().join("app");
+    workspace(&app);
+    std::fs::write(
+        app.join("corelib/Cargo.toml"),
+        "[package]\nname = \"corelib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [lib]\ncrate-type = [\"rlib\", \"cdylib\"]\n",
+    )
+    .unwrap();
+
+    let first = build(&app, &cache, ON);
+    assert_eq!(
+        count(&first.stderr, "uncacheable (no-output-suffix)"),
+        1,
+        "{}",
+        first.stderr
+    );
+    assert_eq!(own_entries(&cache), 1, "only app is stored");
+
+    fn largest_entry(dir: &Path) -> usize {
+        let mut most = 0;
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|n| n == "files") {
+                    most = most.max(std::fs::read_dir(&path).unwrap().count());
+                } else {
+                    most = most.max(largest_entry(&path));
+                }
+            }
+        }
+        most
+    }
+    assert!(
+        largest_entry(&cache) <= 4,
+        "an entry holds only its own outputs"
+    );
+}

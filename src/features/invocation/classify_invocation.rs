@@ -35,6 +35,12 @@ pub fn classify_invocation(
         return KeyDecision::refuse(UncacheableReason::NoOutputDir);
     }
 
+    // vhco:todo reject-unsuffixed-outputs -- outputs are told from their neighbours in the output directory only by `-C extra-filename`; without it (a workspace cdylib, staticlib or binary) storing would take the whole directory, so the compile runs and nothing is stored
+    // vhco:error no-output-suffix -- no -C extra-filename => UncacheableReason::NoOutputSuffix returns
+    if parsed.extra_filename.is_empty() {
+        return KeyDecision::refuse(UncacheableReason::NoOutputSuffix);
+    }
+
     // vhco:todo classify-origin -- a crate is a dependency only when it has crate roots and EVERY root lies, by path components, under <CARGO_HOME>/registry/src or <CARGO_HOME>/git/checkouts of the Cargo home Cargo reports; an empty Cargo home makes nothing a dependency. There is no path-name fallback: a directory merely named registry/src is the user's own code (C-06)
     let is_dependency = !parsed.sources.is_empty()
         && parsed
