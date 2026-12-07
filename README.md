@@ -21,25 +21,42 @@ there.
 
 Measured on eight public Rust projects in ten checkouts (ripgrep 15.0.0 and 15.2.0, fd, bat 0.25.0 and
 0.26.1, hyperfine, just, tokei, mdbook, mini-redis), rustc 1.96 on Linux, debug builds, against stock
-Cargo and sccache 0.17. Two autobench runs of v0.6.1 on 2026-12-06, one in each tool order, on a busy
-shared machine (load 4–18); the speed-ups are the mean of the two runs, with each run's value in brackets
-(TEST-2026-0018):
+Cargo, sccache 0.21 (with and without `SCCACHE_BASEDIRS`) and kache 2.5.1, each with its own empty local
+cache. Two autobench runs of v0.6.1 on 2026-12-07, one in each tool order (load 3–8); seconds are the mean
+of the two runs, speed-ups each run's value against stock in that run
+(TEST-2026-0022):
 
-| Situation (all ten checkouts) | Stock Cargo | rust-shared-cache | sccache |
-|---|---:|---:|---:|
-| First build, empty cache | 299 s | 283 s (1.06× [1.02–1.11]) | 407 s (0.73× [0.67–0.80]) |
-| Rebuild after `cargo clean` | 323 s | **134 s (2.4× [2.0–3.0])** | 123 s (2.6× [2.6–2.7]) |
-| Same projects built in a new location | 328 s | **139 s (2.4× [2.0–2.9])** | 418 s (0.78× [0.77–0.79]) |
-| Disk for two copies of all ten | 9.27 GiB | **6.70 GiB** | 10.89 GiB |
+| Situation (all ten checkouts) | Stock Cargo | rust-shared-cache | sccache 0.21 | sccache 0.21, `SCCACHE_BASEDIRS` | kache 2.5.1 |
+|---|---:|---:|---:|---:|---:|
+| Rebuild after `cargo clean` | 105 s | 56 s (1.8×, 2.0×) | 30 s (3.3×, 3.6×) | 30 s (3.3×, 3.7×) | **6.6 s (16×, 16×)** |
+| Same projects built in a new location | 108 s | 58 s (1.8×, 2.0×) | 79 s (1.3×, 1.5×) | 38 s (2.6×, 3.2×) | **13 s (7.7×, 8.6×)** |
+| First build, empty cache¹ | 103 s | 102 s (1.0×) | 119 s (0.9×) | 118 s (0.9×) | 109 s (0.9×) |
+| Disk for two copies of all ten | 9.27 GiB | **6.70 GiB** | 10.25 GiB | 10.05 GiB | 11.55 GiB |
+| Compiles restored in the new location | — | 1,090 of 1,097 | 939 of 1,697 | 1,694 of 1,697 | 1,285 of 1,295 |
 
-Every build succeeded (186 per tool). The disk figures were identical in both runs. In the new location,
-rust-shared-cache restored 1,090 of 1,097 dependency compiles (sccache 74 of 1,697).
+¹ Second run only. In the first run, stock Cargo went first and took 217 s while the machine warmed its
+file cache. Every build succeeded (186 per tool), and the disk and hit figures were identical in both
+runs. On Rust 1.100 rust-shared-cache restores the same compiles (after `cargo clean` 1.8×, new location
+1.7×, two copies 7.05 GiB against 9.73; TEST-2026-0021).
+
+What the tools cache differs, and that explains most of the gap:
+
+- **kache** caches every rustc call, including your own crates and the linking of binaries, and rewrites
+  paths so a new location hits; a rebuild after `cargo clean` hardly compiles anything. Its outputs are not
+  byte-identical to a normal build (a restored ripgrep binary works, but differs from stock Cargo's in the
+  same directory), and it used the most disk here.
+- **sccache** caches every rustc call it can, including your own crates, and, when it is also set as
+  the C compiler (`CC="sccache cc"`, not done here), the C/C++ that build scripts compile. Its keys include paths, so a new location partly misses unless `SCCACHE_BASEDIRS` lists
+  the directories to strip.
+- **rust-shared-cache** caches only dependencies, in a form byte-identical to a normal build (every hit
+  can be checked with `RUST_CACHE_VERIFY=1`), and hard-links them into each `target/` instead of
+  copying, so it is the only tool here that uses less disk than stock Cargo.
 
 - **Faster rebuilds.** The speedup depends on how much of your build is Rust dependencies. Build
   scripts, C code compiled by build scripts, linking and your own crates are not cached, which is why
-  sccache is slightly faster after `cargo clean`: it also caches the C.
-- **A new location keeps working.** A second checkout or worktree reuses the first one's dependencies.
-  sccache's keys include the path, so it compiles everything again.
+  sccache and kache are faster after `cargo clean`.
+- **A new location keeps working** with no configuration. A second checkout or worktree reuses the
+  first one's dependencies. sccache needs `SCCACHE_BASEDIRS` for that.
 - **Less disk.** Each extra copy of a project costs a fraction of a full `target/`, and `trim` keeps
   each `target/` from growing (on one busy project here it would free 41 GiB).
 
@@ -133,16 +150,17 @@ once a day.
   project that already restored it keeps the edited file until that crate is rebuilt. If you use such a
   tool, set `RUST_CACHE_MATERIALIZE=copy`.
 
-## Compared with sccache, and with one shared `CARGO_TARGET_DIR`
+## Compared with sccache, kache, and one shared `CARGO_TARGET_DIR`
 
-| | rust-shared-cache | sccache (local disk) | one shared `CARGO_TARGET_DIR` |
-|---|---|---|---|
-| Same dependency in another project, checkout or worktree | reused (paths are not in the key) | missed: its keys include the path | reused only while every project agrees on features and flags; otherwise rebuilt and overwritten |
-| Disk | one copy, hard-linked into each `target/` | a second copy in its cache, plus every `target/` | one directory |
-| Two builds at once | independent | independent | the second waits for the first's lock |
-| Old builds in `target/` | removed by `trim` (daily) | stay | stay |
-| C compiled by build scripts | not cached | cached | not rebuilt while unchanged |
-| Remote or CI cache | no | yes | no |
+| | rust-shared-cache | sccache 0.21 (local disk) | kache 2.5.1 (local) | one shared `CARGO_TARGET_DIR` |
+|---|---|---|---|---|
+| What is cached | dependencies' rustc outputs | every cacheable rustc call, and C/C++ from build scripts when set as `CC` | every rustc call, including your own crates and linked binaries | everything, while flags and features agree |
+| Same dependency in another project, checkout or worktree | reused (paths are not in the key) | partly missed (here 939 of 1,697 restored) unless `SCCACHE_BASEDIRS` lists the directories | reused (paths rewritten) | reused only while every project agrees on features and flags; otherwise rebuilt and overwritten |
+| Output of a hit | byte-identical to a normal build; `RUST_CACHE_VERIFY=1` checks it | — | differs from a normal build (paths) | — |
+| Disk | one copy, hard-linked into each `target/` | a second copy in its cache, plus every `target/` | a second copy in its cache, plus every `target/` | one directory |
+| Two builds at once | independent | independent | independent | the second waits for the first's lock |
+| Old builds in `target/` | removed by `trim` (daily) | stay | stay | stay |
+| Remote or CI cache | no | yes | yes | no |
 
 Measured figures are in "What to expect" above.
 
