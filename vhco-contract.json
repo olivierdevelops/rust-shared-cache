@@ -1823,6 +1823,185 @@
           "type": "String"
         }
       ]
+    },
+    {
+      "name": "CCompilerIdentity",
+      "fields": [
+        {
+          "name": "path",
+          "type": "String"
+        },
+        {
+          "name": "family",
+          "type": "CompilerFamily"
+        },
+        {
+          "name": "version",
+          "type": "String"
+        },
+        {
+          "name": "binary_hash",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "CManifest",
+      "fields": [
+        {
+          "name": "schema",
+          "type": "u32"
+        },
+        {
+          "name": "variants",
+          "type": "Vec<CVariant>"
+        }
+      ]
+    },
+    {
+      "name": "CProbe",
+      "fields": [
+        {
+          "name": "path",
+          "type": "String"
+        },
+        {
+          "name": "state",
+          "type": "ProbeState"
+        }
+      ]
+    },
+    {
+      "name": "CReadFile",
+      "fields": [
+        {
+          "name": "path",
+          "type": "String"
+        },
+        {
+          "name": "digest",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "CSearchPath",
+      "fields": [
+        {
+          "name": "quote",
+          "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "bracket",
+          "type": "Vec<PathBuf>"
+        }
+      ]
+    },
+    {
+      "name": "CVariant",
+      "fields": [
+        {
+          "name": "files",
+          "type": "Vec<CReadFile>"
+        },
+        {
+          "name": "probes",
+          "type": "Vec<CProbe>"
+        },
+        {
+          "name": "entry",
+          "type": "BuildKey"
+        }
+      ]
+    },
+    {
+      "name": "CVariantPlan",
+      "fields": [
+        {
+          "name": "files",
+          "type": "Vec<CReadFile>"
+        },
+        {
+          "name": "probe_paths",
+          "type": "Vec<PathBuf>"
+        }
+      ]
+    },
+    {
+      "name": "CompilerFamily",
+      "fields": [
+        {
+          "name": "family",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "ParsedCCompile",
+      "fields": [
+        {
+          "name": "source",
+          "type": "String"
+        },
+        {
+          "name": "output",
+          "type": "String"
+        },
+        {
+          "name": "language",
+          "type": "String"
+        },
+        {
+          "name": "keyed_args",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "include_dirs",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "search_args",
+          "type": "Vec<String>"
+        }
+      ]
+    },
+    {
+      "name": "ProbeState",
+      "fields": [
+        {
+          "name": "state",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "ScannedFile",
+      "fields": [
+        {
+          "name": "path",
+          "type": "PathBuf"
+        },
+        {
+          "name": "digest",
+          "type": "String"
+        },
+        {
+          "name": "mtime_ns",
+          "type": "i128"
+        },
+        {
+          "name": "time_macro",
+          "type": "bool"
+        },
+        {
+          "name": "dynamic_probe",
+          "type": "bool"
+        },
+        {
+          "name": "probed_names",
+          "type": "Vec<String>"
+        }
+      ]
     }
   ],
   "definition": {
@@ -2119,6 +2298,144 @@
               {
                 "id": "search-each-file",
                 "todo": "search every file in input order for the needle bytes; the first match is Embeds(file) and the first search error is Unverifiable(file); only when no file matches is the verdict PathFree (PROP-2026-0007 C-03)"
+              }
+            ]
+          },
+          {
+            "name": "match_c_variant",
+            "label": "Check a stored C variant against the files now",
+            "about": "The second half of a direct-mode lookup (PROP-2026-0020 R3, R11): a variant is served only if every file it read still has its recorded digest and every probe still has its recorded state, with the target-directory token read as this project's target directory. Stops at the first difference.",
+            "in": [
+              {
+                "name": "variant",
+                "type": "CVariant"
+              },
+              {
+                "name": "target",
+                "type": "Option<PathBuf>"
+              }
+            ],
+            "out": "bool",
+            "needs": [
+              {
+                "name": "FileProbe",
+                "functions": [
+                  {
+                    "name": "digest",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "Option<String>"
+                  },
+                  {
+                    "name": "scan",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "Option<ScannedFile>"
+                  },
+                  {
+                    "name": "state",
+                    "in": [
+                      {
+                        "type": "PathBuf"
+                      }
+                    ],
+                    "out": "ProbeState"
+                  }
+                ]
+              }
+            ],
+            "examples": [
+              {
+                "input": "variant=\"2 files, 3 probes\"",
+                "result": "\"true\""
+              }
+            ],
+            "todos": [
+              {
+                "id": "digest-files",
+                "todo": "every listed file must digest to its recorded value; a missing or changed file is a miss",
+                "file": "src/features/cache/match_c_variant.rs",
+                "line": 11
+              },
+              {
+                "id": "check-probes",
+                "todo": "every probe must hold what it held at store time: a header that appeared earlier in the search path, or a __has_include answer that changed, is a miss",
+                "file": "src/features/cache/match_c_variant.rs",
+                "line": 19
+              }
+            ]
+          },
+          {
+            "name": "plan_c_variant",
+            "label": "Plan what a C compile's variant records",
+            "about": "After a miss, from the files the compile read (its own -MD list, scanned) and the compiler's search path: refuse what direct mode cannot re-check (R12), else the files with their digests and the paths whose presence could change what the compile reads (R11). The probe states are read at the edge.",
+            "in": [
+              {
+                "name": "read",
+                "type": "Vec<ScannedFile>"
+              },
+              {
+                "name": "search",
+                "type": "CSearchPath"
+              },
+              {
+                "name": "started_ns",
+                "type": "i128"
+              },
+              {
+                "name": "target",
+                "type": "Option<PathBuf>"
+              }
+            ],
+            "out": "Result<CVariantPlan,UncacheableReason>",
+            "examples": [
+              {
+                "input": "read=[\"src/a.c\",\"/usr/include/stdio.h\"] search=\"-I include\"",
+                "result": "\"Ok(CVariantPlan)\""
+              }
+            ],
+            "todos": [
+              {
+                "id": "refuse-time-macro",
+                "todo": "a file read names __DATE__, __TIME__ or __TIMESTAMP__: the object depends on the clock, so it is not stored (R12)",
+                "file": "src/features/cache/plan_c_variant.rs",
+                "line": 16
+              },
+              {
+                "id": "refuse-dynamic-probe",
+                "todo": "a __has_include whose operand is not a literal cannot be re-checked: not stored (R11)",
+                "file": "src/features/cache/plan_c_variant.rs",
+                "line": 20
+              },
+              {
+                "id": "refuse-changed-input",
+                "todo": "a file whose mtime is at or after the compile's start may have changed while it ran, so its digest may not be what the compile read: not stored (R12, ccache's rule)",
+                "file": "src/features/cache/plan_c_variant.rs",
+                "line": 24
+              },
+              {
+                "id": "record-files",
+                "todo": "every file read, its path tokenised, with its digest",
+                "file": "src/features/cache/plan_c_variant.rs",
+                "line": 29
+              },
+              {
+                "id": "probe-shadowing",
+                "todo": "a header found in search directory k under relative path r would be shadowed by r appearing in any earlier search directory, or in an includer's directory: probe each of those (R11 (1))",
+                "file": "src/features/cache/plan_c_variant.rs",
+                "line": 55
+              },
+              {
+                "id": "probe-has-include",
+                "todo": "each literal name a __has_include asks about: probe it in every search directory and every includer's directory, since its answer chose what was read (R11 (2))",
+                "file": "src/features/cache/plan_c_variant.rs",
+                "line": 70
               }
             ]
           }
@@ -2938,6 +3255,152 @@
                 "todo": "without a target directory that actually contains the output directory a remap could cover the wrong prefix, so none is added and the compilation keeps its per-project key"
               }
             ]
+          },
+          {
+            "name": "classify_c_invocation",
+            "label": "Classify a C or C++ compile",
+            "about": "Decides whether a compile a build script ran through the wrapper is one plain compile the cache may serve: `-c`, exactly one C or C++ source, one `-o`, and every flag on an allowlist built from the corpus's compiles (TEST-2026-0024). Anything else is passed to the compiler untouched (PROP-2026-0020 R2).",
+            "in": [
+              {
+                "name": "args",
+                "type": "Vec<String>"
+              }
+            ],
+            "out": "Result<ParsedCCompile,UncacheableReason>",
+            "examples": [
+              {
+                "input": "args=[\"-O2\",\"-fPIC\",\"-c\",\"src/a.c\",\"-o\",\"/t/out/x-a.o\"]",
+                "result": "\"Ok(ParsedCCompile)\""
+              }
+            ],
+            "todos": [
+              {
+                "id": "refuse-not-a-compile",
+                "todo": "-E, -S, -fsyntax-only, a response file and anything without -c produce no single object: c-link",
+                "file": "src/features/invocation/classify_c_invocation.rs",
+                "line": 71
+              },
+              {
+                "id": "refuse-own-dependency-file",
+                "todo": "-M, -MM, -MD, -MMD, -MP, -MG, -MF, -MT, -MQ: the compile writes its own dependency file, which the cache would not restore (R12): c-dependency-file",
+                "file": "src/features/invocation/classify_c_invocation.rs",
+                "line": 75
+              },
+              {
+                "id": "c-or-cxx-only",
+                "todo": "-x names the language; only c and c++ are cached (R2)",
+                "file": "src/features/invocation/classify_c_invocation.rs",
+                "line": 97
+              },
+              {
+                "id": "one-source",
+                "todo": "exactly one C or C++ source; another input (an object, an assembler file) is not a plain compile",
+                "file": "src/features/invocation/classify_c_invocation.rs",
+                "line": 108
+              },
+              {
+                "id": "allowlist",
+                "todo": "every other flag must be on the allowlist: -O*, -g* (not -gsplit-dwarf or -grecord-gcc-switches), -W* (not -Wl, -Wa, -Wp), -f* (not the denied list), -m*, -D, -U, -std=, -ansi, -pedantic*, -w, -pipe, -pthread, -nostdinc*, -stdlib=, --sysroot=, -isysroot, --target=, -target, -arch; anything else is c-unknown-flag",
+                "file": "src/features/invocation/classify_c_invocation.rs",
+                "line": 116
+              }
+            ],
+            "failures": [
+              {
+                "id": "c-multiple-sources",
+                "when": "no source or more than one",
+                "code": "UncacheableReason::CMultipleSources",
+                "propagates": "returns",
+                "file": "src/features/invocation/classify_c_invocation.rs",
+                "line": 138,
+                "snippet": "if sources.len() != 1 {"
+              },
+              {
+                "id": "c-link",
+                "when": "no -o or more than one",
+                "code": "UncacheableReason::CLink",
+                "propagates": "returns",
+                "file": "src/features/invocation/classify_c_invocation.rs",
+                "line": 142,
+                "snippet": "if outputs.len() != 1 {"
+              }
+            ]
+          },
+          {
+            "name": "c_direct_key",
+            "label": "Compute a C compile's direct key",
+            "about": "The first half of a direct-mode lookup (PROP-2026-0020 R3): everything about a C compile except the headers it reads, which the manifest the key names lists per variant. The target directory is replaced by a token in the arguments and the working directory, so the same compile in another target directory has the same key; `-o` is not keyed.",
+            "in": [
+              {
+                "name": "parsed",
+                "type": "ParsedCCompile"
+              },
+              {
+                "name": "compiler",
+                "type": "CCompilerIdentity"
+              },
+              {
+                "name": "cwd",
+                "type": "PathBuf"
+              },
+              {
+                "name": "source_digest",
+                "type": "String"
+              },
+              {
+                "name": "env",
+                "type": "Vec<EnvEntry>"
+              },
+              {
+                "name": "target",
+                "type": "Option<PathBuf>"
+              }
+            ],
+            "out": "BuildKey",
+            "examples": [
+              {
+                "input": "parsed=\"-O2 -c src/a.c\" cwd=\"/reg/zlib\" target=\"/p/target\"",
+                "result": "\"BuildKey\""
+              }
+            ],
+            "todos": [
+              {
+                "id": "bind-schema",
+                "todo": "lead with a C-specific tag and the store schema, so neither a rustc key nor an entry keyed by older rules can ever collide with this one",
+                "file": "src/features/invocation/c_direct_key.rs",
+                "line": 18
+              },
+              {
+                "id": "fold-compiler",
+                "todo": "the compiler's resolved path, family, --version text and binary digest: another gcc is another compile",
+                "file": "src/features/invocation/c_direct_key.rs",
+                "line": 22
+              },
+              {
+                "id": "fold-arguments",
+                "todo": "the language and every argument except -o and its value, in order, with the target directory tokenised (R3, E-02: the target appears only in -o, -I and the working directory)",
+                "file": "src/features/invocation/c_direct_key.rs",
+                "line": 28
+              },
+              {
+                "id": "fold-working-directory",
+                "todo": "relative sources and includes resolve against it, and debug info records it: tokenised likewise",
+                "file": "src/features/invocation/c_direct_key.rs",
+                "line": 36
+              },
+              {
+                "id": "fold-source",
+                "todo": "the source file's digest; the headers it reads are the manifest's business",
+                "file": "src/features/invocation/c_direct_key.rs",
+                "line": 43
+              },
+              {
+                "id": "fold-environment",
+                "todo": "every keyed compiler variable by name, set or unset, in name order, its value tokenised",
+                "file": "src/features/invocation/c_direct_key.rs",
+                "line": 47
+              }
+            ]
           }
         ]
       },
@@ -3751,7 +4214,11 @@
           "invocation.normalize_arguments",
           "invocation.parse_invocation",
           "invocation.plan_remap",
-          "lock.acquire_key_lock"
+          "lock.acquire_key_lock",
+          "cache.match_c_variant",
+          "cache.plan_c_variant",
+          "invocation.c_direct_key",
+          "invocation.classify_c_invocation"
         ]
       }
     ],
@@ -3957,6 +4424,24 @@
       {
         "name": "platform",
         "about": "Every operating-system call of the adapters, one implementation per platform: process liveness, hostname, file facts, private files, permissions, detached processes, copy-on-write clones, cache and home directories, access-time support (PROP-2026-0017 C-01)."
+      },
+      {
+        "name": "CCompilerTool"
+      },
+      {
+        "name": "FsCManifestStore"
+      },
+      {
+        "name": "FsFileProbe"
+      },
+      {
+        "name": "c_compiler"
+      },
+      {
+        "name": "c_manifest_store_fs"
+      },
+      {
+        "name": "file_probe"
       }
     ]
   },
@@ -6060,6 +6545,201 @@
           "layer": "recorded",
           "ref": "valid",
           "role": "no paths: recorded dirs that validate are trimmed, the rest forgotten"
+        }
+      ]
+    },
+    {
+      "action": "cache.match_c_variant",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)"
+        }
+      ],
+      "input": [
+        {
+          "name": "variant",
+          "type": "CVariant"
+        },
+        {
+          "name": "target",
+          "type": "Option<PathBuf>"
+        }
+      ],
+      "through": [
+        "FileProbe"
+      ],
+      "output": "bool",
+      "handling": [
+        {
+          "layer": "digest",
+          "ref": "probe.digest",
+          "role": "one read of each file, in recorded order",
+          "lane": "probe"
+        },
+        {
+          "layer": "stat",
+          "ref": "probe.state",
+          "role": "a stat, and a digest only for a probe recorded present",
+          "lane": "probe"
+        }
+      ]
+    },
+    {
+      "action": "cache.plan_c_variant",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)"
+        }
+      ],
+      "input": [
+        {
+          "name": "read",
+          "type": "Vec<ScannedFile>"
+        },
+        {
+          "name": "search",
+          "type": "CSearchPath"
+        },
+        {
+          "name": "started_ns",
+          "type": "i128"
+        },
+        {
+          "name": "target",
+          "type": "Option<PathBuf>"
+        }
+      ],
+      "output": "Result<CVariantPlan,UncacheableReason>",
+      "handling": [
+        {
+          "layer": "Quote",
+          "ref": "includes look in the including file's directory first; which file included which is not known, so every directory of a file read counts.",
+          "role": "",
+          "lane": "includes look in the including file's directory first; which file included which is not known, so every directory of a file read counts"
+        },
+        {
+          "layer": "A",
+          "ref": "probe of a file that was itself read adds nothing: its digest is already checked.",
+          "role": "",
+          "lane": "probe of a file that was itself read adds nothing: its digest is already checked"
+        }
+      ]
+    },
+    {
+      "action": "invocation.c_direct_key",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)"
+        }
+      ],
+      "input": [
+        {
+          "name": "parsed",
+          "type": "ParsedCCompile"
+        },
+        {
+          "name": "compiler",
+          "type": "CCompilerIdentity"
+        },
+        {
+          "name": "cwd",
+          "type": "PathBuf"
+        },
+        {
+          "name": "source_digest",
+          "type": "String"
+        },
+        {
+          "name": "env",
+          "type": "Vec<EnvEntry>"
+        },
+        {
+          "name": "target",
+          "type": "Option<PathBuf>"
+        }
+      ],
+      "output": "BuildKey",
+      "handling": [
+        {
+          "layer": "receive",
+          "ref": "wrapper",
+          "role": "Your request arrives at the wrapper."
+        },
+        {
+          "layer": "io.handler",
+          "ref": "io/wrapper handler",
+          "role": "The wrapper reads what you asked for, sends it on to be done, then shows you the result."
+        },
+        {
+          "layer": "io.controller",
+          "ref": "io/wrapper controller",
+          "role": "Checks your request makes sense and turns the result into something to show."
+        },
+        {
+          "layer": "io.protocol",
+          "ref": "CDirectKey()",
+          "role": "The exact call for \u201cCompute a C compile's direct key\u201d \u2014 so several actions sharing one surface never get mixed up."
+        },
+        {
+          "layer": "feature.use_case",
+          "ref": "invocation.c_direct_key",
+          "role": "The real work for \u201cCompute a C compile's direct key\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+        },
+        {
+          "layer": "respond",
+          "ref": "BuildKey",
+          "role": "The result travels back up and is shown to you."
+        }
+      ]
+    },
+    {
+      "action": "invocation.classify_c_invocation",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)"
+        }
+      ],
+      "input": [
+        {
+          "name": "args",
+          "type": "Vec<String>"
+        }
+      ],
+      "output": "Result<ParsedCCompile,UncacheableReason>",
+      "handling": [
+        {
+          "layer": "Without",
+          "ref": "-c the call links, preprocesses or probes: nothing else about it matters.",
+          "role": "",
+          "lane": "-c the call links, preprocesses or probes: nothing else about it matters"
+        },
+        {
+          "layer": "The",
+          "ref": "value of a separate-value flag is the next argument; a missing value is not a compile we understand.",
+          "role": "",
+          "lane": "value of a separate-value flag is the next argument; a missing value is not a compile we understand"
+        },
+        {
+          "layer": "The",
+          "ref": "output is taken out of the keyed arguments: the same compile writes to another path in another target directory.",
+          "role": "",
+          "lane": "output is taken out of the keyed arguments: the same compile writes to another path in another target directory"
         }
       ]
     }

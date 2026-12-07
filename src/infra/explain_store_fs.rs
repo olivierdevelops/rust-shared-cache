@@ -88,6 +88,10 @@ impl FsExplainStore {
             .ok()
             .and_then(|text| serde_json::from_str::<Cost>(&text).ok())
             .map(|cost| cost.compile_ms);
+        // A C compile's entry keeps the compiler's stderr in the same record; it is not an own
+        // crate (PROP-2026-0020, PLAN-2026-0026 decision 10).
+        let own_crate =
+            dir.join("diagnostics.jsonl").is_file() && !manifest.crate_name.starts_with("c:");
         Some(ExplainedEntry {
             key: manifest.build_key.hex,
             crate_name: manifest.crate_name,
@@ -96,7 +100,7 @@ impl FsExplainStore {
             consumers,
             output_digests,
             compile_ms,
-            own_crate: dir.join("diagnostics.jsonl").is_file(),
+            own_crate,
         })
     }
 }

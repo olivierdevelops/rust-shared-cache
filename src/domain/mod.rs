@@ -1,4 +1,5 @@
 pub mod artifact;
+pub mod c_compile;
 pub mod cache_key;
 pub mod cargo_message;
 pub mod closure;
@@ -21,6 +22,10 @@ pub mod trim;
 
 pub use artifact::{
     ArtifactKind, ArtifactRef, ContentHash, FileIdentity, HashedArtifact, HashedFile,
+};
+pub use c_compile::{
+    CCompilerIdentity, CManifest, CProbe, CReadFile, CSearchPath, CVariant, CVariantPlan,
+    CompilerFamily, ParsedCCompile, ProbeState, ScannedFile,
 };
 pub use cache_key::{BuildKey, CompilerIdentity, KeyDecision, UncacheableReason};
 pub use cargo_message::CargoMessage;

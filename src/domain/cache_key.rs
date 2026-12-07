@@ -108,6 +108,28 @@ pub enum UncacheableReason {
     /// An own crate's compile printed something that could not be recorded (not UTF-8, or
     /// stderr unreadable); without its record the entry is not stored (PROP-2026-0012 R4).
     DiagnosticsUnrecorded,
+    /// A C call that is not one plain compile: no `-c`, `-E`, `-S`, or a link (PROP-2026-0020 R2).
+    CLink,
+    /// A C compile with a flag outside the allowlist (R2).
+    CUnknownFlag,
+    /// A C compile naming more than one source, or none (R2).
+    CMultipleSources,
+    /// A compiler that is not gcc or clang by its `--version` (MSVC included) (R2, PLAN-2026-0026 N-4).
+    CUnknownCompiler,
+    /// The compile writes its own dependency file (`-M*`, `DEPENDENCIES_OUTPUT`) (R12).
+    CDependencyFile,
+    /// The object holds the target directory's path (R5).
+    CEmbedsTargetPath,
+    /// A file the compile read names `__DATE__`, `__TIME__` or `__TIMESTAMP__` (R12).
+    CTimeMacro,
+    /// A file the compile read changed while it ran (R12, ccache's race rule).
+    CInputChanged,
+    /// A `__has_include` whose operand is not a literal, so its answer cannot be re-checked (R11).
+    CDynamicIncludeProbe,
+    /// The compile's dependency list, or the compiler's search path, could not be read (R3).
+    CDepsUnavailable,
+    /// A `GCC_`, `CLANG_` or `CCC_` variable the key does not know (R3, PLAN-2026-0026 N-4).
+    CCompilerEnvironment,
 }
 
 impl UncacheableReason {
@@ -130,6 +152,17 @@ impl UncacheableReason {
             UncacheableReason::EmbedsTargetPath => "embeds-target-path",
             UncacheableReason::LinkedOutputUnreproducible => "linked-output-unreproducible",
             UncacheableReason::DiagnosticsUnrecorded => "diagnostics-unrecorded",
+            UncacheableReason::CLink => "c-link",
+            UncacheableReason::CUnknownFlag => "c-unknown-flag",
+            UncacheableReason::CMultipleSources => "c-multiple-sources",
+            UncacheableReason::CUnknownCompiler => "c-unknown-compiler",
+            UncacheableReason::CDependencyFile => "c-dependency-file",
+            UncacheableReason::CEmbedsTargetPath => "c-embeds-target-path",
+            UncacheableReason::CTimeMacro => "c-time-macro",
+            UncacheableReason::CInputChanged => "c-input-changed",
+            UncacheableReason::CDynamicIncludeProbe => "c-dynamic-include-probe",
+            UncacheableReason::CDepsUnavailable => "c-deps-unavailable",
+            UncacheableReason::CCompilerEnvironment => "c-compiler-environment",
         }
     }
 }

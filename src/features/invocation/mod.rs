@@ -1,3 +1,5 @@
+pub mod c_direct_key;
+pub mod classify_c_invocation;
 pub mod classify_flag_ordering;
 pub mod classify_invocation;
 pub mod compute_key;
@@ -6,6 +8,8 @@ pub mod parse_invocation;
 pub mod plan_remap;
 pub mod ports;
 
+pub use c_direct_key::c_direct_key;
+pub use classify_c_invocation::classify_c_invocation;
 pub use classify_flag_ordering::classify_flag_ordering;
 pub use classify_invocation::classify_invocation;
 pub use compute_key::compute_key;

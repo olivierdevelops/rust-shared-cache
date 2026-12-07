@@ -14,7 +14,7 @@ use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_marks, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.redact_closure, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, gc.due_for_auto_gc, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock
+// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_marks, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.redact_closure, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, gc.due_for_auto_gc, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock, invocation.classify_c_invocation, invocation.c_direct_key, cache.match_c_variant, cache.plan_c_variant
 // vhco:about The RUSTC_WRAPPER composition root. Adapters are built here and handed to the pure use cases as ports.
 
 // vhco:trigger wrapper cache/check_integrity = RUSTC_WRAPPER=rust-cache-rustc cargo build
@@ -37,6 +37,10 @@ use std::time::Instant;
 // vhco:trigger wrapper invocation/parse_invocation = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper invocation/plan_remap = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper lock/acquire_key_lock = RUSTC_WRAPPER=rust-cache-rustc cargo build
+// vhco:trigger wrapper invocation/classify_c_invocation = RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)
+// vhco:trigger wrapper invocation/c_direct_key = RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)
+// vhco:trigger wrapper cache/match_c_variant = RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)
+// vhco:trigger wrapper cache/plan_c_variant = RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)
 
 pub fn run_wrapper(argv: &[String]) -> i32 {
     let Some(call) = WrapperInvocation::from_argv(argv) else {
@@ -50,13 +54,24 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
         return passthrough(&rustc, &call.args);
     }
 
+    // A build script's C or C++ compile, routed here by the cc crate (PROP-2026-0020 R1). With
+    // RUST_CACHE_C off it runs untouched, before any parsing (R8).
+    let c_compile = super::c_compile::is_c_candidate(&call.args);
+    if c_compile && !super::c_compile::c_enabled() {
+        return passthrough(&rustc, &call.args);
+    }
+
     // PROP-2026-0009 C-03: the cache must never turn a build into a failure.
     // A panic anywhere in the cache's own code is reported in one line and the
     // crate is compiled by the plain compiler with the arguments Cargo gave.
     let original_args = call.args.clone();
     std::panic::set_hook(Box::new(|_| {}));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        cached_build(call, rustc.clone())
+        if c_compile {
+            super::c_compile::run(&call.rustc, &call.args)
+        } else {
+            cached_build(call, rustc.clone())
+        }
     }));
     let _ = std::panic::take_hook();
     match outcome {
@@ -546,7 +561,7 @@ pub fn policy_overrides() -> crate::domain::PolicyOverrides {
 /// Re-hash every file of an entry and compare with the digests recorded when it
 /// was stored. On a mismatch the entry is discarded and the caller proceeds as
 /// for a miss: a changed file is never restored, and never fails the build.
-fn integrity_holds(
+pub(crate) fn integrity_holds(
     store: &BundleStoreFs,
     key: &BuildKey,
     manifest: &crate::domain::Manifest,
@@ -579,7 +594,7 @@ fn now_unix_secs() -> i64 {
 
 /// After a store: start `cargo-shared-cache gc --auto` in the background when
 /// it is due (PROP-2026-0009 C-04, IO-11). Never waits, never fails a build.
-fn maybe_start_auto_gc() {
+pub(crate) fn maybe_start_auto_gc() {
     use crate::features::gc::{due_for_auto_gc, AutoGcState};
     let verbose = std::env::var_os("RUST_CACHE_VERBOSE").is_some();
     let skip = |reason: &str| {
@@ -628,7 +643,7 @@ fn maybe_start_auto_gc() {
 }
 
 /// Wall-clock nanoseconds, for stamping locks and GC roots.
-fn now_unix_ns() -> i64 {
+pub(crate) fn now_unix_ns() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as i64)
@@ -780,7 +795,7 @@ fn prepare_hit_dep_info(
 }
 
 /// Run the real compiler, forwarding everything unchanged.
-fn passthrough(rustc: &Path, args: &[String]) -> i32 {
+pub(crate) fn passthrough(rustc: &Path, args: &[String]) -> i32 {
     match RealRustc.run(rustc, args) {
         Ok(code) => code,
         Err(error) => {
@@ -939,7 +954,7 @@ fn normalize_env_value(value: &str) -> String {
 }
 
 /// Report a hit or miss when the caller asked for verbose output.
-fn report(kind: &str, crate_name: &str) {
+pub(crate) fn report(kind: &str, crate_name: &str) {
     if std::env::var_os("RUST_CACHE_VERBOSE").is_some() {
         eprintln!("rust-cache-rustc: {kind} {crate_name}");
     }
@@ -953,7 +968,7 @@ fn report_remap_unavailable(crate_name: &str) {
     }
 }
 
-fn record_skip(reason: Option<UncacheableReason>) {
+pub(crate) fn record_skip(reason: Option<UncacheableReason>) {
     if std::env::var_os("RUST_CACHE_VERBOSE").is_some() {
         if let Some(reason) = reason {
             eprintln!("rust-cache-rustc: uncacheable ({})", reason.label());

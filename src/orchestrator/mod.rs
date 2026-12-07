@@ -1,3 +1,4 @@
+mod c_compile;
 pub mod setup_cli;
 pub mod setup_wrapper;
 

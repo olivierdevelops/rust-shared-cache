@@ -338,6 +338,16 @@ fn gc_once(dry_run: bool, max_bytes: u64, older_than_days: i64) -> String {
             older_than_days,
             plan.dry_run,
         ));
+        // C manifests no build has used within the same limit (PROP-2026-0020 C-08,
+        // PLAN-2026-0026 N-3); a variant whose entry gc removed costs only a missed lookup.
+        let c_deleted = crate::infra::FsCManifestStore::new(BundleStoreFs::default_root())
+            .delete_unused(older_than_secs, now, plan.dry_run);
+        if c_deleted > 0 {
+            out.push_str(&format!(
+                "C manifests {}: {c_deleted} (unused for {older_than_days} days)\n",
+                if plan.dry_run { "to delete" } else { "deleted" }
+            ));
+        }
     }
     out
 }

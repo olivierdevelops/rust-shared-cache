@@ -1,4 +1,7 @@
-use crate::domain::{BuildKey, Manifest, ObservedDigests, OutputFile, RestorePlan, StorePlan};
+use crate::domain::{
+    BuildKey, Manifest, ObservedDigests, OutputFile, ProbeState, RestorePlan, ScannedFile,
+    StorePlan,
+};
 use std::path::Path;
 
 // vhco:port BundleStore { load_manifest(BuildKey) -> Option<Manifest>; store(StorePlan) -> bool; restore(RestorePlan) -> bool; digest_outputs(BuildKey, Vec<String>) -> Vec<String>; discard(BuildKey) -> bool; load_diagnostics(BuildKey) -> Option<Vec<String>> }
@@ -30,4 +33,15 @@ pub trait ByteSearch {
     /// boundaries; `Err` with the I/O error text when the file cannot be read,
     /// or when `needle` is empty or longer than 4096 bytes.
     fn contains(&self, file: &Path, needle: &[u8]) -> Result<bool, String>;
+}
+
+// vhco:port FileProbe { digest(PathBuf) -> Option<String>; scan(PathBuf) -> Option<ScannedFile>; state(PathBuf) -> ProbeState }
+// vhco:about Reads what a C compile depends on (PROP-2026-0020 R3, R11, R12): a file's BLAKE3, a file scanned for time macros and __has_include names, and whether a probed path holds a file now.
+pub trait FileProbe {
+    /// BLAKE3 (lowercase hex) of a regular file; `None` when it is missing or unreadable.
+    fn digest(&self, path: &Path) -> Option<String>;
+    /// The file read once: digest, mtime, time macros, `__has_include` names; `None` when unreadable.
+    fn scan(&self, path: &Path) -> Option<ScannedFile>;
+    /// `Present(digest)` for a regular file, `Absent` for nothing or a directory.
+    fn state(&self, path: &Path) -> ProbeState;
 }
