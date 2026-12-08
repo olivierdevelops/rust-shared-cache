@@ -1,6 +1,7 @@
 use crate::domain::c_compile::{normalize_lexically, tokenize};
 use crate::domain::{CReadFile, CSearchPath, CVariantPlan, ScannedFile, UncacheableReason};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 // vhco:usecase cache.plan_c_variant(read: Vec<ScannedFile>, search: CSearchPath, started_ns: i128, target: Option<PathBuf>) -> Result<CVariantPlan,UncacheableReason>
@@ -50,7 +51,10 @@ pub fn plan_c_variant(
         .filter_map(|path| path.parent().map(Path::to_path_buf))
         .collect();
 
-    let mut probes = BTreeSet::new();
+    // A hash set of raw path strings, sorted once at the end by their bytes: comparing `Path`s
+    // component by component on every insert into a sorted set cost about 10 ms per miss on
+    // libgit2's compiles (TEST-2026-0025). The order only has to be deterministic.
+    let mut probes: HashSet<OsString> = HashSet::new();
     for path in &read_paths {
         // vhco:todo probe-shadowing -- a header found in search directory k under relative path r would be shadowed by r appearing in any earlier search directory, or in an includer's directory: probe each of those (R11 (1))
         let Some((k, relative)) = dirs
@@ -61,22 +65,25 @@ pub fn plan_c_variant(
             continue;
         };
         for earlier in &dirs[..k] {
-            probes.insert(earlier.join(relative));
+            probes.insert(earlier.join(relative).into_os_string());
         }
         for dir in &includer_dirs {
-            probes.insert(dir.join(relative));
+            probes.insert(dir.join(relative).into_os_string());
         }
     }
     // vhco:todo probe-has-include -- each literal name a __has_include asks about: probe it in every search directory and every includer's directory, since its answer chose what was read (R11 (2))
     for name in read.iter().flat_map(|file| file.probed_names.iter()) {
         for dir in dirs.iter().chain(includer_dirs.iter()) {
-            probes.insert(normalize_lexically(&dir.join(name)));
+            probes.insert(normalize_lexically(&dir.join(name)).into_os_string());
         }
     }
     // vhco:step A probe of a file that was itself read adds nothing: its digest is already checked.
-    let probe_paths = probes
+    let read_set: HashSet<&OsStr> = read_paths.iter().map(|path| path.as_os_str()).collect();
+    let mut probe_paths: Vec<OsString> = probes
         .into_iter()
-        .filter(|path| !read_paths.contains(path))
+        .filter(|path| !read_set.contains(path.as_os_str()))
         .collect();
+    probe_paths.sort_unstable_by(|a, b| a.as_encoded_bytes().cmp(b.as_encoded_bytes()));
+    let probe_paths = probe_paths.into_iter().map(PathBuf::from).collect();
     Ok(CVariantPlan { files, probe_paths })
 }

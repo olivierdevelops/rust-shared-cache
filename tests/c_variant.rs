@@ -48,6 +48,12 @@ fn probes_cover_shadowing_and_has_include() {
         );
     }
     assert!(!probes.contains(&PathBuf::from("/p/inc2/shadow.h")));
+    // Sorted by bytes, without duplicates: the entry key depends on the order (TEST-2026-0025).
+    let bytes: Vec<&[u8]> = probes
+        .iter()
+        .map(|p| p.as_os_str().as_encoded_bytes())
+        .collect();
+    assert!(bytes.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(plan
         .files
         .iter()
@@ -153,4 +159,114 @@ fn dependency_list_parse() {
             PathBuf::from("/reg/p/inc/y.h"),
         ]
     );
+}
+
+/// TEST-2026-0025: the search-path report is parsed with the directories it ignored, which the
+/// memo re-checks before it is used again.
+#[test]
+fn search_report_lists_ignored_directories() {
+    use rust_shared_cache::infra::c_compiler::parse_search_report;
+    let report = "\
+ignoring nonexistent directory \"/usr/local/include/x86_64-linux-gnu\"
+ignoring nonexistent directory \"missing\"
+ignoring duplicate directory \"/usr/include\"
+#include \"...\" search starts here:
+ quoted
+#include <...> search starts here:
+ include
+ /usr/lib/gcc/x86_64-linux-gnu/13/include
+ /usr/include
+End of search list.
+";
+    let (search, ignored) = parse_search_report(report, Path::new("/w")).unwrap();
+    assert_eq!(search.quote, vec![PathBuf::from("/w/quoted")]);
+    assert_eq!(
+        search.bracket,
+        vec![
+            PathBuf::from("/w/include"),
+            PathBuf::from("/usr/lib/gcc/x86_64-linux-gnu/13/include"),
+            PathBuf::from("/usr/include"),
+        ]
+    );
+    assert_eq!(
+        ignored,
+        vec![
+            PathBuf::from("/usr/local/include/x86_64-linux-gnu"),
+            PathBuf::from("/w/missing"),
+        ]
+    );
+    assert!(
+        parse_search_report("#include <...> search starts here:\n /a\n", Path::new("/")).is_none()
+    );
+}
+
+/// The memoised report is used again only while the directories it ignored are still absent.
+#[test]
+fn search_memo_rechecks_ignored_directories() {
+    use rust_shared_cache::domain::{CCompilerIdentity, CompilerFamily};
+    use rust_shared_cache::infra::CCompilerTool;
+    let Some(cc) = ["/usr/bin/cc", "/usr/bin/gcc", "/usr/bin/clang"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.exists())
+    else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let tool = CCompilerTool::new(root.path().to_path_buf());
+    let identity = CCompilerIdentity {
+        path: cc.to_string_lossy().to_string(),
+        family: CompilerFamily::Gcc,
+        version: "test".into(),
+        binary_hash: "test".into(),
+    };
+    let later = work.path().join("later");
+    let args = vec!["-I".to_string(), later.to_string_lossy().to_string()];
+    let first = tool.search_path(&cc, &identity, &args, "c").unwrap();
+    assert!(!first.ordered().contains(&later.as_path()));
+    let memos = std::fs::read_dir(root.path().join("memo/c-search"))
+        .unwrap()
+        .count();
+    assert_eq!(memos, 1);
+    std::fs::create_dir(&later).unwrap();
+    let second = tool.search_path(&cc, &identity, &args, "c").unwrap();
+    assert!(second.ordered().contains(&later.as_path()));
+}
+
+/// TEST-2026-0025: the one-pass scan finds each time macro, also next to underscores and after a
+/// `__has_include`, and only whole markers.
+#[test]
+fn scan_finds_time_macros_in_one_pass() {
+    use rust_shared_cache::features::cache::FileProbe;
+    use rust_shared_cache::infra::file_probe::FsFileProbe;
+    let dir = tempfile::tempdir().unwrap();
+    let cases: [(&str, bool, &[&str]); 6] = [
+        ("const char *d = __DATE__;\n", true, &[]),
+        ("x___TIME__y\n", true, &[]),
+        (
+            "#if __has_include(<a.h>)\n#endif\nchar t[] = __TIMESTAMP__;\n",
+            true,
+            &["a.h"],
+        ),
+        (
+            "__DATE_ __TIME _TIMESTAMP__ __has_includes(<b.h>)\n",
+            false,
+            &[],
+        ),
+        (
+            "#if __has_include_next(\"c.h\") && __has_include(<a.h>)\n",
+            false,
+            &["a.h", "c.h"],
+        ),
+        ("___has_include(<d.h>) __", false, &["d.h"]),
+    ];
+    for (i, (text, time, names)) in cases.iter().enumerate() {
+        let path = dir.path().join(format!("{i}.h"));
+        std::fs::write(&path, text).unwrap();
+        let scanned = FsFileProbe.scan(&path).unwrap();
+        assert_eq!(scanned.time_macro, *time, "{text}");
+        assert_eq!(scanned.probed_names, *names, "{text}");
+        assert!(!scanned.dynamic_probe, "{text}");
+    }
 }

@@ -203,6 +203,7 @@ pub fn run(compiler: &str, args: &[String]) -> i32 {
     match record_variant(
         &tool,
         &resolved,
+        &identity,
         &parsed,
         deps,
         started_ns,
@@ -283,6 +284,7 @@ fn serve(store: &BundleStoreFs, variant: &CVariant, output: &Path, name: &str) -
 fn record_variant(
     tool: &CCompilerTool,
     resolved: &Path,
+    identity: &crate::domain::CCompilerIdentity,
     parsed: &crate::domain::ParsedCCompile,
     deps: Option<Vec<PathBuf>>,
     started_ns: i128,
@@ -298,7 +300,7 @@ fn record_variant(
         .collect::<Option<Vec<_>>>()
         .ok_or(UncacheableReason::CDepsUnavailable)?;
     let search = tool
-        .search_path(resolved, &parsed.search_args, &parsed.language)
+        .search_path(resolved, identity, &parsed.search_args, &parsed.language)
         .ok_or(UncacheableReason::CDepsUnavailable)?;
     let plan = cache::plan_c_variant(&scanned, &search, started_ns, target)?;
     let probes: Vec<CProbe> = plan
