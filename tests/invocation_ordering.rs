@@ -178,7 +178,7 @@ fn unclassified_flag_ordering_refuses_the_cache() {
         "src/lib.rs",
     ]);
     let parsed = parse_invocation(&args, &registry);
-    let decision = classify_invocation(&parsed, &Default::default(), Path::new("/registry"));
+    let decision = classify_invocation(&parsed, &Default::default(), Path::new("/registry"), None);
     assert!(
         !decision.cacheable,
         "an unclassifiable flag must refuse the cache, never be sorted into the key"

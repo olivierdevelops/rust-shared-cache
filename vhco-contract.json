@@ -2438,6 +2438,28 @@
                 "line": 70
               }
             ]
+          },
+          {
+            "name": "outputs_named_for",
+            "label": "Check a per-compile directory holds only the crate's files",
+            "in": [
+              {
+                "name": "crate_name",
+                "type": "String"
+              },
+              {
+                "name": "outputs",
+                "type": "Vec<OutputFile>"
+              }
+            ],
+            "out": "bool",
+            "needs": [],
+            "todos": [
+              {
+                "id": "refuse-foreign-output",
+                "todo": "one file not named for the crate refuses the whole store; an empty crate name proves nothing"
+              }
+            ]
           }
         ]
       },
@@ -2996,6 +3018,10 @@
               {
                 "name": "cargo_home",
                 "type": "PathBuf"
+              },
+              {
+                "name": "package",
+                "type": "Option<String>"
               }
             ],
             "out": "KeyDecision",
@@ -3015,7 +3041,7 @@
               },
               {
                 "id": "reject-unsuffixed-outputs",
-                "todo": "outputs are told from their neighbours in the output directory only by `-C extra-filename`; without it (a workspace cdylib, staticlib or binary) storing would take the whole directory, so the compile runs and nothing is stored (TEST-2026-0023 T-04)"
+                "todo": "outputs are told from their neighbours in a shared output directory only by `-C extra-filename`; without it (Rust 1.89-1.99: a workspace cdylib, staticlib or binary in deps/) storing would take the whole directory, so the compile runs and nothing is stored (TEST-2026-0023 T-04). A directory Cargo gives to this one compile (Rust 1.100+: build/<package>/<hash>/out, every build script and own binary) holds only its outputs, so the compile is classified as usual (PROP-2026-0021 C-01); the store still checks every file there is named for the crate (C-02)"
               },
               {
                 "id": "classify-origin",
@@ -3032,6 +3058,28 @@
               {
                 "id": "reject-unreproducible-linked",
                 "todo": "where the platform's linker does not reproduce linked outputs byte for byte (macOS), a proc-macro, dylib, cdylib or binary is compiled, never served: refusing costs one link, serving a different file would break verification and debug info"
+              }
+            ]
+          },
+          {
+            "name": "is_per_compile_dir",
+            "label": "Recognise a per-compile output directory",
+            "in": [
+              {
+                "name": "out_dir",
+                "type": "PathBuf"
+              },
+              {
+                "name": "package",
+                "type": "Option<String>"
+              }
+            ],
+            "out": "bool",
+            "needs": [],
+            "todos": [
+              {
+                "id": "match-unit-dir-shape",
+                "todo": "true only for exactly build/<package>/<16 lowercase hex>/out at the end, by normal path components, with the package Cargo names; an unset or empty package, `..`, a longer or shorter hash, uppercase hex or any other last component is false (PROP-2026-0021 R2)"
               }
             ]
           },
@@ -5057,6 +5105,10 @@
         {
           "name": "cargo_home",
           "type": "PathBuf"
+        },
+        {
+          "name": "package",
+          "type": "Option<String>"
         }
       ],
       "output": "KeyDecision",
@@ -5066,6 +5118,36 @@
           "ref": "an output directory we cannot restore anything, so there is nothing to cache.",
           "role": "",
           "lane": "an output directory we cannot restore anything, so there is nothing to cache"
+        }
+      ]
+    },
+    {
+      "action": "invocation.is_per_compile_dir",
+      "surfaces": [],
+      "triggers": [],
+      "input": [
+        {
+          "name": "out_dir",
+          "type": "PathBuf"
+        },
+        {
+          "name": "package",
+          "type": "Option<String>"
+        }
+      ],
+      "output": "bool",
+      "handling": [
+        {
+          "layer": "feature.use_case",
+          "ref": "invocation.is_per_compile_dir",
+          "role": "",
+          "lane": ""
+        },
+        {
+          "layer": "respond",
+          "ref": "bool",
+          "role": "",
+          "lane": ""
         }
       ]
     },
@@ -6055,6 +6137,36 @@
           "ref": "search.contains",
           "role": "one streaming pass per file",
           "lane": "search"
+        }
+      ]
+    },
+    {
+      "action": "cache.outputs_named_for",
+      "surfaces": [],
+      "triggers": [],
+      "input": [
+        {
+          "name": "crate_name",
+          "type": "String"
+        },
+        {
+          "name": "outputs",
+          "type": "Vec<OutputFile>"
+        }
+      ],
+      "output": "bool",
+      "handling": [
+        {
+          "layer": "feature.use_case",
+          "ref": "cache.outputs_named_for",
+          "role": "",
+          "lane": ""
+        },
+        {
+          "layer": "respond",
+          "ref": "bool",
+          "role": "",
+          "lane": ""
         }
       ]
     },

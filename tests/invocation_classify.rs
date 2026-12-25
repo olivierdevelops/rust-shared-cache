@@ -23,7 +23,7 @@ fn cargo_home() -> &'static Path {
 // vhco:test invocation.classify_invocation -- a registry dependency is cacheable under default policy
 #[test]
 fn dependency_is_cacheable() {
-    let decision = classify_invocation(&dependency(), &CachePolicy::default(), cargo_home());
+    let decision = classify_invocation(&dependency(), &CachePolicy::default(), cargo_home(), None);
     assert!(decision.cacheable);
 }
 
@@ -34,7 +34,7 @@ fn probe_is_refused() {
         is_probe: true,
         ..dependency()
     };
-    let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home());
+    let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home(), None);
     assert!(!decision.cacheable);
     assert_eq!(decision.reason, Some(UncacheableReason::Probe));
 }
@@ -46,7 +46,7 @@ fn unknown_flag_is_refused() {
         unknown_flags: vec!["-Zfuture".into()],
         ..dependency()
     };
-    let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home());
+    let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home(), None);
     assert!(!decision.cacheable);
     assert_eq!(decision.reason, Some(UncacheableReason::UnknownFlag));
 }
@@ -58,7 +58,7 @@ fn incremental_is_refused() {
         has_incremental: true,
         ..dependency()
     };
-    let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home());
+    let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home(), None);
     assert!(!decision.cacheable);
     assert_eq!(decision.reason, Some(UncacheableReason::Incremental));
 }
@@ -70,7 +70,7 @@ fn workspace_crate_is_refused_by_default() {
         sources: vec![PathBuf::from("/home/u/dev/my-app/src/main.rs")],
         ..dependency()
     };
-    let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home());
+    let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home(), None);
     assert!(!decision.cacheable);
     assert_eq!(decision.reason, Some(UncacheableReason::WorkspaceLocal));
 }
@@ -86,7 +86,7 @@ fn workspace_crate_cacheable_when_enabled() {
         cache_project_crates: true,
         ..CachePolicy::default()
     };
-    assert!(classify_invocation(&parsed, &policy, cargo_home()).cacheable);
+    assert!(classify_invocation(&parsed, &policy, cargo_home(), None).cacheable);
 }
 
 // vhco:test invocation.classify_invocation -- a git checkout counts as a dependency just as a registry crate does
@@ -98,7 +98,7 @@ fn git_checkout_is_a_dependency() {
         )],
         ..dependency()
     };
-    assert!(classify_invocation(&parsed, &CachePolicy::default(), cargo_home()).cacheable);
+    assert!(classify_invocation(&parsed, &CachePolicy::default(), cargo_home(), None).cacheable);
 }
 
 // vhco:test invocation.classify_invocation -- without an output directory there is nothing to restore, so the invocation is refused
@@ -108,7 +108,7 @@ fn missing_out_dir_is_refused() {
         out_dir: PathBuf::new(),
         ..dependency()
     };
-    let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home());
+    let decision = classify_invocation(&parsed, &CachePolicy::default(), cargo_home(), None);
     assert_eq!(decision.reason, Some(UncacheableReason::NoOutputDir));
 }
 
@@ -128,7 +128,7 @@ fn missing_extra_filename_is_refused() {
             sources,
             ..dependency()
         };
-        let decision = classify_invocation(&parsed, &policy, cargo_home());
+        let decision = classify_invocation(&parsed, &policy, cargo_home(), None);
         assert_eq!(decision.reason, Some(UncacheableReason::NoOutputSuffix));
     }
 }
@@ -140,7 +140,7 @@ fn dependencies_can_be_disabled() {
         cache_dependencies: false,
         ..CachePolicy::default()
     };
-    let decision = classify_invocation(&dependency(), &policy, cargo_home());
+    let decision = classify_invocation(&dependency(), &policy, cargo_home(), None);
     assert_eq!(
         decision.reason,
         Some(UncacheableReason::DependenciesDisabled)
@@ -155,7 +155,7 @@ fn with_sources(sources: &[&str]) -> ParsedInvocation {
 }
 
 fn refused_as_local(parsed: &ParsedInvocation, home: &Path) -> bool {
-    classify_invocation(parsed, &CachePolicy::default(), home).reason
+    classify_invocation(parsed, &CachePolicy::default(), home, None).reason
         == Some(UncacheableReason::WorkspaceLocal)
 }
 
@@ -223,17 +223,132 @@ fn unreproducible_linked_outputs_are_refused() {
             crate_types: vec![kind.to_string()],
             ..dependency()
         };
-        let decision = classify_invocation(&parsed, &macos_like, cargo_home());
+        let decision = classify_invocation(&parsed, &macos_like, cargo_home(), None);
         assert!(!decision.cacheable, "{kind}");
         assert_eq!(
             decision.reason,
             Some(rust_shared_cache::domain::UncacheableReason::LinkedOutputUnreproducible)
         );
-        assert!(classify_invocation(&parsed, &CachePolicy::default(), cargo_home()).cacheable);
+        assert!(
+            classify_invocation(&parsed, &CachePolicy::default(), cargo_home(), None).cacheable
+        );
     }
     let library = ParsedInvocation {
         crate_types: vec!["lib".to_string()],
         ..dependency()
     };
-    assert!(classify_invocation(&library, &macos_like, cargo_home()).cacheable);
+    assert!(classify_invocation(&library, &macos_like, cargo_home(), None).cacheable);
+}
+
+fn build_script(out_dir: &str) -> ParsedInvocation {
+    ParsedInvocation {
+        crate_name: "build_script_build".into(),
+        crate_types: vec!["bin".into()],
+        out_dir: PathBuf::from(out_dir),
+        ..dependency()
+    }
+    .without_suffix()
+}
+
+trait WithoutSuffix {
+    fn without_suffix(self) -> Self;
+}
+
+impl WithoutSuffix for ParsedInvocation {
+    fn without_suffix(mut self) -> Self {
+        self.extra_filename.clear();
+        self
+    }
+}
+
+// vhco:test invocation.classify_invocation -- PROP-2026-0021 R1: an unsuffixed compile in its own Rust 1.100+ directory (build/<CARGO_PKG_NAME>/<16 hex>/out) is classified as usual: a registry build script is cacheable, an own binary, cdylib or staticlib is an own crate under the opt-in
+#[test]
+fn unsuffixed_compile_in_its_own_directory_is_classified_as_usual() {
+    let dir = "/p/target/debug/build/libc/216666a0b4c4050d/out";
+    let decision = classify_invocation(
+        &build_script(dir),
+        &CachePolicy::default(),
+        cargo_home(),
+        Some("libc"),
+    );
+    assert!(decision.cacheable, "{:?}", decision.reason);
+
+    let policy = CachePolicy {
+        cache_project_crates: true,
+        ..CachePolicy::default()
+    };
+    for kind in ["bin", "cdylib", "staticlib"] {
+        let own = ParsedInvocation {
+            crate_name: "app".into(),
+            crate_types: vec![kind.into()],
+            out_dir: PathBuf::from("/w/target/release/build/app/f0edf57aecb03904/out"),
+            sources: vec![PathBuf::from("/w/src/main.rs")],
+            ..ParsedInvocation::default()
+        };
+        let decision = classify_invocation(&own, &policy, cargo_home(), Some("app"));
+        assert!(
+            decision.cacheable && decision.own_crate,
+            "{kind}: {:?}",
+            decision.reason
+        );
+    }
+}
+
+// vhco:test invocation.is_per_compile_dir -- PROP-2026-0021 R2: anything but exactly build/<package>/<16 lowercase hex>/out, with the package Cargo names, stays uncacheable (no-output-suffix): a shared deps/, a wrong-length or uppercase hash, another last component, another package, no or empty CARGO_PKG_NAME
+#[test]
+fn unsuffixed_compile_elsewhere_is_refused() {
+    let refused = [
+        ("/p/target/debug/deps", Some("libc")),
+        (
+            "/p/target/debug/build/libc-216666a0b4c4050d/out",
+            Some("libc"),
+        ),
+        (
+            "/p/target/debug/build/libc/216666a0b4c4050/out",
+            Some("libc"),
+        ),
+        (
+            "/p/target/debug/build/libc/216666a0b4c4050de/out",
+            Some("libc"),
+        ),
+        (
+            "/p/target/debug/build/libc/216666A0B4C4050D/out",
+            Some("libc"),
+        ),
+        (
+            "/p/target/debug/build/libc/216666a0b4c4050d/run",
+            Some("libc"),
+        ),
+        (
+            "/p/target/debug/build/libc/216666a0b4c4050d/out/sub",
+            Some("libc"),
+        ),
+        (
+            "/p/target/debug/notbuild/libc/216666a0b4c4050d/out",
+            Some("libc"),
+        ),
+        (
+            "/p/target/debug/build/libc/216666a0b4c4050d/out",
+            Some("serde"),
+        ),
+        ("/p/target/debug/build/libc/216666a0b4c4050d/out", Some("")),
+        ("/p/target/debug/build/libc/216666a0b4c4050d/out", None),
+        ("build/libc/216666a0b4c4050d/out/..", Some("libc")),
+    ];
+    for (dir, package) in refused {
+        let decision = classify_invocation(
+            &build_script(dir),
+            &CachePolicy::default(),
+            cargo_home(),
+            package,
+        );
+        assert_eq!(
+            decision.reason,
+            Some(UncacheableReason::NoOutputSuffix),
+            "{dir} {package:?}"
+        );
+    }
+    // The suffix rule alone: a suffixed compile anywhere is unaffected by the package.
+    let decision = classify_invocation(&dependency(), &CachePolicy::default(), cargo_home(), None);
+    assert!(decision.cacheable);
 }

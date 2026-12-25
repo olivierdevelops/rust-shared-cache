@@ -1,13 +1,14 @@
 use crate::domain::{CachePolicy, KeyDecision, ParsedInvocation, UncacheableReason};
-use std::path::Path;
+use std::path::{Component, Path};
 
-// vhco:usecase invocation.classify_invocation(parsed: ParsedInvocation, policy: CachePolicy, cargo_home: PathBuf) -> KeyDecision
+// vhco:usecase invocation.classify_invocation(parsed: ParsedInvocation, policy: CachePolicy, cargo_home: PathBuf, package: Option<String>) -> KeyDecision
 // vhco:label Classify and apply policy
 // vhco:about Decides whether an invocation may be cached at all. Every refusal carries a typed cause so the reasons can be counted and reported.
 pub fn classify_invocation(
     parsed: &ParsedInvocation,
     policy: &CachePolicy,
     cargo_home: &Path,
+    package: Option<&str>,
 ) -> KeyDecision {
     // vhco:todo reject-probe -- a capability probe is not a compilation; report it as uncacheable rather than as a failure
     if parsed.is_probe {
@@ -35,9 +36,9 @@ pub fn classify_invocation(
         return KeyDecision::refuse(UncacheableReason::NoOutputDir);
     }
 
-    // vhco:todo reject-unsuffixed-outputs -- outputs are told from their neighbours in the output directory only by `-C extra-filename`; without it (a workspace cdylib, staticlib or binary) storing would take the whole directory, so the compile runs and nothing is stored
-    // vhco:error no-output-suffix -- no -C extra-filename => UncacheableReason::NoOutputSuffix returns
-    if parsed.extra_filename.is_empty() {
+    // vhco:todo reject-unsuffixed-outputs -- outputs are told from their neighbours in a shared output directory only by `-C extra-filename`; without it (Rust 1.89-1.99: a workspace cdylib, staticlib or binary in deps/) storing would take the whole directory, so the compile runs and nothing is stored. A directory Cargo gives to this one compile (Rust 1.100+: build/<package>/<hash>/out, every build script and own binary) holds only its outputs, so the compile is classified as usual (PROP-2026-0021 C-01); the store still checks every file there is named for the crate (C-02)
+    // vhco:error no-output-suffix -- no -C extra-filename outside a per-compile directory => UncacheableReason::NoOutputSuffix returns
+    if parsed.extra_filename.is_empty() && !is_per_compile_dir(&parsed.out_dir, package) {
         return KeyDecision::refuse(UncacheableReason::NoOutputSuffix);
     }
 
@@ -72,6 +73,33 @@ pub fn classify_invocation(
     } else {
         KeyDecision::own_crate()
     }
+}
+
+// vhco:usecase invocation.is_per_compile_dir(out_dir: PathBuf, package: Option<String>) -> bool
+// vhco:label Recognise a per-compile output directory
+// vhco:about Rust 1.100 and later give every compile its own `<profile>/build/<package>/<hash>/out`. True only when the last four path components are exactly `build`, the package Cargo names in CARGO_PKG_NAME, a 16-digit lowercase hex hash and `out`; no file system access (PROP-2026-0021 R1, R2).
+pub fn is_per_compile_dir(out_dir: &Path, package: Option<&str>) -> bool {
+    // vhco:todo match-unit-dir-shape -- true only for exactly build/<package>/<16 lowercase hex>/out at the end, by normal path components, with the package Cargo names; an unset or empty package, `..`, a longer or shorter hash, uppercase hex or any other last component is false (PROP-2026-0021 R2)
+    let Some(package) = package.filter(|name| !name.is_empty()) else {
+        return false;
+    };
+    let mut tail = out_dir.components().rev();
+    let mut next = || match tail.next() {
+        Some(Component::Normal(name)) => name.to_str(),
+        _ => None,
+    };
+    let (Some(out), Some(hash), Some(owner), Some(build)) = (next(), next(), next(), next()) else {
+        return false;
+    };
+    out == "out" && is_unit_hash(hash) && owner == package && build == "build"
+}
+
+/// Cargo's unit hash: 16 lowercase hex digits.
+fn is_unit_hash(text: &str) -> bool {
+    text.len() == 16
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// Registry and git sources live under the Cargo home Cargo reports;

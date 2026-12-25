@@ -85,9 +85,10 @@ pub enum UncacheableReason {
     BelowThreshold,
     /// No output directory could be determined.
     NoOutputDir,
-    /// No `-C extra-filename`: Cargo leaves it out for a workspace member's `cdylib`,
-    /// `staticlib` or binary, so its outputs cannot be told from the other files in the output
-    /// directory, and storing them would take that whole directory (TEST-2026-0023 T-04).
+    /// No `-C extra-filename`, and the outputs cannot be told from other files: the output
+    /// directory is shared (Rust 1.89-1.99 `deps/`, where Cargo leaves the suffix out for a
+    /// workspace member's `cdylib`, `staticlib` or binary, TEST-2026-0023 T-04), or it is a
+    /// per-compile directory holding a file not named for the crate (PROP-2026-0021 R2, R3).
     NoOutputSuffix,
     /// A restored hit's dep-info could not be rendered or written, so Cargo
     /// could not be told what the compilation read; the hit is declined and

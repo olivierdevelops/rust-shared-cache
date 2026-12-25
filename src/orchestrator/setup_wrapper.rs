@@ -124,7 +124,11 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
     let cargo_home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    let decision = invocation::classify_invocation(&parsed, &policy, &cargo_home);
+    // Cargo names the package of every compile it runs; a per-compile output
+    // directory is recognised only when its name matches (PROP-2026-0021 C-01).
+    let package = std::env::var("CARGO_PKG_NAME").ok();
+    let decision =
+        invocation::classify_invocation(&parsed, &policy, &cargo_home, package.as_deref());
 
     // A build script's inputs, and everything below them, are marked here,
     // whether or not the script itself is cacheable (a workspace crate's build
@@ -472,6 +476,15 @@ fn cached_build(mut call: WrapperInvocation, rustc: PathBuf) -> i32 {
     let scanner = FsOutputScanner;
     let produced =
         cache::ports::OutputScanner::scan(&scanner, &parsed.out_dir, &parsed.extra_filename);
+    // Unsuffixed, the scan took the whole directory. It is a per-compile one
+    // (classify checked), and it may hold only this crate's files; anything
+    // else means it is not this compile's alone (PROP-2026-0021 C-02).
+    if parsed.extra_filename.is_empty() && !cache::outputs_named_for(&parsed.crate_name, &produced)
+    {
+        locks.release_token(&token.key);
+        record_skip(Some(UncacheableReason::NoOutputSuffix));
+        return code;
+    }
     let mut plan = cache::plan_store(&key, &parsed, &produced);
     plan.diagnostics = diagnostics;
     // An `env!("OUT_DIR")` literal survives --remap-path-prefix. If a relocated
@@ -861,9 +874,21 @@ fn verify_against_real_compile(
     }
 
     let scanner = FsOutputScanner;
-    let restored =
+    let mut restored =
         cache::ports::OutputScanner::scan(&scanner, &parsed.out_dir, &parsed.extra_filename);
-    let recompiled = cache::ports::OutputScanner::scan(&scanner, &scratch, &parsed.extra_filename);
+    let mut recompiled =
+        cache::ports::OutputScanner::scan(&scanner, &scratch, &parsed.extra_filename);
+    // Unsuffixed, both scans took whole directories. Compare the crate's files
+    // only, as the store kept only those (PROP-2026-0021 R4): a stray file in
+    // this project's directory is not a divergence of the entry.
+    if parsed.extra_filename.is_empty() {
+        let crate_name = parsed.crate_name.as_str();
+        let own = |file: &crate::domain::OutputFile| {
+            cache::outputs_named_for(crate_name, std::slice::from_ref(file))
+        };
+        restored.retain(own);
+        recompiled.retain(own);
+    }
     let restored_bytes = read_all(&parsed.out_dir, &restored);
     let recompiled_bytes = read_all(&scratch, &recompiled);
 

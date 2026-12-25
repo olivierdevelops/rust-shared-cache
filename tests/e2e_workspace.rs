@@ -237,9 +237,9 @@ fn without_the_setting_nothing_changes() {
     assert_eq!(own_entries(&cache), 0);
 }
 
-// vhco:test invocation.classify_invocation -- TEST-2026-0023 T-04 regression: an own library built as rlib and cdylib gets no -C extra-filename from Cargo, so it is uncacheable (no-output-suffix) and no entry stores the other crates' files from the output directory
+// vhco:test invocation.classify_invocation -- TEST-2026-0023 T-04 regression and PROP-2026-0021 R1-R3: an own library built as rlib and cdylib gets no -C extra-filename from Cargo. In the shared deps/ of Rust 1.89-1.99 it is uncacheable (no-output-suffix), so no entry takes the other crates' files; in its own Rust 1.100+ directory it is stored with only its own files and restored after cargo clean (where linked outputs are reproducible)
 #[test]
-fn an_own_cdylib_is_not_stored() {
+fn an_own_cdylib_is_stored_only_from_its_own_directory() {
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("cache");
     let app = dir.path().join("app");
@@ -252,13 +252,21 @@ fn an_own_cdylib_is_not_stored() {
     .unwrap();
 
     let first = build(&app, &cache, ON);
-    assert_eq!(
-        count(&first.stderr, "uncacheable (no-output-suffix)"),
-        1,
-        "{}",
-        first.stderr
-    );
-    assert_eq!(own_entries(&cache), 1, "only app is stored");
+    let shared_dir = app.join("target/debug/deps").is_dir();
+    let linked = rust_shared_cache::infra::platform::linked_outputs_reproducible();
+    let refusals = count(&first.stderr, "uncacheable (no-output-suffix)");
+    if shared_dir {
+        assert_eq!(refusals, 1, "{}", first.stderr);
+        assert_eq!(own_entries(&cache), 1, "only app is stored");
+    } else {
+        assert_eq!(refusals, 0, "{}", first.stderr);
+        if linked {
+            assert_eq!(own_entries(&cache), 2, "app and corelib are stored");
+            clean(&app, &cache);
+            let again = build(&app, &cache, ON);
+            assert_eq!(count(&again.stderr, ": hit corelib"), 1, "{}", again.stderr);
+        }
+    }
 
     fn largest_entry(dir: &Path) -> usize {
         let mut most = 0;
@@ -278,4 +286,44 @@ fn an_own_cdylib_is_not_stored() {
         largest_entry(&cache) <= 4,
         "an entry holds only its own outputs"
     );
+}
+
+// vhco:test cache.outputs_named_for -- PROP-2026-0021 R3 (T-04): a file not named for the crate in an unsuffixed compile's own Rust 1.100+ directory means the directory is not the compile's alone, so nothing is stored (uncacheable (no-output-suffix)) and the build still succeeds
+#[test]
+fn a_foreign_file_in_a_per_compile_dir_is_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let app = dir.path().join("app");
+    workspace(&app);
+    let first = build(&app, &cache, ON);
+    assert!(first.success, "{}", first.stderr);
+    let profile = app.join("target/debug");
+    if profile.join("deps").is_dir()
+        || !rust_shared_cache::infra::platform::linked_outputs_reproducible()
+    {
+        eprintln!("skipped: needs Rust 1.100+ per-compile directories and reproducible binaries");
+        return;
+    }
+    let before = own_entries(&cache);
+    let binary = layout::output_file(&profile, "app").expect("app's output");
+    let unit_dir = binary.parent().unwrap();
+    assert!(unit_dir.ends_with("out"), "{}", unit_dir.display());
+    std::fs::write(unit_dir.join("stray.txt"), "not rustc's").unwrap();
+    // Another source: a miss in the same per-compile directory.
+    std::fs::write(
+        app.join("src/main.rs"),
+        "fn main() {\n    let unused = 2;\n    println!(\"{}\", corelib::value());\n}\n",
+    )
+    .unwrap();
+
+    let second = build(&app, &cache, ON);
+    assert!(second.success, "{}", second.stderr);
+    assert_eq!(count(&second.stderr, ": miss app"), 1, "{}", second.stderr);
+    assert_eq!(
+        count(&second.stderr, "uncacheable (no-output-suffix)"),
+        1,
+        "{}",
+        second.stderr
+    );
+    assert_eq!(own_entries(&cache), before, "nothing new is stored");
 }
