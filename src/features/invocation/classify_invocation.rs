@@ -36,12 +36,6 @@ pub fn classify_invocation(
         return KeyDecision::refuse(UncacheableReason::NoOutputDir);
     }
 
-    // vhco:todo reject-unsuffixed-outputs -- outputs are told from their neighbours in a shared output directory only by `-C extra-filename`; without it (Rust 1.89-1.99: a workspace cdylib, staticlib or binary in deps/) storing would take the whole directory, so the compile runs and nothing is stored. A directory Cargo gives to this one compile (Rust 1.100+: build/<package>/<hash>/out, every build script and own binary) holds only its outputs, so the compile is classified as usual (PROP-2026-0021 C-01); the store still checks every file there is named for the crate (C-02)
-    // vhco:error no-output-suffix -- no -C extra-filename outside a per-compile directory => UncacheableReason::NoOutputSuffix returns
-    if parsed.extra_filename.is_empty() && !is_per_compile_dir(&parsed.out_dir, package) {
-        return KeyDecision::refuse(UncacheableReason::NoOutputSuffix);
-    }
-
     // vhco:todo classify-origin -- a crate is a dependency only when it has crate roots and EVERY root lies, by path components, under <CARGO_HOME>/registry/src or <CARGO_HOME>/git/checkouts of the Cargo home Cargo reports; an empty Cargo home makes nothing a dependency. There is no path-name fallback: a directory merely named registry/src is the user's own code (C-06)
     let is_dependency = !parsed.sources.is_empty()
         && parsed
@@ -66,6 +60,12 @@ pub fn classify_invocation(
             .any(|kind| matches!(kind.as_str(), "proc-macro" | "dylib" | "cdylib" | "bin"))
     {
         return KeyDecision::refuse(UncacheableReason::LinkedOutputUnreproducible);
+    }
+
+    // vhco:todo reject-unsuffixed-outputs -- outputs are told from their neighbours in a shared output directory only by `-C extra-filename`; without it (Rust 1.89-1.99: a workspace cdylib, staticlib or binary in deps/) storing would take the whole directory, so the compile runs and nothing is stored. Checked last, after the policy and platform refusals, so it only stops compiles that would otherwise be cached and never hides their reason (PLAN-2026-0027 N-2). A directory Cargo gives to this one compile (Rust 1.100+: build/<package>/<hash>/out, every build script and own binary) holds only its outputs, so the compile is classified as usual (PROP-2026-0021 C-01); the store still checks every file there is named for the crate (C-02)
+    // vhco:error no-output-suffix -- no -C extra-filename outside a per-compile directory => UncacheableReason::NoOutputSuffix returns
+    if parsed.extra_filename.is_empty() && !is_per_compile_dir(&parsed.out_dir, package) {
+        return KeyDecision::refuse(UncacheableReason::NoOutputSuffix);
     }
 
     if is_dependency {

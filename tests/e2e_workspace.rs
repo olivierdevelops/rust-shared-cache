@@ -64,6 +64,8 @@ fn cargo(dir: &Path, cache: &Path, args: &[&str], env: &[(&str, &str)]) -> Build
     }
 }
 
+const LINKED_REFUSED: &str = "uncacheable (linked-output-unreproducible)";
+
 const ON: &[(&str, &str)] = &[("RUST_CACHE_WORKSPACE", "1"), ("CARGO_INCREMENTAL", "0")];
 
 fn build(dir: &Path, cache: &Path, env: &[(&str, &str)]) -> Build {
@@ -122,8 +124,15 @@ fn own_crates_hit_with_the_same_warnings() {
     let app = dir.path().join("app");
     workspace(&app);
 
+    // where linked outputs are not reproducible (macOS, Windows) the binary is refused and
+    // only the library is stored
+    let linked = rust_shared_cache::infra::platform::linked_outputs_reproducible();
     let first = build(&app, &cache, ON);
-    assert_eq!(count(&first.stderr, ": miss app"), 1, "{}", first.stderr);
+    if linked {
+        assert_eq!(count(&first.stderr, ": miss app"), 1, "{}", first.stderr);
+    } else {
+        assert_eq!(count(&first.stderr, LINKED_REFUSED), 1, "{}", first.stderr);
+    }
     assert!(
         count(&first.stderr, "unused variable") >= 2,
         "{}",
@@ -131,13 +140,18 @@ fn own_crates_hit_with_the_same_warnings() {
     );
     assert_eq!(
         own_entries(&cache),
-        2,
-        "app and corelib each stored with a record"
+        if linked { 2 } else { 1 },
+        "app (where linked outputs are cached) and corelib each stored with a record"
     );
 
     clean(&app, &cache);
     let second = build(&app, &cache, ON);
-    assert_eq!(count(&second.stderr, ": hit app"), 1, "{}", second.stderr);
+    assert_eq!(
+        count(&second.stderr, ": hit app"),
+        usize::from(linked),
+        "{}",
+        second.stderr
+    );
     assert_eq!(
         count(&second.stderr, ": hit corelib"),
         1,
@@ -184,9 +198,21 @@ fn another_path_or_a_lost_record_misses() {
     workspace(&a);
     workspace(&b);
 
+    // the binary is refused where linked outputs are not reproducible; the library shows
+    // the same behaviour there
+    let own = if rust_shared_cache::infra::platform::linked_outputs_reproducible() {
+        "app"
+    } else {
+        "corelib"
+    };
     build(&a, &cache, ON);
     let other = build(&b, &cache, ON);
-    assert_eq!(count(&other.stderr, ": miss app"), 1, "{}", other.stderr);
+    assert_eq!(
+        count(&other.stderr, &format!(": miss {own}")),
+        1,
+        "{}",
+        other.stderr
+    );
     assert_eq!(count(&other.stderr, ": hit itoa"), 1, "{}", other.stderr);
 
     fn remove_records(dir: &Path) {
@@ -202,7 +228,12 @@ fn another_path_or_a_lost_record_misses() {
     remove_records(&cache);
     clean(&a, &cache);
     let lost = build(&a, &cache, ON);
-    assert_eq!(count(&lost.stderr, ": miss app"), 1, "{}", lost.stderr);
+    assert_eq!(
+        count(&lost.stderr, &format!(": miss {own}")),
+        1,
+        "{}",
+        lost.stderr
+    );
     assert!(
         count(&lost.stderr, "unused variable") >= 2,
         "{}",
@@ -210,7 +241,12 @@ fn another_path_or_a_lost_record_misses() {
     );
     clean(&a, &cache);
     let again = build(&a, &cache, ON);
-    assert_eq!(count(&again.stderr, ": hit app"), 1, "{}", again.stderr);
+    assert_eq!(
+        count(&again.stderr, &format!(": hit {own}")),
+        1,
+        "{}",
+        again.stderr
+    );
 }
 
 // vhco:test cache.resolve_policy -- PROP-2026-0012 T-06: without RUST_CACHE_WORKSPACE (or with 0) own crates are uncacheable (workspace-local) as before, and nothing of theirs is stored
@@ -256,7 +292,11 @@ fn an_own_cdylib_is_stored_only_from_its_own_directory() {
     let linked = rust_shared_cache::infra::platform::linked_outputs_reproducible();
     let refusals = count(&first.stderr, "uncacheable (no-output-suffix)");
     if shared_dir {
-        assert_eq!(refusals, 1, "{}", first.stderr);
+        // where linked outputs are refused, that refusal comes first and names the reason
+        assert_eq!(refusals, usize::from(linked), "{}", first.stderr);
+        if !linked {
+            assert_eq!(count(&first.stderr, LINKED_REFUSED), 2, "{}", first.stderr);
+        }
         // app is a linked output, which is refused where linked outputs are not reproducible
         let expected = usize::from(linked);
         assert_eq!(

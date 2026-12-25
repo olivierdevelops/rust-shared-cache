@@ -133,6 +133,38 @@ fn missing_extra_filename_is_refused() {
     }
 }
 
+// vhco:test invocation.classify_invocation -- PLAN-2026-0027 N-2: the missing-suffix refusal is checked after the policy and platform refusals, so an own crate without the opt-in reports workspace-local and a binary where linked outputs are not reproducible (macOS, Windows) reports linked-output-unreproducible, as before PLAN-2026-0025 N-6
+#[test]
+fn missing_extra_filename_does_not_hide_other_reasons() {
+    let own_bin = ParsedInvocation {
+        crate_name: "app".into(),
+        crate_types: vec!["bin".into()],
+        sources: vec![PathBuf::from("/home/u/work/app/src/main.rs")],
+        ..dependency()
+    }
+    .without_suffix();
+    let default = classify_invocation(&own_bin, &CachePolicy::default(), cargo_home(), None);
+    assert_eq!(default.reason, Some(UncacheableReason::WorkspaceLocal));
+
+    let opted_in_unlinked = CachePolicy {
+        cache_project_crates: true,
+        cache_linked_outputs: false,
+        ..CachePolicy::default()
+    };
+    let decision = classify_invocation(&own_bin, &opted_in_unlinked, cargo_home(), None);
+    assert_eq!(
+        decision.reason,
+        Some(UncacheableReason::LinkedOutputUnreproducible)
+    );
+
+    let opted_in = CachePolicy {
+        cache_project_crates: true,
+        ..CachePolicy::default()
+    };
+    let decision = classify_invocation(&own_bin, &opted_in, cargo_home(), None);
+    assert_eq!(decision.reason, Some(UncacheableReason::NoOutputSuffix));
+}
+
 // vhco:test invocation.classify_invocation -- disabling dependency caching is honoured
 #[test]
 fn dependencies_can_be_disabled() {
