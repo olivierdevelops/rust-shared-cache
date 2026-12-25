@@ -567,7 +567,7 @@ fn remapped_dependency_artifacts_are_byte_identical_across_locations() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = two_projects(
         dir.path(),
-        "serde = { version = \"=1.0.229\", features = [\"derive\"] }\nserde_json = \"=1.0.154\"\nanyhow = \"=1.0.104\"\nregex = \"=1.13.0\"",
+        "serde = { version = \"=1.0.228\", features = [\"derive\"] }\nserde_json = \"=1.0.154\"\nanyhow = \"=1.0.104\"\nregex = \"=1.13.0\"",
     );
     for (name, project_dir) in [("c1", &a), ("c2", &b)] {
         let built = build(
@@ -2227,7 +2227,7 @@ fn compiled_units(stderr: &str) -> usize {
 
 /// PROP-2026-0013 fixture: build scripts (serde, libc, serde_json), a proc
 /// macro (serde_derive) and a chain of dependents, as in prototype E-1.
-const SHARED_MTIME_DEPS: &str = "serde = { version = \"=1.0.229\", features = [\"derive\"] }\nserde_json = \"=1.0.154\"\nlibc = \"0.2\"";
+const SHARED_MTIME_DEPS: &str = "serde = { version = \"=1.0.228\", features = [\"derive\"] }\nserde_json = \"=1.0.154\"\nlibc = \"0.2\"";
 
 // vhco:test cache.plan_restore -- T-01 (PROP-2026-0013, INC-2026-0007): after checkout B restores entries checkout A also holds, A's next build compiles only A's own crate and B's following build compiles nothing. v0.5.1 set every restored shared inode to "now", so A recompiled 10 units (re-restoring dependencies) and B then bounced back with 1. The restored rlibs are still shared with the cache (T-07)
 #[test]
@@ -2282,7 +2282,7 @@ fn no_rebuild_loop_after_restore() {
     project(
         &a,
         "app",
-        "serde = { version = \"=1.0.229\", features = [\"derive\"] }\nlibc = \"0.2\"",
+        "serde = { version = \"=1.0.228\", features = [\"derive\"] }\nlibc = \"0.2\"",
     );
     project(&b, "app", SHARED_MTIME_DEPS);
 
