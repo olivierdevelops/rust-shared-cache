@@ -257,7 +257,13 @@ fn an_own_cdylib_is_stored_only_from_its_own_directory() {
     let refusals = count(&first.stderr, "uncacheable (no-output-suffix)");
     if shared_dir {
         assert_eq!(refusals, 1, "{}", first.stderr);
-        assert_eq!(own_entries(&cache), 1, "only app is stored");
+        // app is a linked output, which is refused where linked outputs are not reproducible
+        let expected = usize::from(linked);
+        assert_eq!(
+            own_entries(&cache),
+            expected,
+            "only app is stored, where linked outputs are"
+        );
     } else {
         assert_eq!(refusals, 0, "{}", first.stderr);
         if linked {
