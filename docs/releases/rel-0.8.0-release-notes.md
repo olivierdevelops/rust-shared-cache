@@ -2,10 +2,10 @@
 document_id: REL-0.8.0
 title: Release Notes — rust-shared-cache v0.8.0
 document_type: release
-status: draft
+status: released
 created_date: 2026-12-26
 last_updated: 2026-12-26
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -20,9 +20,9 @@ affected_versions:
   from: "0.7.0"
   to: "0.8.0"
 version: "0.8.0"
-git_tag: v0.8.0 (not created)
-commit_sha: pending
-release_date: pending
+git_tag: v0.8.0
+commit_sha: a2505d86315afe9334985f124178e7933e2d56fc
+release_date: 2026-12-26
 source_branch: master
 previous_version: "0.7.0"
 applicable_environments:
@@ -70,7 +70,7 @@ next_review_date: 2027-01-31
 
 # Release Notes — v0.8.0
 
-> **Status:** Draft: ready to tag, waiting for the owner's go.
+> **Status:** Released: annotated tag `v0.8.0` on `a2505d8`, on the owner's request (2026-12-26). Published on GitHub from export `a2bcf93`.
 > **Previous:** [REL-0.7.0](rel-0.7.0-release-notes.md)
 > **Owner:** Oliver Luo
 
@@ -79,8 +79,9 @@ next_review_date: 2027-01-31
 | Field | Value |
 |---|---|
 | Version | 0.8.0 |
-| Git tag | `v0.8.0`, not created |
-| Owner approval | PROP-2026-0020 r3, PROP-2026-0012 r5, PROP-2026-0021 r1; tag not yet requested |
+| Git tag | `v0.8.0` (annotated) on `a2505d8`; public export `a2bcf93` |
+| Published | [GitHub release](https://github.com/olivierdevelops/rust-shared-cache/releases/tag/v0.8.0), run 51958856578: Linux x86_64 (sha256 cbe2a00d…), macOS Apple silicon (70b28b5e…) |
+| Owner approval | PROP-2026-0020 r3, PROP-2026-0012 r5, PROP-2026-0021 r1; tag and publication requested 2026-12-26 |
 | Key schema | 7 (unchanged) |
 | Minimum Rust | 1.89 |
 
@@ -100,8 +101,8 @@ Both new settings are off unless you set them. Existing cache entries stay valid
 ## Tests
 
 371 passed, 0 failed on Linux with each of Rust 1.89, 1.96.0, 1.100.1 and 1.101.0; fmt, clippy, `vhco
-validate` and `vhco sync` clean. CI passed on Linux, macOS and Windows on the same product code before
-the version change (export 294a8b6, run 51908747434).
+validate` and `vhco sync` clean. CI passed on Linux, macOS and Windows on
+the released commit (export a2bcf93, run 51958144168).
 
 ## Validation
 
@@ -145,4 +146,5 @@ PLAN-2026-0028.
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-12-26 | Claude | Released; identity, publication and CI on the released commit recorded |
 | 1 | 2026-12-26 | Claude | Draft, ready to tag |
