@@ -35,8 +35,9 @@ for sym in $(comm -12 "$W/rlib.syms" "$W/app.syms" | head -5); do
   if echo "$lookup" | grep -qE 'CompileUnit:.*registry/src/.*/memchr-2[^/]*/' &&
      echo "$lookup" | grep -qE 'LineEntry: \['; then resolved=1; break; fi
 done
+# lldb prints a line entry as path:line or path:line:column (the column only when the debug info has one).
 if [ "$hits" -ge 1 ] && [ "$resolved" = 1 ]; then
-  echo "E-01 PASS: memchr restored from the cache ($hits hit); lldb resolves $sym to $(echo "$lookup" | grep -E 'LineEntry:' | grep -oE '[^ ]+:[0-9]+:[0-9]+$' | head -1) in compile unit $(echo "$lookup" | grep -oE 'memchr-2[^ /]*/src/[^ "]*' | head -1)"
+  echo "E-01 PASS: memchr restored from the cache ($hits hit); lldb resolves $sym to $(echo "$lookup" | grep -E 'LineEntry:' | grep -oE '[^ ]+:[0-9]+(:[0-9]+)?$' | head -1) in compile unit $(echo "$lookup" | grep -oE 'memchr-2[^ /]*/src/[^ "]*' | head -1)"
 else
   echo "E-01 FAIL: hits=$hits, rlib symbols in the binary: $(comm -12 "$W/rlib.syms" "$W/app.syms" | wc -l | tr -d ' ')"
   echo "--- t2 build:"; tail -20 "$W/t2.log"; echo "--- lldb:"; echo "$lookup" | tail -15; rc=1
