@@ -1,6 +1,6 @@
-# Manual — rust-shared-cache v0.8.0
+# Manual — rust-shared-cache v0.9.0
 
-**Version:** 0.8.0 (opt-in caching of your own crates and of C compiled by build scripts; v0.7.0: macOS; Rust 1.100; v0.6.1: `doctor` shows whether access times are updated; trim says why a file could not be removed; no panic in a closed pipe; v0.6.0: `trim` removes superseded build outputs, old incremental data and old test scratch from target directories, by hand and daily; v0.5.3: going back to a checkout no longer re-runs build scripts another checkout's build disturbed; v0.5.2: a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
+**Version:** 0.9.0 (`enable --c` turns on C caching with one command; v0.8.0: opt-in caching of your own crates and of C compiled by build scripts; v0.7.0: macOS; Rust 1.100; v0.6.1: `doctor` shows whether access times are updated; trim says why a file could not be removed; no panic in a closed pipe; v0.6.0: `trim` removes superseded build outputs, old incremental data and old test scratch from target directories, by hand and daily; v0.5.3: going back to a checkout no longer re-runs build scripts another checkout's build disturbed; v0.5.2: a build in one checkout no longer makes other checkouts rebuild their dependencies; v0.5.0: target directories that existed before Cargo ran now share, and `stats` reports what the cache has saved; v0.4.0: one-command `enable`/`disable`, a panic fallback to plain `rustc`, automatic background `gc` with closure-record deletion; observer + invocation cache + link materialization, link ingest with integrity checking, a tunable store threshold, automatic path remapping, freshness-correct restored dep-info, exact keying of caller remaps, dependency classification by the Cargo home, a module-layout guard, per-project resolution of generated build-script files with safe `OUT_DIR` sharing, `why`/`align` explanations of duplicated crates, and garbage collection). Sections not marked otherwise describe v0.3.0 behaviour; later releases are described in their release notes (`docs/releases/`).
 
 v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster.**
 
@@ -540,6 +540,12 @@ The cache runs on macOS (tested on Apple silicon, APFS). What differs from Linux
 `cargo shared-cache doctor` shows `materialization     reflink` (APFS `clonefile`) and `access times        updated`. Install and `enable` as on Linux.
 Windows builds and passes the tests but is not supported yet (one known problem: returning to a checkout
 after building another can recompile proc-macros and the crates that use them).
+
+### Upgrading to v0.9.0 — nothing to do
+
+No change to the cache or its keys. If you set `CC`, `CXX`, `CC_KNOWN_WRAPPER_CUSTOM` and `RUST_CACHE_C` by
+hand for v0.8.0, that still works. To switch, remove them from your shell and run
+`cargo shared-cache enable --c`; the affected build scripts run once more, and the C already stored is reused.
 
 ### Upgrading to v0.8.0 — nothing to do
 

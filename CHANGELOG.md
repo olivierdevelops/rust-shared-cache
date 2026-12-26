@@ -3,6 +3,21 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
+## v0.9.0 — C caching with one command (unreleased)
+
+- **`cargo shared-cache enable --c`** turns on caching of the C and C++ that build scripts compile, for
+  every project on this machine (Linux and macOS). No environment variables are needed any more. It
+  points `HOST_CC` and `HOST_CXX` in your Cargo config at two new programs, `rust-cache-cc` and
+  `rust-cache-cxx`, which run your own compiler and answer from the cache when they can.
+- **Works with any `cc` crate version**, including old ones where naming the wrapper in `CC` broke the build.
+- **Undo** with `cargo shared-cache disable --c`. Plain `disable` removes it too. Another value of yours is
+  never replaced without `--force`.
+- **`cargo shared-cache doctor`** has a new line, `C caching`, that says whether C reaches the cache.
+- **Good to know:** C of cross builds is not cached this way. With your own `CC` (such as clang), packages
+  that run their own `configure`, like jemalloc, are compiled with `cc` unless you set `HOST_CC`; see the
+  manual.
+- C caching stays off by default, and the cache and its keys are unchanged.
+
 ## v0.8.0 — C from build scripts and your own crates, opt-in (2026-12-26)
 
 - **C and C++ compiled by build scripts (`RUST_CACHE_C=1`, off by default).** An unchanged gcc or clang

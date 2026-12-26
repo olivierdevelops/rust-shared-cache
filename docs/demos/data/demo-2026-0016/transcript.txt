@@ -1,0 +1,74 @@
+$ cargo --version; cargo shared-cache --version
+cargo 1.101.0 (6b5fa4792 2026-12-16)
+cargo-shared-cache 0.9.0
+
+$ cargo shared-cache enable --c
+enabled: build.rustc-wrapper = "<demo>/cargo-home/bin/rust-cache-rustc" in <demo>/cargo-home/config.toml
+enabled: C caching, with env.HOST_CC, env.HOST_CXX and env.RUST_CACHE_C in the same file
+undo with: cargo shared-cache disable
+
+$ cat cargo-home/config.toml
+# my settings
+[net]
+retry = 5
+
+[build]
+rustc-wrapper = "<demo>/cargo-home/bin/rust-cache-rustc"
+
+[env]
+HOST_CC = "<demo>/cargo-home/bin/rust-cache-cc"
+HOST_CXX = "<demo>/cargo-home/bin/rust-cache-cxx"
+RUST_CACHE_C = "1"
+
+$ cargo shared-cache doctor | head -4
+version             rust-shared-cache 0.9.0
+platform            linux x86_64
+wrapper             enabled in <demo>/cargo-home/config.toml
+C caching           on (HOST_CC in <demo>/cargo-home/config.toml)
+
+$ cd fd-one && RUST_CACHE_VERBOSE=1 cargo build --locked -vv > ../out/log 2>&1; grep Finished ../out/log; grep "^\[" ../out/log | grep -oE "rust-cache-rustc: (hit|miss) c:" | sort | uniq -c
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 32.08s
+    201 rust-cache-rustc: miss c:
+
+$ cd fd-two && RUST_CACHE_VERBOSE=1 cargo build --locked -vv > ../out/log 2>&1; grep Finished ../out/log; grep "^\[" ../out/log | grep -oE "rust-cache-rustc: (hit|miss) c:" | sort | uniq -c
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.46s
+    198 rust-cache-rustc: hit c:
+
+$ cd fd-two && cargo clean -q && RUST_CACHE_VERIFY=1 cargo build --locked -vv > ../out/log 2>&1; echo exit $?; grep -c 'CACHE DIVERGENCE' ../out/log
+exit 0
+0
+
+$ cd fd-old-cc && grep -A1 'name = "cc"' Cargo.lock && RUST_CACHE_VERBOSE=1 cargo build --locked -vv > ../out/log 2>&1; grep Finished ../out/log; grep "^\[" ../out/log | grep -oE "rust-cache-rustc: (hit|miss) c:" | sort | uniq -c
+name = "cc"
+version = "1.0.83"
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 33.01s
+    200 rust-cache-rustc: miss c:
+
+$ cargo shared-cache enable --c
+already enabled in <demo>/cargo-home/config.toml
+C caching already enabled in <demo>/cargo-home/config.toml
+
+$ cargo shared-cache disable --c; cat cargo-home/config.toml; cargo shared-cache doctor | head -3
+disabled: C caching; removed env.HOST_CC, env.HOST_CXX and env.RUST_CACHE_C from <demo>/cargo-home/config.toml
+# my settings
+[net]
+retry = 5
+
+[build]
+rustc-wrapper = "<demo>/cargo-home/bin/rust-cache-rustc"
+version             rust-shared-cache 0.9.0
+platform            linux x86_64
+wrapper             enabled in <demo>/cargo-home/config.toml
+
+$ cat cargo-home/config.toml; cargo shared-cache enable --c; echo exit $?
+# my settings
+[net]
+retry = 5
+
+[build]
+rustc-wrapper = "<demo>/cargo-home/bin/rust-cache-rustc"
+[env]
+HOST_CC = "clang"
+error: env.HOST_CC is already set to "clang" in <demo>/cargo-home/config.toml; rerun with --force to replace it
+exit 1
+
