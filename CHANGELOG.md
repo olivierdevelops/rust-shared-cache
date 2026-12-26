@@ -12,6 +12,10 @@ Every release of rust-shared-cache, newest first. Each version has a full releas
 - **Your own crates (`RUST_CACHE_WORKSPACE=1`, off by default).** Release and other non-incremental
   builds restore unchanged workspace crates and binaries in the same directory, and print the same
   warnings. Six projects without C in build scripts: 41.0 s with stock Cargo, 6.6 s with the setting.
+- **Both together**, eight projects in ten checkouts, non-incremental: after `cargo clean` 107 s with stock
+  Cargo, 59 s with the defaults, 21 s with both settings (sccache 34 s, kache 7 s). In a second checkout
+  108, 62 and 39 s, because your own crates are compiled again there (sccache 84 s, or 42 s with its
+  base directories set; kache 14 s).
 - **Checked:** every hit compiled again and compared byte for byte, over the test corpus and two large
   projects: no differences, for either setting.
 - **Rust 1.100 and later:** own binaries, `cdylib`s and `staticlib`s are cached too with
