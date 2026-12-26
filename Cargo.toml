@@ -1,6 +1,6 @@
 [package]
 name = "rust-shared-cache"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 # Lowest rustc supported: 1.89 for std file locks (PROP-2026-0017 C-02); was 1.85 (PROP-2026-0009 D-1).
 rust-version = "1.89"
@@ -22,6 +22,15 @@ path = "src/orchestrator/main.rs"
 [[bin]]
 name = "rust-cache-rustc"
 path = "src/orchestrator/wrapper_main.rs"
+
+# The stand-in compilers `cargo shared-cache enable --c` configures (PROP-2026-0022).
+[[bin]]
+name = "rust-cache-cc"
+path = "src/orchestrator/cc_main.rs"
+
+[[bin]]
+name = "rust-cache-cxx"
+path = "src/orchestrator/cxx_main.rs"
 
 [dependencies]
 blake3 = "1"

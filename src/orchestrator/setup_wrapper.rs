@@ -14,7 +14,7 @@ use crate::io::wrapper::WrapperInvocation;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_marks, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.redact_closure, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, gc.due_for_auto_gc, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock, invocation.classify_c_invocation, invocation.c_direct_key, cache.match_c_variant, cache.plan_c_variant
+// vhco:surface wrapper kind cli calls cache.check_integrity, cache.check_path_free, cache.decide_cacheability, cache.plan_marks, cache.plan_restore, cache.plan_store, cache.resolve_policy, closure.anchor_closure, closure.guard_module_layout, closure.redact_closure, closure.relocate_env, closure.render_dep_info, closure.resolve_closure, gc.due_for_auto_gc, invocation.classify_invocation, invocation.compute_key, invocation.normalize_arguments, invocation.parse_invocation, invocation.plan_remap, lock.acquire_key_lock, invocation.classify_c_invocation, invocation.c_direct_key, invocation.choose_c_compiler, cache.match_c_variant, cache.plan_c_variant
 // vhco:about The RUSTC_WRAPPER composition root. Adapters are built here and handed to the pure use cases as ports.
 
 // vhco:trigger wrapper cache/check_integrity = RUSTC_WRAPPER=rust-cache-rustc cargo build
@@ -39,6 +39,7 @@ use std::time::Instant;
 // vhco:trigger wrapper lock/acquire_key_lock = RUSTC_WRAPPER=rust-cache-rustc cargo build
 // vhco:trigger wrapper invocation/classify_c_invocation = RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)
 // vhco:trigger wrapper invocation/c_direct_key = RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)
+// vhco:trigger wrapper invocation/choose_c_compiler = cargo build after cargo shared-cache enable --c (cc starts rust-cache-cc)
 // vhco:trigger wrapper cache/match_c_variant = RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)
 // vhco:trigger wrapper cache/plan_c_variant = RUST_CACHE_C=1 cargo build (cc routes C through rust-cache-rustc)
 
@@ -61,18 +62,21 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
         return passthrough(&rustc, &call.args);
     }
 
-    // PROP-2026-0009 C-03: the cache must never turn a build into a failure.
-    // A panic anywhere in the cache's own code is reported in one line and the
-    // crate is compiled by the plain compiler with the arguments Cargo gave.
     let original_args = call.args.clone();
-    std::panic::set_hook(Box::new(|_| {}));
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    guarded(&rustc, &original_args, || {
         if c_compile {
             super::c_compile::run(&call.rustc, &call.args)
         } else {
             cached_build(call, rustc.clone())
         }
-    }));
+    })
+}
+
+/// PROP-2026-0009 C-03: the cache must never turn a build into a failure. A panic anywhere in the
+/// cache's own code is reported in one line, and the plain compiler runs with the given arguments.
+pub(super) fn guarded(compiler: &Path, args: &[String], cached: impl FnOnce() -> i32) -> i32 {
+    std::panic::set_hook(Box::new(|_| {}));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(cached));
     let _ = std::panic::take_hook();
     match outcome {
         Ok(code) => code,
@@ -81,7 +85,7 @@ pub fn run_wrapper(argv: &[String]) -> i32 {
                 "rust-cache-rustc: internal error ({}); compiling without the cache",
                 panic_summary(payload.as_ref())
             );
-            passthrough(&rustc, &original_args)
+            passthrough(compiler, args)
         }
     }
 }

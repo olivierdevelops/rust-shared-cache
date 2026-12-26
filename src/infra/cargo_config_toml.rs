@@ -1,11 +1,11 @@
-use crate::domain::ConfigError;
+use crate::domain::{CRoute, ConfigEdit, ConfigError};
 use crate::features::setup::CargoConfig;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const KEY: &str = "rustc-wrapper";
 
-// vhco:infra TomlCargoConfig -- reads and edits `build.rustc-wrapper` in the user-level Cargo config with toml_edit, keeping every other byte
+// vhco:infra TomlCargoConfig -- reads and edits `build.rustc-wrapper` and the C routing entries of `[env]` in the user-level Cargo config with toml_edit, keeping every other byte
 // vhco:about The file is parsed before anything is written; an unparsable file is refused. A write copies the old file to `<path>.rust-shared-cache.bak`, writes a scratch file beside it and renames it into place, so the config is either the old bytes or the new ones.
 // vhco:file readwrite `$CARGO_HOME/config.toml` (or legacy `config`), write `<path>.rust-shared-cache.bak` and `<path>.rust-shared-cache-<pid>.tmp`
 pub struct TomlCargoConfig {
@@ -83,6 +83,36 @@ impl TomlCargoConfig {
     }
 }
 
+/// Set `[section] key`, creating the section, or remove it and a section left empty.
+fn edit_key(
+    document: &mut toml_edit::DocumentMut,
+    section: &str,
+    key: &str,
+    value: Option<&str>,
+) -> Result<(), ConfigError> {
+    if value.is_some() && document.get(section).is_none() {
+        document.insert(section, toml_edit::Item::Table(toml_edit::Table::new()));
+    }
+    let Some(item) = document.get_mut(section) else {
+        return Ok(());
+    };
+    let table = item
+        .as_table_like_mut()
+        .ok_or_else(|| ConfigError::NotATable(format!("`{section}` is not a table")))?;
+    match value {
+        Some(value) => {
+            table.insert(key, toml_edit::value(value));
+        }
+        None => {
+            table.remove(key);
+            if table.is_empty() {
+                document.remove(section);
+            }
+        }
+    }
+    Ok(())
+}
+
 impl CargoConfig for TomlCargoConfig {
     fn path(&self) -> &Path {
         &self.path
@@ -106,36 +136,41 @@ impl CargoConfig for TomlCargoConfig {
         }
     }
 
-    fn write_wrapper(&self, value: Option<&str>) -> Result<(), ConfigError> {
+    fn read_c_route(&self) -> Result<CRoute, ConfigError> {
+        let Some(document) = self.document()? else {
+            return Ok(CRoute::default());
+        };
+        let Some(env) = document.get("env") else {
+            return Ok(CRoute::default());
+        };
+        let table = env
+            .as_table_like()
+            .ok_or_else(|| ConfigError::NotATable("`env` is not a table".to_string()))?;
+        // Cargo accepts `NAME = "value"` and `NAME = { value = "value", … }`.
+        let entry = |name: &str| match table.get(name) {
+            None => Ok(None),
+            Some(item) => item
+                .as_str()
+                .or_else(|| item.as_table_like()?.get("value")?.as_str())
+                .map(|value| Some(value.to_string()))
+                .ok_or_else(|| ConfigError::Unparsable(format!("env.{name} is not a string"))),
+        };
+        Ok(CRoute {
+            host_cc: entry("HOST_CC")?,
+            host_cxx: entry("HOST_CXX")?,
+            enabled: entry("RUST_CACHE_C")?,
+        })
+    }
+
+    fn apply(&self, edit: &ConfigEdit) -> Result<(), ConfigError> {
         let existing = self.document()?;
         let existed = existing.is_some();
         let mut document = existing.unwrap_or_default();
-        match value {
-            Some(value) => {
-                if document.get("build").is_none() {
-                    document.insert("build", toml_edit::Item::Table(toml_edit::Table::new()));
-                }
-                let table = document
-                    .get_mut("build")
-                    .and_then(|item| item.as_table_like_mut())
-                    .ok_or_else(|| ConfigError::NotATable("`build` is not a table".to_string()))?;
-                table.insert(KEY, toml_edit::value(value));
-            }
-            None => {
-                let now_empty = match document
-                    .get_mut("build")
-                    .and_then(|item| item.as_table_like_mut())
-                {
-                    Some(table) => {
-                        table.remove(KEY);
-                        table.is_empty()
-                    }
-                    None => false,
-                };
-                if now_empty {
-                    document.remove("build");
-                }
-            }
+        if let Some(wrapper) = &edit.wrapper {
+            edit_key(&mut document, "build", KEY, wrapper.as_deref())?;
+        }
+        for (name, value) in &edit.env {
+            edit_key(&mut document, "env", name, value.as_deref())?;
         }
 
         let mut mode = 0o644;

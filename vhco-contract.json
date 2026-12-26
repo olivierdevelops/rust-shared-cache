@@ -247,6 +247,10 @@
         {
           "name": "platform",
           "type": "String"
+        },
+        {
+          "name": "c_route",
+          "type": "CRouteStatus"
         }
       ]
     },
@@ -2002,6 +2006,54 @@
           "type": "Vec<String>"
         }
       ]
+    },
+    {
+      "name": "CRoute",
+      "fields": [
+        {
+          "name": "host_cc",
+          "type": "Option<String>"
+        },
+        {
+          "name": "host_cxx",
+          "type": "Option<String>"
+        },
+        {
+          "name": "enabled",
+          "type": "Option<String>"
+        }
+      ]
+    },
+    {
+      "name": "CRouteDecision",
+      "fields": [
+        {
+          "name": "decision",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "name": "ConfigEdit",
+      "fields": [
+        {
+          "name": "wrapper",
+          "type": "Option<Option<String>>"
+        },
+        {
+          "name": "env",
+          "type": "Vec<(String,Option<String>)>"
+        }
+      ]
+    },
+    {
+      "name": "CRouteStatus",
+      "fields": [
+        {
+          "name": "status",
+          "type": "String"
+        }
+      ]
     }
   ],
   "definition": {
@@ -2542,7 +2594,7 @@
               },
               {
                 "id": "fold-environment-name-and-value",
-                "todo": "fold each variable the compilation read, in recorded order, hashing the NAME and the VALUE. Folding only names would leave MY_SETTING=alpha and =beta sharing a key while producing different artifact bytes \u2014 measured, and exactly the defect this closes"
+                "todo": "fold each variable the compilation read, in recorded order, hashing the NAME and the VALUE. Folding only names would leave MY_SETTING=alpha and =beta sharing a key while producing different artifact bytes — measured, and exactly the defect this closes"
               },
               {
                 "id": "distinguish-unset-from-empty",
@@ -2592,7 +2644,7 @@
               },
               {
                 "id": "render-environment-records",
-                "todo": "emit one '# env-dep:NAME=VALUE' line per variable the compilation read, sorted by name, so Cargo rebuilds when a value changes \u2014 the record v0.3.7 omitted (F-01)"
+                "todo": "emit one '# env-dep:NAME=VALUE' line per variable the compilation read, sorted by name, so Cargo rebuilds when a value changes — the record v0.3.7 omitted (F-01)"
               },
               {
                 "id": "distinguish-unset-from-empty",
@@ -2653,7 +2705,7 @@
               },
               {
                 "id": "every-alternative-must-be-missing",
-                "todo": "probe candidates in sorted order; anything present (file, directory, symlink, even dangling) or uninspectable refuses with that candidate. Only when every alternative is provably missing is the closure reusable \u2014 this is the transition rustc rejects with E0761 that a remembered closure cannot see (F-03)"
+                "todo": "probe candidates in sorted order; anything present (file, directory, symlink, even dangling) or uninspectable refuses with that candidate. Only when every alternative is provably missing is the closure reusable — this is the transition rustc rejects with E0761 that a remembered closure cannot see (F-03)"
               }
             ]
           },
@@ -3449,6 +3501,36 @@
                 "line": 47
               }
             ]
+          },
+          {
+            "name": "choose_c_compiler",
+            "label": "Choose the compiler a stand-in runs",
+            "in": [
+              {
+                "name": "value",
+                "type": "Option<String>"
+              },
+              {
+                "name": "is_program",
+                "type": "bool"
+              },
+              {
+                "name": "default",
+                "type": "String"
+              }
+            ],
+            "out": "Vec<String>",
+            "needs": [],
+            "todos": [
+              {
+                "id": "users-compiler-first",
+                "todo": "CC (or CXX) as the user set it is the compiler to run, split at whitespace as the cc crate does unless the whole value is an existing file; unset or blank means the default"
+              },
+              {
+                "id": "never-run-itself",
+                "todo": "a package such as jemalloc passes the stand-in on as CC; leading words that name this tool's programs are dropped, so a stand-in can never start itself"
+              }
+            ]
           }
         ]
       },
@@ -3902,7 +3984,7 @@
               },
               {
                 "id": "dedupe-across-projects",
-                "todo": "union the content fingerprints of every project and sum each distinct hash once, so a crate compiled identically in five projects counts once \u2014 this cross-project figure IS experiment E4's headline number and the gate on milestones 3 and 4"
+                "todo": "union the content fingerprints of every project and sum each distinct hash once, so a crate compiled identically in five projects counts once — this cross-project figure IS experiment E4's headline number and the gate on milestones 3 and 4"
               }
             ]
           }
@@ -4079,7 +4161,7 @@
       {
         "name": "setup",
         "label": "Turn the cache on and off",
-        "about": "Decide what enable and disable do to build.rustc-wrapper in the user's Cargo config, never touching another program's setting (PROP-2026-0009).",
+        "about": "Decide what enable and disable do to build.rustc-wrapper and to the C routing entries of [env] in the user's Cargo config, never touching another program's setting (PROP-2026-0009, PROP-2026-0022).",
         "use_cases": [
           {
             "name": "plan_enable",
@@ -4130,6 +4212,66 @@
               {
                 "id": "remove-only-own-value",
                 "todo": "disable removes the key only when it names this tool's wrapper; any other value is someone else's setting and is left unchanged with an error"
+              }
+            ]
+          },
+          {
+            "name": "plan_c_route",
+            "label": "Decide how enable routes C",
+            "in": [
+              {
+                "name": "current",
+                "type": "CRoute"
+              },
+              {
+                "name": "cc",
+                "type": "PathBuf"
+              },
+              {
+                "name": "cxx",
+                "type": "PathBuf"
+              },
+              {
+                "name": "wanted",
+                "type": "bool"
+              },
+              {
+                "name": "force",
+                "type": "bool"
+              }
+            ],
+            "out": "CRouteDecision",
+            "needs": [],
+            "todos": [
+              {
+                "id": "never-replace-a-foreign-entry",
+                "todo": "a HOST_CC, HOST_CXX or RUST_CACHE_C with another value is the user's choice; without --force the first one found is reported and nothing is written"
+              },
+              {
+                "id": "plain-enable-only-moves",
+                "todo": "without --c nothing is turned on; an entry that already names a stand-in of this tool in another directory is pointed at the current install, so an upgrade leaves no dead path"
+              },
+              {
+                "id": "write-only-what-differs",
+                "todo": "the decision lists exactly the entries to write, so a second run writes nothing and an entry of the user's next to ours is kept"
+              }
+            ]
+          },
+          {
+            "name": "plan_c_unroute",
+            "label": "Decide which C routing entries disable removes",
+            "in": [
+              {
+                "name": "current",
+                "type": "CRoute"
+              }
+            ],
+            "out": "Vec<String>",
+            "needs": [],
+            "todos": [
+              {
+                "id": "remove-only-own-entries",
+                "todo": "HOST_CC and HOST_CXX are removed only when they name this tool; RUST_CACHE_C only when it is 1 and one of those two is ours, because alone it is a setting the user made"
               }
             ]
           }
@@ -4233,6 +4375,8 @@
           "observe.hash_artifacts",
           "observe.record_observation",
           "observe.summarize_machine",
+          "setup.plan_c_route",
+          "setup.plan_c_unroute",
           "setup.plan_disable",
           "setup.plan_enable",
           "trim.plan_trim",
@@ -4266,7 +4410,8 @@
           "cache.match_c_variant",
           "cache.plan_c_variant",
           "invocation.c_direct_key",
-          "invocation.classify_c_invocation"
+          "invocation.classify_c_invocation",
+          "invocation.choose_c_compiler"
         ]
       }
     ],
@@ -4539,12 +4684,12 @@
         {
           "layer": "io.protocol",
           "ref": "DecideCacheability()",
-          "role": "The exact call for \u201cDecide whether to store a result\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Decide whether to store a result” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "cache.decide_cacheability",
-          "role": "The real work for \u201cDecide whether to store a result\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Decide whether to store a result” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -4594,12 +4739,12 @@
         {
           "layer": "io.protocol",
           "ref": "PlanMarks()",
-          "role": "The exact call for \u201cFind the entries a build script depends on\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Find the entries a build script depends on” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "cache.plan_marks",
-          "role": "The real work for \u201cFind the entries a build script depends on\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Find the entries a build script depends on” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -4661,12 +4806,12 @@
         {
           "layer": "io.protocol",
           "ref": "PlanRestore()",
-          "role": "The exact call for \u201cPlan how to restore a hit\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Plan how to restore a hit” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "cache.plan_restore",
-          "role": "The real work for \u201cPlan how to restore a hit\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Plan how to restore a hit” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -4720,12 +4865,12 @@
         {
           "layer": "io.protocol",
           "ref": "PlanStore()",
-          "role": "The exact call for \u201cPlan how to store outputs\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Plan how to store outputs” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "cache.plan_store",
-          "role": "The real work for \u201cPlan how to store outputs\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Plan how to store outputs” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -4759,7 +4904,7 @@
         {
           "layer": "feature.use_case",
           "ref": "cache.verify_hit",
-          "role": "The real work for \u201cVerify a hit against a real compile\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Verify a hit against a real compile” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -4914,7 +5059,7 @@
         {
           "layer": "io.protocol",
           "ref": "DiagnoseCache()",
-          "role": "The exact call for \u201cDiagnose the cache\u201d."
+          "role": "The exact call for “Diagnose the cache”."
         },
         {
           "layer": "feature.use_case",
@@ -4970,7 +5115,7 @@
         {
           "layer": "io.protocol",
           "ref": "MarkReachable()",
-          "role": "The exact call for \u201cMark reachable entries\u201d."
+          "role": "The exact call for “Mark reachable entries”."
         },
         {
           "layer": "feature.use_case",
@@ -5046,7 +5191,7 @@
         {
           "layer": "io.protocol",
           "ref": "PlanEviction()",
-          "role": "The exact call for \u201cPlan an eviction\u201d."
+          "role": "The exact call for “Plan an eviction”."
         },
         {
           "layer": "feature.use_case",
@@ -5196,12 +5341,12 @@
         {
           "layer": "io.protocol",
           "ref": "ComputeKey()",
-          "role": "The exact call for \u201cCompute the build key\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Compute the build key” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "invocation.compute_key",
-          "role": "The real work for \u201cCompute the build key\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Compute the build key” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -5453,7 +5598,7 @@
         {
           "layer": "feature.use_case",
           "ref": "materialize.materialize_file",
-          "role": "Tries the chosen strategy and degrades hardlink \u2192 reflink \u2192 copy on failure."
+          "role": "Tries the chosen strategy and degrades hardlink → reflink → copy on failure."
         },
         {
           "layer": "port",
@@ -5492,9 +5637,9 @@
       "handling": [
         {
           "layer": "Totals",
-          "ref": "are over physical files only \u2014 this is the honest denominator.",
+          "ref": "are over physical files only — this is the honest denominator.",
           "role": "",
-          "lane": "are over physical files only \u2014 this is the honest denominator"
+          "lane": "are over physical files only — this is the honest denominator"
         }
       ]
     },
@@ -5580,12 +5725,12 @@
         {
           "layer": "io.protocol",
           "ref": "HashArtifacts()",
-          "role": "The exact call for \u201cContent-hash each artifact\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Content-hash each artifact” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "observe.hash_artifacts",
-          "role": "The real work for \u201cContent-hash each artifact\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Content-hash each artifact” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "port",
@@ -5644,12 +5789,12 @@
         {
           "layer": "io.protocol",
           "ref": "RecordObservation()",
-          "role": "The exact call for \u201cRecord an observation\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Record an observation” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "observe.record_observation",
-          "role": "The real work for \u201cRecord an observation\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Record an observation” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "port",
@@ -5702,12 +5847,12 @@
         {
           "layer": "io.protocol",
           "ref": "SummarizeMachine()",
-          "role": "The exact call for \u201cSummarize machine-wide duplication\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Summarize machine-wide duplication” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "observe.summarize_machine",
-          "role": "The real work for \u201cSummarize machine-wide duplication\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Summarize machine-wide duplication” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "port",
@@ -5819,12 +5964,12 @@
         {
           "layer": "io.protocol",
           "ref": "CheckIntegrity()",
-          "role": "The exact call for \u201cCheck a cache entry against its recorded digests\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Check a cache entry against its recorded digests” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "cache.check_integrity",
-          "role": "The real work for \u201cCheck a cache entry against its recorded digests\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Check a cache entry against its recorded digests” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -5871,12 +6016,12 @@
         {
           "layer": "io.protocol",
           "ref": "ResolvePolicy()",
-          "role": "The exact call for \u201cResolve the effective cache policy\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Resolve the effective cache policy” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "cache.resolve_policy",
-          "role": "The real work for \u201cResolve the effective cache policy\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Resolve the effective cache policy” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -5923,12 +6068,12 @@
         {
           "layer": "io.protocol",
           "ref": "PlanRemap()",
-          "role": "The exact call for \u201cDecide whether to remap the target directory\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Decide whether to remap the target directory” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "invocation.plan_remap",
-          "role": "The real work for \u201cDecide whether to remap the target directory\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Decide whether to remap the target directory” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -5982,12 +6127,12 @@
         {
           "layer": "io.protocol",
           "ref": "RenderDepInfo()",
-          "role": "The exact call for \u201cRender this project's dep-info for a restored hit\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Render this project's dep-info for a restored hit” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "closure.render_dep_info",
-          "role": "The real work for \u201cRender this project's dep-info for a restored hit\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Render this project's dep-info for a restored hit” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -6036,12 +6181,12 @@
         {
           "layer": "io.protocol",
           "ref": "GuardModuleLayout()",
-          "role": "The exact call for \u201cProve no alternative module file exists\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Prove no alternative module file exists” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "closure.guard_module_layout",
-          "role": "The real work for \u201cProve no alternative module file exists\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Prove no alternative module file exists” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "port",
@@ -6092,12 +6237,12 @@
         {
           "layer": "io.protocol",
           "ref": "SummarizeReuse()",
-          "role": "The exact call for \u201cSummarize what the cache has served\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Summarize what the cache has served” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "explain.summarize_reuse",
-          "role": "The real work for \u201cSummarize what the cache has served\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Summarize what the cache has served” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -6237,12 +6382,12 @@
         {
           "layer": "io.protocol",
           "ref": "RedactClosure()",
-          "role": "The exact call for \u201cKeep only variable names in a saved closure\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Keep only variable names in a saved closure” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "closure.redact_closure",
-          "role": "The real work for \u201cKeep only variable names in a saved closure\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Keep only variable names in a saved closure” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -6322,12 +6467,12 @@
         {
           "layer": "io.protocol",
           "ref": "ResolveClosure()",
-          "role": "The exact call for \u201cResolve anchored members against this project's target\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Resolve anchored members against this project's target” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "closure.resolve_closure",
-          "role": "The real work for \u201cResolve anchored members against this project's target\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Resolve anchored members against this project's target” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -6377,12 +6522,12 @@
         {
           "layer": "io.protocol",
           "ref": "CompareVariants()",
-          "role": "The exact call for \u201cExplain the variants of one crate, per package version\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Explain the variants of one crate, per package version” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "explain.compare_variants",
-          "role": "The real work for \u201cExplain the variants of one crate, per package version\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Explain the variants of one crate, per package version” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -6432,12 +6577,12 @@
         {
           "layer": "io.protocol",
           "ref": "PlanAlignment()",
-          "role": "The exact call for \u201cRank what to unify and trace root causes\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Rank what to unify and trace root causes” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "explain.plan_alignment",
-          "role": "The real work for \u201cRank what to unify and trace root causes\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Rank what to unify and trace root causes” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -6802,12 +6947,12 @@
         {
           "layer": "io.protocol",
           "ref": "CDirectKey()",
-          "role": "The exact call for \u201cCompute a C compile's direct key\u201d \u2014 so several actions sharing one surface never get mixed up."
+          "role": "The exact call for “Compute a C compile's direct key” — so several actions sharing one surface never get mixed up."
         },
         {
           "layer": "feature.use_case",
           "ref": "invocation.c_direct_key",
-          "role": "The real work for \u201cCompute a C compile's direct key\u201d happens here \u2014 it takes what it needs, does its job, and hands back a result."
+          "role": "The real work for “Compute a C compile's direct key” happens here — it takes what it needs, does its job, and hands back a result."
         },
         {
           "layer": "respond",
@@ -6852,6 +6997,138 @@
           "ref": "output is taken out of the keyed arguments: the same compile writes to another path in another target directory.",
           "role": "",
           "lane": "output is taken out of the keyed arguments: the same compile writes to another path in another target directory"
+        }
+      ]
+    },
+    {
+      "action": "setup.plan_c_route",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache enable --c"
+        }
+      ],
+      "input": [
+        {
+          "name": "current",
+          "type": "CRoute"
+        },
+        {
+          "name": "cc",
+          "type": "PathBuf"
+        },
+        {
+          "name": "cxx",
+          "type": "PathBuf"
+        },
+        {
+          "name": "wanted",
+          "type": "bool"
+        },
+        {
+          "name": "force",
+          "type": "bool"
+        }
+      ],
+      "output": "CRouteDecision",
+      "handling": [
+        {
+          "layer": "same",
+          "ref": "",
+          "role": "the entry already holds the value => nothing to write for it"
+        },
+        {
+          "layer": "moved",
+          "ref": "",
+          "role": "an entry of ours naming another install => write it, with or without --c"
+        },
+        {
+          "layer": "absent",
+          "ref": "",
+          "role": "--c and no entry => write it"
+        },
+        {
+          "layer": "ours-by-hand",
+          "ref": "",
+          "role": "an entry the user routed to this tool by hand => write it"
+        }
+      ]
+    },
+    {
+      "action": "setup.plan_c_unroute",
+      "surfaces": [
+        "cli"
+      ],
+      "triggers": [
+        {
+          "surface": "cli",
+          "invocation": "cargo shared-cache disable --c"
+        }
+      ],
+      "input": [
+        {
+          "name": "current",
+          "type": "CRoute"
+        }
+      ],
+      "output": "Vec<String>",
+      "handling": [
+        {
+          "layer": "compilers",
+          "ref": "",
+          "role": "each compiler entry that names this tool => removed"
+        },
+        {
+          "layer": "switch",
+          "ref": "",
+          "role": "RUST_CACHE_C = \"1\" next to one of them => removed with it"
+        }
+      ]
+    },
+    {
+      "action": "invocation.choose_c_compiler",
+      "surfaces": [
+        "wrapper"
+      ],
+      "triggers": [
+        {
+          "surface": "wrapper",
+          "invocation": "cargo build after cargo shared-cache enable --c (cc starts rust-cache-cc)"
+        }
+      ],
+      "input": [
+        {
+          "name": "value",
+          "type": "Option<String>"
+        },
+        {
+          "name": "is_program",
+          "type": "bool"
+        },
+        {
+          "name": "default",
+          "type": "String"
+        }
+      ],
+      "output": "Vec<String>",
+      "handling": [
+        {
+          "layer": "split",
+          "ref": "",
+          "role": "an existing file is one word, anything else is split at whitespace"
+        },
+        {
+          "layer": "drop-own",
+          "ref": "",
+          "role": "leading words naming this tool's programs => dropped"
+        },
+        {
+          "layer": "default",
+          "ref": "",
+          "role": "nothing left => the default compiler"
         }
       ]
     }

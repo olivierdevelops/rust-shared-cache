@@ -72,9 +72,16 @@ pub enum Command {
         /// Replace a build.rustc-wrapper that names another program.
         #[arg(long)]
         force: bool,
+        /// Also cache the C and C++ that build scripts compile: route it to this tool in [env].
+        #[arg(long)]
+        c: bool,
     },
-    /// Turn the cache off: remove this tool's build.rustc-wrapper from the user Cargo config.
-    Disable,
+    /// Turn the cache off: remove this tool's settings from the user Cargo config.
+    Disable {
+        /// Remove only the C routing; Rust crates stay cached.
+        #[arg(long)]
+        c: bool,
+    },
     /// Explain why a crate is stored in more than one variant.
     Why {
         /// Crate name as rustc names it (`-` is read as `_`).
@@ -99,8 +106,8 @@ pub enum Command {
 }
 
 pub use report_render::{
-    human_bytes, insert_line_after, parse_size, render_access_times, render_align,
-    render_closure_deletion, render_disable, render_doctor, render_enable, render_gc,
-    render_machine_summary, render_report, render_reuse_summary, render_scrub, render_trim,
-    render_trim_status, render_why, trim_target_report,
+    human_bytes, insert_line_after, parse_size, render_access_times, render_align, render_c_routed,
+    render_c_unrouted, render_closure_deletion, render_disable, render_doctor, render_enable,
+    render_gc, render_machine_summary, render_report, render_reuse_summary, render_scrub,
+    render_trim, render_trim_status, render_why, trim_target_report,
 };

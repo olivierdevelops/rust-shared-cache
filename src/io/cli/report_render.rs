@@ -216,7 +216,7 @@ pub fn render_gc(report: &GcReport) -> String {
 }
 
 pub fn render_doctor(report: &DoctorReport) -> String {
-    use crate::domain::{AutoGcStatus, WrapperStatus};
+    use crate::domain::{AutoGcStatus, CRouteStatus, WrapperStatus};
     let mut out = String::new();
     // PROP-2026-0009 CMD-04: what a bug report from another machine needs first.
     out.push_str(&format!(
@@ -238,6 +238,16 @@ pub fn render_doctor(report: &DoctorReport) -> String {
         ),
     };
     out.push_str(&format!("wrapper             {wrapper}\n"));
+    let c_route = match &report.c_route {
+        CRouteStatus::OnInFile { path } => format!("on (HOST_CC in {})", path.display()),
+        CRouteStatus::OnByEnv { variable } => format!("on ({variable} in this shell)"),
+        CRouteStatus::Off => "off".to_string(),
+        CRouteStatus::NotRouted => {
+            "not routed (RUST_CACHE_C is set; run: cargo shared-cache enable --c)".to_string()
+        }
+        CRouteStatus::RoutedButOff => "routed, but RUST_CACHE_C is off".to_string(),
+    };
+    out.push_str(&format!("C caching           {c_route}\n"));
     let limits = |max_bytes: u64, days: i64| {
         let size = if max_bytes == 0 {
             "no size limit".to_string()
@@ -595,6 +605,40 @@ pub fn render_enable(decision: &crate::domain::EnableDecision, path: &std::path:
         ),
         EnableDecision::AlreadyEnabled => format!("already enabled in {}\n", path.display()),
         EnableDecision::Conflict { .. } => String::new(),
+    }
+}
+
+/// `enable`'s stdout with the C routing (PROP-2026-0022 CMD-01): `text` is `render_enable`'s, and
+/// the undo line stays last. `written` is false when `--c` found nothing to change.
+pub fn render_c_routed(text: &str, written: bool, path: &std::path::Path) -> String {
+    let undo = "undo with: cargo shared-cache disable\n";
+    if !written {
+        let line = format!("C caching already enabled in {}\n", path.display());
+        return match text.strip_suffix(undo) {
+            Some(head) => format!("{head}{line}{undo}"),
+            None => format!("{text}{line}"),
+        };
+    }
+    format!(
+        "{}enabled: C caching, with env.HOST_CC, env.HOST_CXX and env.RUST_CACHE_C in the same file\n{undo}",
+        text.strip_suffix(undo).unwrap_or(text)
+    )
+}
+
+/// `disable`'s C line (PROP-2026-0022 CMD-02). `keys` is what was removed.
+pub fn render_c_unrouted(keys: &[String], path: &std::path::Path) -> String {
+    let names: Vec<String> = keys.iter().map(|key| format!("env.{key}")).collect();
+    match names.split_last() {
+        None => format!("C caching not enabled in {}\n", path.display()),
+        Some((last, [])) => format!(
+            "disabled: C caching; removed {last} from {}\n",
+            path.display()
+        ),
+        Some((last, head)) => format!(
+            "disabled: C caching; removed {} and {last} from {}\n",
+            head.join(", "),
+            path.display()
+        ),
     }
 }
 

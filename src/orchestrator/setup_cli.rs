@@ -6,7 +6,7 @@ use crate::infra::{
 use crate::io::cli::{render_machine_summary, render_report, Cli, Command};
 use std::path::{Path, PathBuf};
 
-// vhco:surface cli kind cli calls cache.resolve_policy, observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, invocation.plan_remap, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment, explain.summarize_reuse, setup.plan_enable, setup.plan_disable, trim.plan_trim, trim.select_trim_targets
+// vhco:surface cli kind cli calls cache.resolve_policy, observe.collect_artifacts, observe.hash_artifacts, observe.analyze_duplication, observe.record_observation, observe.summarize_machine, gc.mark_reachable, gc.plan_eviction, invocation.plan_remap, doctor.diagnose_cache, explain.compare_variants, explain.plan_alignment, explain.summarize_reuse, setup.plan_enable, setup.plan_disable, setup.plan_c_route, setup.plan_c_unroute, trim.plan_trim, trim.select_trim_targets
 // vhco:about The Cargo subcommand. Composition happens here and only here: adapters are built and passed into the pure use cases as ports.
 
 // vhco:trigger cli observe/collect_artifacts = cargo shared-cache observe
@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 // vhco:trigger cli gc/plan_eviction = cargo shared-cache gc --max-size 20GB
 // vhco:trigger cli setup/plan_enable = cargo shared-cache enable
 // vhco:trigger cli setup/plan_disable = cargo shared-cache disable
+// vhco:trigger cli setup/plan_c_route = cargo shared-cache enable --c
+// vhco:trigger cli setup/plan_c_unroute = cargo shared-cache disable --c
 // vhco:trigger cli doctor/diagnose_cache = cargo shared-cache doctor
 // vhco:trigger cli explain/compare_variants = cargo shared-cache why serde
 // vhco:trigger cli explain/plan_alignment = cargo shared-cache align
@@ -50,8 +52,8 @@ pub fn run(cli: Cli) -> Result<i32, ObserveError> {
             older_than_days,
             auto,
         } => run_gc(dry_run, max_size.as_deref(), older_than_days, auto),
-        Command::Enable { force } => Ok(run_enable(force)),
-        Command::Disable => Ok(run_disable()),
+        Command::Enable { force, c } => Ok(run_enable(force, c)),
+        Command::Disable { c } => Ok(run_disable(c)),
         Command::Why {
             crate_name,
             json,
@@ -517,8 +519,8 @@ fn installed_wrapper() -> Option<PathBuf> {
 }
 
 /// IO-01 precedence note: Cargo lets these override the config file.
-fn warn_env_overrides() {
-    for name in ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
+fn warn_env_overrides(names: &[&str]) {
+    for name in names {
         if let Some(value) = std::env::var_os(name).filter(|v| !v.is_empty()) {
             eprintln!(
                 "warning: {name} is set in this shell ({}) and overrides the config file",
@@ -543,21 +545,69 @@ fn config_error(path: &Path, error: &crate::domain::ConfigError, verb: &str) -> 
     1
 }
 
-/// `enable` (PROP-2026-0009 CMD-01).
-fn run_enable(force: bool) -> i32 {
-    use crate::domain::EnableDecision;
-    use crate::features::setup::{plan_enable, CargoConfig};
-    warn_env_overrides();
+/// The stand-in compilers next to this program, or the error `enable --c` prints
+/// (PROP-2026-0022 CMD-01).
+fn installed_stand_ins() -> Result<(PathBuf, PathBuf), String> {
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    let find = |name: &str| {
+        let path = dir.join(crate::infra::platform::executable_name(name));
+        std::fs::metadata(&path)
+            .is_ok_and(|metadata| crate::infra::platform::is_executable(&metadata))
+            .then_some(path)
+            .ok_or_else(|| {
+                format!(
+                    "{name} not found next to {}; reinstall rust-shared-cache",
+                    dir.display()
+                )
+            })
+    };
+    let pair = (
+        find(crate::domain::C_STAND_IN)?,
+        find(crate::domain::CXX_STAND_IN)?,
+    );
+    // The cc crate splits a compiler command at spaces.
+    if dir.to_string_lossy().contains(char::is_whitespace) {
+        return Err(format!(
+            "C caching needs an install path without spaces: {}",
+            dir.display()
+        ));
+    }
+    Ok(pair)
+}
+
+/// `enable` (PROP-2026-0009 CMD-01), with `--c` (PROP-2026-0022 CMD-01).
+fn run_enable(force: bool, c: bool) -> i32 {
+    use crate::domain::{CRouteDecision, ConfigEdit, EnableDecision};
+    use crate::features::setup::{plan_c_route, plan_enable, CargoConfig};
+    let fail = |message: String| {
+        eprintln!("error: {message}");
+        1
+    };
+    if c && cfg!(windows) {
+        return fail("C caching is not supported on Windows".to_string());
+    }
+    warn_env_overrides(&["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"]);
+    if c {
+        warn_env_overrides(&["HOST_CC", "HOST_CXX"]);
+    }
     let Some(wrapper) = installed_wrapper() else {
         let dir = std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(Path::to_path_buf))
             .unwrap_or_default();
-        eprintln!(
-            "error: rust-cache-rustc not found next to {}; install both binaries with `cargo install rust-shared-cache`",
+        return fail(format!(
+            "rust-cache-rustc not found next to {}; install both binaries with `cargo install rust-shared-cache`",
             dir.display()
-        );
-        return 1;
+        ));
+    };
+    // Without --c the stand-ins matter only for an entry to move, so their absence is no error.
+    let stand_ins = match installed_stand_ins() {
+        Ok(pair) => Some(pair),
+        Err(message) if c => return fail(message),
+        Err(_) => None,
     };
     let config = crate::infra::TomlCargoConfig::locate();
     let current = match config.read() {
@@ -565,58 +615,151 @@ fn run_enable(force: bool) -> i32 {
         Err(error) => return config_error(config.path(), &error, "read"),
     };
     let decision = plan_enable(current.as_deref(), &wrapper, force);
+    let mut edit = ConfigEdit::default();
     match &decision {
         EnableDecision::Conflict { previous } => {
-            eprintln!(
-                "error: build.rustc-wrapper is already set to \"{previous}\" in {}; rerun with --force to replace it",
+            return fail(format!(
+                "build.rustc-wrapper is already set to \"{previous}\" in {}; rerun with --force to replace it",
                 config.path().display()
-            );
-            return 1;
+            ));
         }
         EnableDecision::Set { wrapper } | EnableDecision::Replace { wrapper, .. } => {
-            if let Err(error) = config.write_wrapper(Some(wrapper)) {
-                return config_error(config.path(), &error, "write");
-            }
+            edit.wrapper = Some(Some(wrapper.clone()));
         }
         EnableDecision::AlreadyEnabled => {}
     }
-    print!(
-        "{}",
-        crate::io::cli::render_enable(&decision, config.path())
-    );
+    if let Some((cc, cxx)) = &stand_ins {
+        let route = match config.read_c_route() {
+            Ok(route) => route,
+            // Plain `enable` does not depend on `[env]`.
+            Err(_) if !c => crate::domain::CRoute::default(),
+            Err(error) => return config_error(config.path(), &error, "read"),
+        };
+        match plan_c_route(&route, cc, cxx, c, force) {
+            CRouteDecision::Unchanged => {}
+            CRouteDecision::Set { entries } => {
+                edit.env = entries.into_iter().map(|(k, v)| (k, Some(v))).collect();
+            }
+            CRouteDecision::Conflict { key, previous } => {
+                return fail(format!(
+                    "env.{key} is already set to \"{previous}\" in {}; rerun with --force to replace it",
+                    config.path().display()
+                ));
+            }
+        }
+    }
+    if !edit.is_empty() {
+        if let Err(error) = config.apply(&edit) {
+            return config_error(config.path(), &error, "write");
+        }
+    }
+    let text = crate::io::cli::render_enable(&decision, config.path());
+    let routed = !edit.env.is_empty();
+    if c || routed {
+        print!(
+            "{}",
+            crate::io::cli::render_c_routed(&text, routed, config.path())
+        );
+    } else {
+        print!("{text}");
+    }
     0
 }
 
-/// `disable` (PROP-2026-0009 CMD-02).
-fn run_disable() -> i32 {
-    use crate::domain::DisableDecision;
-    use crate::features::setup::{plan_disable, CargoConfig};
-    warn_env_overrides();
+/// `disable` (PROP-2026-0009 CMD-02); with `--c` only the C routing (PROP-2026-0022 CMD-02).
+fn run_disable(only_c: bool) -> i32 {
+    use crate::domain::{ConfigEdit, DisableDecision};
+    use crate::features::setup::{plan_c_unroute, plan_disable, CargoConfig};
+    warn_env_overrides(&["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"]);
     let config = crate::infra::TomlCargoConfig::locate();
     let current = match config.read() {
         Ok(current) => current,
         Err(error) => return config_error(config.path(), &error, "read"),
     };
     let decision = plan_disable(current.as_deref());
-    match &decision {
-        DisableDecision::Foreign { value } => {
-            eprintln!(
-                "error: build.rustc-wrapper is \"{value}\", not rust-shared-cache; left unchanged"
-            );
-            return 1;
-        }
-        DisableDecision::Remove => {
-            if let Err(error) = config.write_wrapper(None) {
-                return config_error(config.path(), &error, "write");
+    let mut edit = ConfigEdit::default();
+    if !only_c {
+        match &decision {
+            DisableDecision::Foreign { value } => {
+                eprintln!(
+                    "error: build.rustc-wrapper is \"{value}\", not rust-shared-cache; left unchanged"
+                );
+                return 1;
             }
+            DisableDecision::Remove => edit.wrapper = Some(None),
+            DisableDecision::NotEnabled => {}
         }
-        DisableDecision::NotEnabled => {}
     }
-    print!(
-        "{}",
-        crate::io::cli::render_disable(&decision, config.path(), &BundleStoreFs::default_root())
-    );
+    let keys = match config.read_c_route() {
+        Ok(route) => plan_c_unroute(&route),
+        Err(error) => return config_error(config.path(), &error, "read"),
+    };
+    edit.env = keys.iter().map(|key| (key.clone(), None)).collect();
+    if !edit.is_empty() {
+        if let Err(error) = config.apply(&edit) {
+            return config_error(config.path(), &error, "write");
+        }
+    }
+    if !only_c {
+        print!(
+            "{}",
+            crate::io::cli::render_disable(
+                &decision,
+                config.path(),
+                &BundleStoreFs::default_root()
+            )
+        );
+    }
+    if only_c || !keys.is_empty() {
+        print!(
+            "{}",
+            crate::io::cli::render_c_unrouted(&keys, config.path())
+        );
+    }
     0
+}
+
+/// `doctor`'s C caching line, and the stand-ins the config names that do not exist
+/// (PROP-2026-0022 CMD-03). As for the cc crate, a HOST_CC in the shell wins over the file, and
+/// both win over CC.
+fn c_route_status() -> (crate::domain::CRouteStatus, Vec<String>) {
+    use crate::domain::{is_own_program, is_stand_in, CRouteStatus};
+    use crate::features::setup::CargoConfig;
+    let shell = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    let config = crate::infra::TomlCargoConfig::locate();
+    let file = config.read_c_route().unwrap_or_default();
+    let enabled = std::env::var("RUST_CACHE_C")
+        .ok()
+        .or(file.enabled)
+        .is_some_and(|value| !value.is_empty() && value != "0");
+    let missing = [&file.host_cc, &file.host_cxx]
+        .into_iter()
+        .flatten()
+        .filter(|command| is_stand_in(command))
+        .filter(|command| Path::new(command).is_absolute() && !Path::new(command).is_file())
+        .map(|command| format!("{command} does not exist; run: cargo shared-cache enable --c"))
+        .collect();
+    let by_env = |variable: &str| CRouteStatus::OnByEnv {
+        variable: variable.to_string(),
+    };
+    let route = if let Some(value) = shell("HOST_CC") {
+        is_own_program(&value).then(|| by_env("HOST_CC"))
+    } else if let Some(value) = file.host_cc {
+        is_own_program(&value).then(|| CRouteStatus::OnInFile {
+            path: config.path().to_path_buf(),
+        })
+    } else {
+        shell("CC")
+            .filter(|value| is_own_program(value))
+            .map(|_| by_env("CC"))
+    };
+    let status = match (route, enabled) {
+        (Some(status), true) => status,
+        (Some(_), false) => CRouteStatus::RoutedButOff,
+        (None, true) => CRouteStatus::NotRouted,
+        (None, false) => CRouteStatus::Off,
+    };
+    (status, missing)
 }
 
 /// `doctor`'s wrapper line: the environment wins over the file, as in Cargo.
@@ -700,6 +843,16 @@ fn run_doctor() {
     let capabilities = FsCapabilityProbe.capabilities(&root, &target);
     let strategy = choose_strategy(&capabilities, crate::domain::Strategy::Auto);
     let entries = FsEntryStore::new(root.clone()).entries();
+    let mut diagnosis = diagnose_cache(
+        &root,
+        &capabilities,
+        strategy,
+        &entries,
+        &crate::features::cache::resolve_policy(&super::setup_wrapper::policy_overrides()),
+        &doctor_remap_plan(),
+    );
+    let (c_route, missing) = c_route_status();
+    diagnosis.warnings.extend(missing);
     let doctor = crate::io::cli::render_doctor(&crate::domain::DoctorReport {
         // Counted only, never rewritten, by doctor (PROP-2026-0008 C-03).
         closures: crate::features::closure::ClosureScrubber::scrub(
@@ -711,14 +864,8 @@ fn run_doctor() {
         auto_gc: auto_gc_status(),
         platform: crate::infra::platform::description(),
         disabled: std::env::var_os("RUST_CACHE_DISABLE").is_some(),
-        ..diagnose_cache(
-            &root,
-            &capabilities,
-            strategy,
-            &entries,
-            &crate::features::cache::resolve_policy(&super::setup_wrapper::policy_overrides()),
-            &doctor_remap_plan(),
-        )
+        c_route,
+        ..diagnosis
     });
     // The trim line goes right after the auto gc line (PROP-2026-0016 CMD-03).
     // PROP-2026-0018 C-05: whether trim can see use, for the filesystem of this

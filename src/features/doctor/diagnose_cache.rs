@@ -74,5 +74,6 @@ pub fn diagnose_cache(
         auto_gc: crate::domain::AutoGcStatus::default(),
         disabled: false,
         platform: String::new(),
+        c_route: crate::domain::CRouteStatus::default(),
     }
 }

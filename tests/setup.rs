@@ -51,6 +51,9 @@ fn run(cargo_home: &Path, args: &[&str], env: &[(&str, &str)]) -> Run {
         .env("XDG_CACHE_HOME", cargo_home.join("xdg-cache"))
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER");
+    for name in ["CC", "CXX", "HOST_CC", "HOST_CXX", "RUST_CACHE_C"] {
+        command.env_remove(name);
+    }
     for (key, value) in env {
         command.env(key, value);
     }
@@ -292,4 +295,257 @@ fn environment_override_is_reported() {
         result.stderr,
         "warning: RUSTC_WRAPPER is set in this shell (sccache) and overrides the config file\n"
     );
+}
+
+// ---- PROP-2026-0022 T-01: `enable --c`, `disable --c` ----
+
+#[cfg(unix)]
+mod c_routing {
+    use super::*;
+
+    fn stand_in(name: &str) -> String {
+        bin_dir().join(name).to_string_lossy().to_string()
+    }
+
+    fn read(home: &Path) -> String {
+        std::fs::read_to_string(config(home)).unwrap()
+    }
+
+    fn env_table() -> String {
+        format!(
+            "[env]\nHOST_CC = \"{}\"\nHOST_CXX = \"{}\"\nRUST_CACHE_C = \"1\"\n",
+            stand_in("rust-cache-cc"),
+            stand_in("rust-cache-cxx")
+        )
+    }
+
+    // vhco:test setup.plan_c_route -- enable --c writes the wrapper and the three entries in one write with one backup, and a second run writes nothing
+    #[test]
+    fn enable_c_writes_everything_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        std::fs::write(config(home), EXISTING).unwrap();
+        let first = run(home, &["enable", "--c"], &[]);
+        assert_eq!(first.code, 0, "{}", first.stderr);
+        assert_eq!(first.stderr, "");
+        let path = config(home).display().to_string();
+        assert_eq!(
+            first.stdout,
+            format!(
+                "enabled: build.rustc-wrapper = \"{}\" in {path}\n\
+                 enabled: C caching, with env.HOST_CC, env.HOST_CXX and env.RUST_CACHE_C in the same file\n\
+                 undo with: cargo shared-cache disable\n",
+                wrapper()
+            )
+        );
+        let text = read(home);
+        assert!(text.contains(&env_table()), "{text}");
+        assert!(text.contains("# my settings\n[net]\nretry = 5 # keep\n"));
+        // One write: the backup is the file as it was, not a half-edited one.
+        assert_eq!(
+            std::fs::read_to_string(home.join("config.toml.rust-shared-cache.bak")).unwrap(),
+            EXISTING
+        );
+        let second = run(home, &["enable", "--c"], &[]);
+        assert_eq!(second.code, 0);
+        assert_eq!(
+            second.stdout,
+            format!("already enabled in {path}\nC caching already enabled in {path}\n")
+        );
+        assert_eq!(read(home), text);
+        assert_eq!(
+            std::fs::read_to_string(home.join("config.toml.rust-shared-cache.bak")).unwrap(),
+            EXISTING,
+            "nothing was written the second time"
+        );
+    }
+
+    // vhco:test setup.plan_c_route -- a foreign entry is refused with nothing written, the wrapper included; --force replaces it
+    #[test]
+    fn a_foreign_entry_is_refused() {
+        for (key, value, line) in [
+            ("HOST_CC", "clang", "HOST_CC = \"clang\""),
+            (
+                "HOST_CXX",
+                "clang++",
+                "HOST_CXX = { value = \"clang++\", force = true }",
+            ),
+            ("RUST_CACHE_C", "0", "RUST_CACHE_C = \"0\""),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path();
+            let original = format!("[env]\n{line}\n");
+            std::fs::write(config(home), &original).unwrap();
+            let refused = run(home, &["enable", "--c"], &[]);
+            assert_eq!(refused.code, 1);
+            assert_eq!(refused.stdout, "");
+            assert_eq!(
+                refused.stderr,
+                format!(
+                    "error: env.{key} is already set to \"{value}\" in {}; rerun with --force to replace it\n",
+                    config(home).display()
+                )
+            );
+            assert_eq!(read(home), original);
+            // Plain `enable` leaves it alone.
+            assert_eq!(run(home, &["enable"], &[]).code, 0);
+            assert!(read(home).contains(line), "{}", read(home));
+            let forced = run(home, &["enable", "--c", "--force"], &[]);
+            assert_eq!(forced.code, 0, "{}", forced.stderr);
+            for part in env_table().lines() {
+                assert!(read(home).contains(part), "{part}\n{}", read(home));
+            }
+        }
+    }
+
+    // vhco:test setup.plan_c_route -- plain enable never turns C on, but moves an entry of an older install and keeps the user's own next to it
+    #[test]
+    fn plain_enable_only_moves_own_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        assert_eq!(run(home, &["enable"], &[]).code, 0);
+        assert!(!read(home).contains("[env]"));
+
+        std::fs::write(
+            config(home),
+            "[env]\nHOST_CC = \"/old/bin/rust-cache-cc\"\nHOST_CXX = \"clang++\"\n",
+        )
+        .unwrap();
+        let moved = run(home, &["enable"], &[]);
+        assert_eq!(moved.code, 0, "{}", moved.stderr);
+        let text = read(home);
+        assert!(
+            text.contains(&format!("HOST_CC = \"{}\"", stand_in("rust-cache-cc"))),
+            "{text}"
+        );
+        assert!(text.contains("HOST_CXX = \"clang++\""), "{text}");
+        assert!(!text.contains("RUST_CACHE_C"), "{text}");
+    }
+
+    // vhco:test setup.plan_c_unroute -- disable --c removes only the C entries, disable removes everything of ours, and foreign values stay
+    #[test]
+    fn disable_removes_own_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        std::fs::write(config(home), EXISTING).unwrap();
+        assert_eq!(run(home, &["enable", "--c"], &[]).code, 0);
+        let path = config(home).display().to_string();
+        let off = run(home, &["disable", "--c"], &[]);
+        assert_eq!(off.code, 0, "{}", off.stderr);
+        assert_eq!(
+            off.stdout,
+            format!("disabled: C caching; removed env.HOST_CC, env.HOST_CXX and env.RUST_CACHE_C from {path}\n")
+        );
+        assert!(read(home).contains("rustc-wrapper"));
+        assert!(!read(home).contains("[env]"));
+        let again = run(home, &["disable", "--c"], &[]);
+        assert_eq!(again.stdout, format!("C caching not enabled in {path}\n"));
+
+        assert_eq!(run(home, &["enable", "--c"], &[]).code, 0);
+        let all = run(home, &["disable"], &[]);
+        assert!(all.stdout.contains("disabled: removed build.rustc-wrapper"));
+        assert!(all
+            .stdout
+            .contains("disabled: C caching; removed env.HOST_CC"));
+        assert_eq!(read(home), EXISTING);
+
+        // RUST_CACHE_C alone, and another compiler, are the user's.
+        let own = "[env]\nHOST_CC = \"clang\"\nRUST_CACHE_C = \"1\"\n";
+        std::fs::write(config(home), own).unwrap();
+        assert_eq!(run(home, &["disable"], &[]).code, 0);
+        assert_eq!(read(home), own);
+        // A foreign wrapper does not stop `disable --c`.
+        std::fs::write(
+            config(home),
+            format!("[build]\nrustc-wrapper = \"sccache\"\n\n{}", env_table()),
+        )
+        .unwrap();
+        assert_eq!(run(home, &["disable"], &[]).code, 1);
+        assert_eq!(run(home, &["disable", "--c"], &[]).code, 0);
+        assert_eq!(read(home), "[build]\nrustc-wrapper = \"sccache\"\n");
+    }
+
+    // vhco:test setup.plan_c_route -- a non-table env is refused unchanged; a HOST_CC in the shell is named in a warning
+    #[test]
+    fn unusable_env_and_shell_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        for broken in ["env = 3\n", "[env]\nHOST_CC = 3\n"] {
+            std::fs::write(config(home), broken).unwrap();
+            let result = run(home, &["enable", "--c"], &[]);
+            assert_eq!(result.code, 1, "{}", result.stdout);
+            assert!(
+                result.stderr.ends_with("; nothing was changed\n"),
+                "{}",
+                result.stderr
+            );
+            assert_eq!(read(home), broken);
+        }
+        std::fs::remove_file(config(home)).unwrap();
+        let warned = run(home, &["enable", "--c"], &[("HOST_CC", "clang")]);
+        assert_eq!(warned.code, 0);
+        assert_eq!(
+            warned.stderr,
+            "warning: HOST_CC is set in this shell (clang) and overrides the config file\n"
+        );
+    }
+
+    // vhco:test doctor.diagnose_cache -- T-07: doctor names the five states of C caching and a missing stand-in
+    #[test]
+    fn doctor_reports_c_caching() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let line = |env: &[(&str, &str)]| {
+            let out = run(home, &["doctor"], env).stdout;
+            out.lines()
+                .find_map(|l| l.strip_prefix("C caching           "))
+                .unwrap_or_else(|| panic!("{out}"))
+                .to_string()
+        };
+        assert_eq!(line(&[]), "off");
+        assert_eq!(
+            line(&[("RUST_CACHE_C", "1")]),
+            "not routed (RUST_CACHE_C is set; run: cargo shared-cache enable --c)"
+        );
+        assert_eq!(
+            line(&[("RUST_CACHE_C", "1"), ("CC", "rust-cache-rustc cc")]),
+            "on (CC in this shell)"
+        );
+        assert_eq!(run(home, &["enable", "--c"], &[]).code, 0);
+        assert_eq!(
+            line(&[]),
+            format!("on (HOST_CC in {})", config(home).display())
+        );
+        assert_eq!(
+            line(&[("RUST_CACHE_C", "0")]),
+            "routed, but RUST_CACHE_C is off"
+        );
+        assert_eq!(
+            line(&[("HOST_CC", "clang")]),
+            "not routed (RUST_CACHE_C is set; run: cargo shared-cache enable --c)"
+        );
+
+        std::fs::write(config(home), "[env]\nHOST_CC = \"/gone/rust-cache-cc\"\n").unwrap();
+        let out = run(home, &["doctor"], &[]).stdout;
+        assert!(
+            out.contains(
+                "warning: /gone/rust-cache-cc does not exist; run: cargo shared-cache enable --c"
+            ),
+            "{out}"
+        );
+    }
+}
+
+// vhco:test setup.plan_c_route -- Windows refuses --c and changes nothing
+#[cfg(windows)]
+#[test]
+fn enable_c_is_refused_on_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = run(dir.path(), &["enable", "--c"], &[]);
+    assert_eq!(result.code, 1);
+    assert_eq!(
+        result.stderr,
+        "error: C caching is not supported on Windows\n"
+    );
+    assert!(!config(dir.path()).exists());
 }

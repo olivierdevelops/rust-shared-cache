@@ -239,3 +239,218 @@ fn without_the_setting_nothing_changes() {
     }
     assert!(!cache.join("rust-cache/c-manifests").exists());
 }
+
+// ---- PROP-2026-0022: the stand-in compilers and `enable --c` ----
+
+fn stand_in(name: &str) -> PathBuf {
+    wrapper().parent().unwrap().join(name)
+}
+
+/// A Cargo home set up by `cargo shared-cache enable --c`, sharing the machine's downloaded crates.
+fn enabled_home(root: &Path) -> PathBuf {
+    let home = root.join("cargo-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let real = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cargo"));
+    std::os::unix::fs::symlink(real.join("registry"), home.join("registry")).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-shared-cache"))
+        .args(["shared-cache", "enable", "--c"])
+        .env("CARGO_HOME", &home)
+        .env_remove("HOST_CC")
+        .env_remove("HOST_CXX")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    home
+}
+
+/// A build with nothing about C in the shell: only the config `enable --c` wrote.
+fn routed_build(dir: &Path, cache: &Path, target: &Path, env: &[(&str, &str)]) -> Build {
+    let home = cache.parent().unwrap().join("cargo-home");
+    let mut all = vec![
+        ("CARGO_HOME", home.to_str().unwrap()),
+        ("RUSTC_WRAPPER", ""),
+        ("CC", ""),
+        ("CXX", ""),
+        ("HOST_CC", ""),
+        ("HOST_CXX", ""),
+        ("CC_KNOWN_WRAPPER_CUSTOM", ""),
+        ("RUST_CACHE_C", ""),
+    ];
+    all.extend_from_slice(env);
+    build(dir, cache, target, &all)
+}
+
+/// Prints the compiler cc picks for a cross target, and compiles one C++ file.
+const EXTRA_CXX_AND_CROSS: &str = "std::fs::write(\"csrc/x.cpp\", \"int cfix_x(int a) { return a; }\\n\").unwrap();\n\
+     cc::Build::new().cpp(true).file(\"csrc/x.cpp\").compile(\"cfixx\");\n\
+     let cross = cc::Build::new().target(\"aarch64-unknown-linux-gnu\").host(\"x86_64-unknown-linux-gnu\").cargo_metadata(false).get_compiler();\n\
+     println!(\"cargo:warning=CROSS {}\", cross.path().display());";
+
+// vhco:test invocation.choose_c_compiler -- PROP-2026-0022 T-02, T-03: after `enable --c` alone, C and C++ miss, then hit in a second target directory with 0 divergences; a cross target keeps its own compiler
+#[test]
+fn enable_c_is_all_a_build_needs() {
+    let (dir, cache, app) = setup(EXTRA_CXX_AND_CROSS);
+    enabled_home(dir.path());
+    let first = routed_build(&app, &cache, &dir.path().join("t1"), &[]);
+    for file in ["a.c", "w.c", "x.cpp"] {
+        let line = format!("miss c:{file}");
+        assert_eq!(count(&first.stderr, &line), 1, "{line}\n{}", first.stderr);
+    }
+    let cross = first
+        .stderr
+        .lines()
+        .find(|line| line.contains("CROSS "))
+        .unwrap_or_else(|| panic!("{}", first.stderr));
+    assert!(!cross.contains("rust-cache"), "{cross}");
+
+    let second = routed_build(
+        &app,
+        &cache,
+        &dir.path().join("t2"),
+        &[("RUST_CACHE_VERIFY", "1")],
+    );
+    assert_eq!(count(&second.stderr, "hit c:"), 3, "{}", second.stderr);
+    assert_eq!(count(&second.stderr, "miss c:"), 0, "{}", second.stderr);
+    assert!(
+        !second.stderr.contains("CACHE DIVERGENCE"),
+        "{}",
+        second.stderr
+    );
+    assert_eq!(second.output, "32");
+}
+
+/// A compiler of the user's own: `cc`, leaving a line in `log` per call.
+fn user_compiler(dir: &Path, log: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("mycc");
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\necho call >> '{}'\nexec cc \"$@\"\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+// vhco:test invocation.choose_c_compiler -- PROP-2026-0022 T-05, T-06: the user's CC is the compiler run; HOST_CC in the shell bypasses the stand-in; RUST_CACHE_C=0 and RUST_CACHE_DISABLE=1 build with nothing cached
+#[test]
+fn the_users_choices_hold() {
+    let (dir, cache, app) = setup("");
+    enabled_home(dir.path());
+    let log = dir.path().join("calls");
+    let mine = user_compiler(dir.path(), &log);
+    let mine = mine.to_str().unwrap();
+    let calls = || std::fs::read_to_string(&log).map_or(0, |text| text.lines().count());
+
+    let own = routed_build(&app, &cache, &dir.path().join("t1"), &[("CC", mine)]);
+    assert_eq!(own.output, "32");
+    let after_cc = calls();
+    assert!(after_cc >= 2, "CC was not used:\n{}", own.stderr);
+
+    let host = routed_build(&app, &cache, &dir.path().join("t2"), &[("HOST_CC", mine)]);
+    assert_eq!(host.output, "32");
+    assert!(calls() > after_cc);
+    assert_eq!(count(&host.stderr, " c:"), 0, "{}", host.stderr);
+
+    for (n, env) in [
+        ("t3", ("RUST_CACHE_C", "0")),
+        ("t4", ("RUST_CACHE_DISABLE", "1")),
+    ] {
+        let off = routed_build(&app, &cache, &dir.path().join(n), &[env]);
+        assert_eq!(count(&off.stderr, " c:"), 0, "{}", off.stderr);
+        assert_eq!(off.output, "32");
+    }
+}
+
+// vhco:test invocation.choose_c_compiler -- PROP-2026-0022 T-06, T-05: called directly, a stand-in passes on stdin, output and the exit status, never starts itself when a package hands it on as CC, takes an argument that is not UTF-8, and exits 127 naming a compiler that does not exist
+#[test]
+fn a_stand_in_behaves_as_the_compiler() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let dir = tempfile::tempdir().unwrap();
+    let command = |name: &str| {
+        let mut command = Command::new(stand_in(name));
+        command
+            .current_dir(dir.path())
+            .env("XDG_CACHE_HOME", dir.path().join("cache"))
+            .env("RUST_CACHE_C", "1")
+            .env("RUST_CACHE_NO_AUTO_GC", "1")
+            .env_remove("CC")
+            .env_remove("CXX");
+        command
+    };
+    for name in ["rust-cache-cc", "rust-cache-cxx"] {
+        let mut child = command(name)
+            .args(["-E", "-x", "c", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"#define V 7\nvalue V\n").unwrap();
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("value 7"));
+    }
+
+    std::fs::write(dir.path().join("bad.c"), "int f( {\n").unwrap();
+    std::fs::write(dir.path().join("ok.c"), "int f(void) { return 1; }\n").unwrap();
+    let direct = Command::new("cc")
+        .args(["-c", "bad.c", "-o", "bad.o"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let failed = command("rust-cache-cc")
+        .args(["-c", "bad.c", "-o", "bad.o"])
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), direct.status.code());
+    assert_eq!(failed.stderr, direct.stderr);
+
+    // jemalloc's build script passes the compiler it was given on as CC.
+    let nested = command("rust-cache-cc")
+        .env("CC", stand_in("rust-cache-cc"))
+        .args(["-c", "ok.c", "-o", "ok.o"])
+        .output()
+        .unwrap();
+    assert!(nested.status.success(), "{nested:?}");
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let odd = command("rust-cache-cc")
+            .args(["-c", "ok.c", "-o"])
+            .arg(std::ffi::OsStr::from_bytes(b"o\xff.o"))
+            .output()
+            .unwrap();
+        assert!(odd.status.success(), "{odd:?}");
+        assert!(dir
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"o\xff.o"))
+            .exists());
+    }
+
+    for args in [vec!["-c", "ok.c", "-o", "x.o"], vec!["--version"]] {
+        let missing = command("rust-cache-cc")
+            .env("CC", "/no/such/compiler")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(missing.status.code(), Some(127));
+        let stderr = String::from_utf8_lossy(&missing.stderr).to_string();
+        assert!(
+            stderr.starts_with("rust-cache-cc: could not run /no/such/compiler: "),
+            "{stderr}"
+        );
+    }
+}

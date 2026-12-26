@@ -3,8 +3,8 @@
 //! Called from `setup_wrapper::run_wrapper`, inside its panic fallback.
 
 use super::setup_wrapper::{
-    integrity_holds, maybe_start_auto_gc, now_unix_ns, passthrough, policy_overrides, record_skip,
-    report,
+    guarded, integrity_holds, maybe_start_auto_gc, now_unix_ns, passthrough, policy_overrides,
+    record_skip, report,
 };
 use crate::domain::c_compile::{tokenize, TARGET_MAP_DESTINATION};
 use crate::domain::{
@@ -20,6 +20,7 @@ use crate::infra::{
     BundleStoreFs, CCompilerTool, FileLockManager, FsByteSearch, FsCManifestStore, FsFileProbe,
     FsRootRegistry, FsTargetDirLocator, RealRustc,
 };
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -52,6 +53,52 @@ pub fn is_c_candidate(args: &[String]) -> bool {
         && !args
             .iter()
             .any(|arg| arg == "--crate-name" || arg.starts_with("--crate-name="))
+}
+
+/// One call of a stand-in compiler (PROP-2026-0022 API-02): choose the user's compiler from
+/// `variable`, serve a compile from the cache when C caching is on, and run anything else directly.
+/// Returns the compiler's exit status, or 127 when it cannot be started.
+pub fn run_c_stand_in(args: &[OsString], variable: &str, default: &str) -> i32 {
+    let value = std::env::var(variable).ok();
+    let is_program = value
+        .as_deref()
+        .is_some_and(|v| Path::new(v.trim()).is_file());
+    let mut command = invocation::choose_c_compiler(value.as_deref(), is_program, default);
+    let compiler = command.remove(0);
+
+    // An argument that is not UTF-8 cannot be keyed; the compiler still gets it unchanged.
+    let text: Option<Vec<String>> = args
+        .iter()
+        .map(|arg| arg.to_str().map(String::from))
+        .collect();
+    if let Some(text) = text {
+        let all: Vec<String> = command.iter().cloned().chain(text).collect();
+        let cached = is_c_candidate(&all)
+            && c_enabled()
+            && std::env::var_os("RUST_CACHE_DISABLE").is_none()
+            && CCompilerTool::new(BundleStoreFs::default_root())
+                .resolve(&compiler)
+                .is_some();
+        if cached {
+            return guarded(Path::new(&compiler), &all, || run(&compiler, &all));
+        }
+    }
+    match std::process::Command::new(&compiler)
+        .args(&command)
+        .args(args)
+        .status()
+    {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => {
+            let name = if variable == "CXX" {
+                crate::domain::CXX_STAND_IN
+            } else {
+                crate::domain::C_STAND_IN
+            };
+            eprintln!("{name}: could not run {compiler}: {error}");
+            127
+        }
+    }
 }
 
 /// Serve, or compile and store, one C compile. Returns the exit status to report.

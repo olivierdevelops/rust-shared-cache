@@ -69,7 +69,8 @@ What the tools cache differs, and that explains most of the gap:
   build scripts, the C they compile and your own crates are not cached, which is why sccache and kache
   are faster after `cargo clean`.
 - **More, if you ask for it (v0.8.0).** `RUST_CACHE_C=1` adds the C and C++ compiled by build scripts, in
-  any checkout, once `CC` names the wrapper (fd after `cargo clean`: 31 s → 8 s with both settings).
+  any checkout (fd after `cargo clean`: 31 s → 8 s with both settings). `cargo shared-cache enable --c`
+  turns it on for every project (v0.9.0).
   `RUST_CACHE_WORKSPACE=1` adds your own crates in release and other non-incremental builds, for the same
   directory only. The [manual](docs/manuals/man-2026-0001-user-manual.md) shows how to set up both.
 - **A new location keeps working** with no configuration. A second checkout or worktree reuses the
@@ -86,6 +87,8 @@ git clone <this repository> rust-shared-cache && cd rust-shared-cache
 cargo install --path . --locked     # installs `cargo shared-cache` and the wrapper `rust-cache-rustc`
 cargo shared-cache enable           # sets build.rustc-wrapper in ~/.cargo/config.toml
 cargo build                         # in any project, as usual; dependencies are now stored and reused
+
+cargo shared-cache enable --c       # optional: also cache the C and C++ that build scripts compile
 ```
 
 `enable` keeps everything else in your Cargo config and writes a backup next to it. It refuses to replace
@@ -99,8 +102,8 @@ To see what is happening, run any build with `RUST_CACHE_VERBOSE=1`. Each depend
 
 | Command | What it does |
 |---|---|
-| `cargo shared-cache enable [--force]` | Turn the cache on for every project |
-| `cargo shared-cache disable` | Turn it off; the cache itself is kept |
+| `cargo shared-cache enable [--c] [--force]` | Turn the cache on for every project; `--c` adds the C and C++ compiled by build scripts |
+| `cargo shared-cache disable [--c]` | Turn it off; the cache itself is kept. `--c` turns off only the C part |
 | `cargo shared-cache doctor` | Version, whether the wrapper is enabled, filesystem support, cache size, gc state |
 | `cargo shared-cache gc [--dry-run] [--max-size 30GB] [--older-than-days 90]` | Shrink the cache now (it also runs automatically) |
 | `cargo shared-cache trim [PATH]... [--dry-run] [--older-than-days 2] [--json]` | Remove superseded build outputs, old incremental data and old test scratch from target directories; the current build stays (it also runs automatically) |
@@ -123,7 +126,7 @@ Everything works without configuration. These environment variables change the d
 | `RUST_CACHE_NO_AUTO_TRIM=1` | Let the automatic `gc` leave target directories alone |
 | `RUST_CACHE_TRIM_AFTER_DAYS=7` | How long `trim` keeps replaced builds and test scratch nobody uses (default 2) |
 | `RUST_CACHE_WORKSPACE=1` | Also cache your own crates in non-incremental builds (v0.8.0) |
-| `RUST_CACHE_C=1` | Also cache C and C++ compiled by build scripts; needs routing, see the manual (v0.8.0) |
+| `RUST_CACHE_C=1` | Also cache C and C++ compiled by build scripts; `cargo shared-cache enable --c` sets it and the compilers it needs (v0.9.0) |
 | `RUST_CACHE_READ_ONLY=1` | Use the cache but never add to it |
 | `RUST_CACHE_VERIFY=1` | Recompile every hit and compare bytes (slow; for checking the cache) |
 | `XDG_CACHE_HOME` | The cache lives in `$XDG_CACHE_HOME/rust-cache` (default `~/.cache/rust-cache`) |
@@ -188,8 +191,8 @@ Measured figures are in "What to expect" above.
 - **Linux and macOS.** Windows works and passes the tests, but is not supported yet: returning to a
   checkout after building another can recompile proc-macros and the crates that use them.
 - **Local only**: no remote or shared cache, no CI cache.
-- **Build scripts always run.** The C and C++ they compile is cached only with `RUST_CACHE_C=1` and the
-  compiler routed to the wrapper (gcc and clang, not MSVC). `configure` and `make` still run, so kache,
+- **Build scripts always run.** The C and C++ they compile is cached only after `cargo shared-cache
+  enable --c`, in builds for this machine (gcc and clang, not MSVC). `configure` and `make` still run, so kache,
   which restores whole build-script runs, stays faster on projects such as fd.
 - **Your own crates are cached only with `RUST_CACHE_WORKSPACE=1`**, only in non-incremental builds, and
   only for the same directory. Ordinary dev builds compile them as usual.
@@ -213,7 +216,7 @@ Measured figures are in "What to expect" above.
 ## Uninstall
 
 ```bash
-cargo shared-cache disable          # remove build.rustc-wrapper from ~/.cargo/config.toml
+cargo shared-cache disable          # remove what `enable` added to ~/.cargo/config.toml
 cargo uninstall rust-shared-cache
 rm -rf ~/.cache/rust-cache          # the cache itself
 ```

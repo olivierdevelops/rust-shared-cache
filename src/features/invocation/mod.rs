@@ -1,4 +1,5 @@
 pub mod c_direct_key;
+pub mod choose_c_compiler;
 pub mod classify_c_invocation;
 pub mod classify_flag_ordering;
 pub mod classify_invocation;
@@ -9,6 +10,7 @@ pub mod plan_remap;
 pub mod ports;
 
 pub use c_direct_key::c_direct_key;
+pub use choose_c_compiler::choose_c_compiler;
 pub use classify_c_invocation::classify_c_invocation;
 pub use classify_flag_ordering::classify_flag_ordering;
 pub use classify_invocation::{classify_invocation, is_per_compile_dir};

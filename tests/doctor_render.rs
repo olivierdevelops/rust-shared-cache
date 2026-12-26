@@ -30,6 +30,7 @@ fn report() -> DoctorReport {
         auto_gc: rust_shared_cache::domain::AutoGcStatus::Off,
         disabled: false,
         platform: String::new(),
+        c_route: rust_shared_cache::domain::CRouteStatus::Off,
     }
 }
 
@@ -193,11 +194,12 @@ fn doctor_reports_version_wrapper_and_auto_gc() {
         lines[1],
         "wrapper             not enabled \u{2014} run `cargo shared-cache enable`"
     );
+    assert_eq!(lines[2], "C caching           off");
     assert_eq!(
-        lines[2],
+        lines[3],
         "auto gc             off (RUST_CACHE_NO_AUTO_GC is set)"
     );
-    assert!(lines[3].starts_with("cache directory"), "{text}");
+    assert!(lines[4].starts_with("cache directory"), "{text}");
     assert!(!text.contains("DISABLED"));
 
     let cases = [
@@ -237,7 +239,7 @@ fn doctor_reports_version_wrapper_and_auto_gc() {
         ..report()
     });
     assert_eq!(
-        never.lines().nth(2).unwrap(),
+        never.lines().nth(3).unwrap(),
         "auto gc             never run, limits 27.9 GiB / 90 days"
     );
     let last = render_doctor(&DoctorReport {
@@ -250,7 +252,7 @@ fn doctor_reports_version_wrapper_and_auto_gc() {
         ..report()
     });
     assert_eq!(
-        last.lines().nth(2).unwrap(),
+        last.lines().nth(3).unwrap(),
         "auto gc             last run 2026-11-14 08:05 UTC, limits no size limit / no age limit"
     );
 
@@ -259,7 +261,7 @@ fn doctor_reports_version_wrapper_and_auto_gc() {
         ..report()
     });
     assert_eq!(
-        disabled.lines().nth(3).unwrap(),
+        disabled.lines().nth(4).unwrap(),
         "cache               DISABLED (RUST_CACHE_DISABLE is set) \u{2014} builds bypass the cache"
     );
 }
@@ -326,4 +328,43 @@ fn doctor_in_a_closed_pipe() {
     assert!(first.starts_with("version "), "{first}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("panicked"), "{stderr}");
+}
+
+// vhco:test doctor.diagnose_cache -- PROP-2026-0022 T-07: the C caching line names each of its five states
+#[test]
+fn c_caching_line() {
+    use rust_shared_cache::domain::CRouteStatus;
+    let cases = [
+        (
+            CRouteStatus::OnInFile {
+                path: PathBuf::from("/h/.cargo/config.toml"),
+            },
+            "on (HOST_CC in /h/.cargo/config.toml)",
+        ),
+        (
+            CRouteStatus::OnByEnv {
+                variable: "CC".to_string(),
+            },
+            "on (CC in this shell)",
+        ),
+        (CRouteStatus::Off, "off"),
+        (
+            CRouteStatus::NotRouted,
+            "not routed (RUST_CACHE_C is set; run: cargo shared-cache enable --c)",
+        ),
+        (
+            CRouteStatus::RoutedButOff,
+            "routed, but RUST_CACHE_C is off",
+        ),
+    ];
+    for (c_route, expected) in cases {
+        let text = render_doctor(&DoctorReport {
+            c_route,
+            ..report()
+        });
+        assert_eq!(
+            text.lines().nth(2).unwrap(),
+            format!("C caching           {expected}")
+        );
+    }
 }

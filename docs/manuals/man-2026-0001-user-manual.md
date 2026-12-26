@@ -10,6 +10,7 @@ v0.1 measured duplication. **v0.2 caches compiler output and makes builds faster
 cargo install --path . --locked    # from a clone of the repository (not on crates.io yet)
 cargo shared-cache enable          # sets build.rustc-wrapper in ~/.cargo/config.toml
 cargo shared-cache disable         # removes it again; the cache is kept
+cargo shared-cache enable --c      # the same, and also caches C from build scripts (v0.9.0)
 ```
 
 `enable` edits `$CARGO_HOME/config.toml` (default `~/.cargo/config.toml`; the legacy `config` file if
@@ -26,7 +27,8 @@ only that exists). It keeps every other byte, writes the previous file to
 
 `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` in the environment override the file, as in Cargo; both
 commands then print a `warning:` naming the variable. Project-level `.cargo/config.toml` files are never
-edited.
+edited. What `--c` adds is under *Caching C and C++ compiled by build scripts*; plain `disable` removes
+that too.
 
 Setting the variable yourself still works:
 
@@ -47,7 +49,7 @@ switch: the wrapper then performs no cache I/O at all.
 | `RUST_CACHE_VERBOSE=1` | Report each `hit`, `miss` and `uncacheable` decision, and (v0.5.0) `remap unavailable <crate>` when no target directory was found, so nothing can be shared |
 | `RUST_CACHE_VERIFY=1` | Recompile every hit and byte-compare it; fail loudly on divergence |
 | `RUST_CACHE_WORKSPACE=1` | (v0.8.0) Also cache your own crates in non-incremental builds; see *Caching your own crates*. Off by default; empty or `0` is off |
-| `RUST_CACHE_C=1` | (v0.8.0) Also cache the C and C++ files build scripts compile, once they are routed to the wrapper; see *Caching C and C++ compiled by build scripts*. Off by default; empty or `0` is off |
+| `RUST_CACHE_C=1` | (v0.8.0) Also cache the C and C++ files build scripts compile, once they are routed to the wrapper; `cargo shared-cache enable --c` does both (v0.9.0); see *Caching C and C++ compiled by build scripts*. Off by default; empty or `0` is off |
 | `RUST_CACHE_READ_ONLY=1` | Consume the cache but never write to it (for CI) |
 | `RUST_CACHE_DISABLE=1` | **Kill switch.** Bypass the cache entirely; behave as bare rustc. `doctor` shows `cache  DISABLED` |
 | `RUST_CACHE_NO_AUTO_GC=1` | Never start `gc` automatically (v0.4.0). Any non-empty value |
@@ -291,11 +293,12 @@ debugger            gdb: set substitute-path /__rust_cache_target__ /home/you/p/
                     lldb: settings set target.source-map /__rust_cache_target__ /home/you/p/app/target
 ```
 
-The first three lines (v0.4.0) are what a bug report needs first: the version, whether Cargo will run the
+The first lines are what a bug report needs first: the version, whether Cargo will run the
 wrapper and where that is configured (`not enabled — run \`cargo shared-cache enable\``, `enabled by
 RUSTC_WRAPPER=…`, or `another wrapper is configured: "…" in …`), and the automatic gc state (`never run`,
 `last run …`, or `off (RUST_CACHE_NO_AUTO_GC is set)`). With `RUST_CACHE_DISABLE` set, a
-`cache               DISABLED …` line follows.
+`cache               DISABLED …` line follows. The `C caching` line (v0.9.0) is explained under
+*Caching C and C++ compiled by build scripts*.
 
 `store policy` shows the effective store threshold and whether it is the default or came from
 `RUST_CACHE_MIN_COMPILE_MS`. A rejected override appears as a `warning:` line.
@@ -377,7 +380,7 @@ project and entry.
 | Path dependencies, including ones in a directory merely *named* like a registry | No | They are your own editable code. Before v0.3.8 a path-name fallback cached them (C-06) |
 | Crates where both `foo.rs` and `foo/mod.rs` exist beside a recorded module, or either cannot be inspected | No (`module-layout-unverified`) | rustc rejects the ambiguity (E0761) but a remembered closure cannot see a newly added file; the guard checks both spellings before reuse. It is conservative: a valid `#[path]` layout with the other spelling present compiles but is not cached |
 | Workspace-local crates | No, unless `RUST_CACHE_WORKSPACE=1` (v0.8.0) | They change constantly; Cargo's incremental mode already covers them in dev builds |
-| C and C++ files compiled by build scripts | No, unless `RUST_CACHE_C=1` and routed to the wrapper (v0.8.0) | See *Caching C and C++ compiled by build scripts* |
+| C and C++ files compiled by build scripts | No, unless turned on with `cargo shared-cache enable --c` (v0.9.0) | See *Caching C and C++ compiled by build scripts* |
 | Units built with `-C incremental` | No | Mutable per-project compiler state |
 | Capability probes (`-vV`, `--print`) | No | Not compilations |
 | Invocations with an unrecognised flag | No | A flag we cannot interpret may change the output, so we refuse to guess |
@@ -423,8 +426,55 @@ entries as `of them own crates`. To turn it off, unset the variable; `gc` remove
 ### Caching C and C++ compiled by build scripts (v0.8.0, off by default)
 
 Crates such as `tikv-jemalloc-sys`, `libgit2-sys` or `onig_sys` compile C in their build script, usually
-through the `cc` crate. That needs two things: the setting, and the compiles reaching the wrapper. The
-`cc` crate does not know this wrapper yet, so name it as the compiler:
+through the `cc` crate. One command turns caching of that C on for every project (v0.9.0, Linux and macOS):
+
+```bash
+cargo shared-cache enable --c      # also turns the cache itself on, if it was off
+cargo shared-cache disable --c     # turns only the C part off again
+```
+
+It adds three entries to the `[env]` table of your Cargo config, in one write with one backup:
+
+| Entry | Value |
+|---|---|
+| `HOST_CC` | the installed `rust-cache-cc` |
+| `HOST_CXX` | the installed `rust-cache-cxx` |
+| `RUST_CACHE_C` | `1` |
+
+The two programs stand in for your C and C++ compiler. They run the compiler named by `CC` or `CXX`, or
+`cc` and `c++` when those are not set, and answer from the cache when they can. The `cc` crate reads
+`HOST_CC` only when it builds for this machine, so a cross build keeps its own compiler and its C is not
+cached.
+
+| Situation | What happens |
+|---|---|
+| One of the entries already has another value | refused, exit 1, nothing written; `--force` replaces it |
+| Already set up | `C caching already enabled in <path>`, nothing written |
+| `HOST_CC` or `CC_<target>` set in the shell for a build | that compiler is used, and its C is not cached |
+| `RUST_CACHE_C=0` in the shell | the compiler runs, nothing is cached |
+| Windows | `--c` is refused |
+
+**If you use another compiler, such as `CC=clang`:**
+
+- Some packages, jemalloc for one, run their own `configure` and tell it that the compiler is
+  `rust-cache-cc`. That hides your `CC`, so the package is compiled with `cc`, without a warning. Set
+  `HOST_CC=clang` (and `HOST_CXX=clang++`) for that build; its C is then compiled by clang and not cached.
+- Changing `CC` later does not make Cargo run a build script again, because the `cc` crate looks no
+  further than `HOST_CC`. Run `cargo clean -p <package>` after changing it.
+
+`cargo shared-cache doctor` shows the state:
+
+| `C caching` line | Meaning |
+|---|---|
+| `on (HOST_CC in <path>)` | set up by `enable --c` |
+| `on (<variable> in this shell)` | set up by hand, in this shell |
+| `off` | not turned on |
+| `not routed (RUST_CACHE_C is set; …)` | the setting is on, but no compile reaches the cache: run `enable --c` |
+| `routed, but RUST_CACHE_C is off` | the compiler runs through the wrapper, which caches nothing |
+
+#### Setting it up by hand
+
+Without changing your Cargo config, or to cache the C of a cross build, name the wrapper as the compiler:
 
 ```bash
 export RUST_CACHE_C=1

@@ -51,6 +51,7 @@ jobs:
           name="rust-shared-cache-$TAG-$TARGET"
           mkdir -p "dist/$name"
           cp "target/$TARGET/release/cargo-shared-cache" "target/$TARGET/release/rust-cache-rustc" \
+             "target/$TARGET/release/rust-cache-cc" "target/$TARGET/release/rust-cache-cxx" \
              README.md CHANGELOG.md LICENSE LICENSE-MIT LICENSE-APACHE "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           "dist/$name/cargo-shared-cache" --version
