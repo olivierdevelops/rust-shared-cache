@@ -1,0 +1,5 @@
+$ cd fd-two && cargo clean -q && RUST_CACHE_VERIFY=1 RUST_CACHE_VERBOSE=1 cargo build --locked -vv > ../out/w1-verify.log 2>&1; echo exit $?; grep '^\[' ../out/w1-verify.log | grep -oE 'rust-cache-rustc: (hit|miss) c:' | sort | uniq -c; echo divergences: $(grep -c 'CACHE DIVERGENCE' ../out/w1-verify.log)
+exit 0
+    200 rust-cache-rustc: hit c:
+divergences: 0
+

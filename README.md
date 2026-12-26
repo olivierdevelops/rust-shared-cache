@@ -60,13 +60,22 @@ What the tools cache differs, and that explains most of the gap:
 - **sccache** caches every rustc call it can, including your own crates, and the C/C++ that build
   scripts compile (the `cc` crate sends it through sccache when sccache is `RUSTC_WRAPPER`). Its keys include paths, so a new location partly misses unless `SCCACHE_BASEDIRS` lists
   the directories to strip.
-- **rust-shared-cache** caches only dependencies' Rust (not your own crates, not C), in a form byte-identical to a normal build (every hit
+- **rust-shared-cache** as measured here caches only dependencies' Rust. Your own crates and build scripts' C
+  are opt-in since v0.8.0 and were not part of this comparison. Its outputs are byte-identical to a normal build (every hit
   can be checked with `RUST_CACHE_VERIFY=1`), and hard-links them into each `target/` instead of
   copying, so it is the only tool here that uses less disk than stock Cargo.
 
-- **Faster rebuilds.** The speedup depends on how much of your build is Rust dependencies. Build
-  scripts, C code compiled by build scripts, linking and your own crates are not cached, which is why
-  sccache and kache are faster after `cargo clean`.
+- **Faster rebuilds.** The speedup depends on how much of your build is Rust dependencies. By default
+  build scripts, the C they compile and your own crates are not cached, which is why sccache and kache
+  are faster after `cargo clean`.
+- **More, if you ask for it (v0.8.0).** Two settings, both off by default, measured on Rust 1.96, Linux:
+
+  | Setting | What it adds | Rebuild after `cargo clean` |
+  |---|---|---|
+  | `RUST_CACHE_C=1`, plus routing ([manual](docs/manuals/man-2026-0001-user-manual.md)) | C and C++ compiled by build scripts, in any checkout | fd: about 29 s → 9.0 s; bat: 4.4 s → 2.8 s (against v0.7.0) |
+  | `RUST_CACHE_WORKSPACE=1` | your own crates in release and other non-incremental builds, same directory only | six projects without C in build scripts: 41.0 s (stock Cargo) → 6.6 s |
+
+  The two have not been timed together.
 - **A new location keeps working** with no configuration. A second checkout or worktree reuses the
   first one's dependencies. sccache needs `SCCACHE_BASEDIRS` for that.
 - **Less disk.** Each extra copy of a project costs a fraction of a full `target/`, and `trim` keeps
@@ -117,6 +126,8 @@ Everything works without configuration. These environment variables change the d
 | `RUST_CACHE_NO_AUTO_GC=1` | Never start `gc` (or `trim`) automatically |
 | `RUST_CACHE_NO_AUTO_TRIM=1` | Let the automatic `gc` leave target directories alone |
 | `RUST_CACHE_TRIM_AFTER_DAYS=7` | How long `trim` keeps replaced builds and test scratch nobody uses (default 2) |
+| `RUST_CACHE_WORKSPACE=1` | Also cache your own crates in non-incremental builds (v0.8.0) |
+| `RUST_CACHE_C=1` | Also cache C and C++ compiled by build scripts; needs routing, see the manual (v0.8.0) |
 | `RUST_CACHE_READ_ONLY=1` | Use the cache but never add to it |
 | `RUST_CACHE_VERIFY=1` | Recompile every hit and compare bytes (slow; for checking the cache) |
 | `XDG_CACHE_HOME` | The cache lives in `$XDG_CACHE_HOME/rust-cache` (default `~/.cache/rust-cache`) |
@@ -166,7 +177,7 @@ once a day.
 
 | | rust-shared-cache | sccache 0.21 (local disk) | kache 2.5.1 (local) | one shared `CARGO_TARGET_DIR` |
 |---|---|---|---|---|
-| What is cached | dependencies' rustc outputs | every cacheable rustc call, and C/C++ from build scripts (`cc` crate) | every rustc call, including your own crates and linked binaries, and C/C++ from build scripts (`cc` ≥ 1.2.66) | everything, while flags and features agree |
+| What is cached | dependencies' rustc outputs; opt-in: your own crates (non-incremental), C/C++ from build scripts (`CC` must name the wrapper) | every cacheable rustc call, and C/C++ from build scripts (`cc` crate) | every rustc call, including your own crates and linked binaries, and C/C++ from build scripts (`cc` ≥ 1.2.66) | everything, while flags and features agree |
 | Same dependency in another project, checkout or worktree | reused (paths are not in the key) | partly missed (here 939 of 1,697 restored) unless `SCCACHE_BASEDIRS` lists the directories | reused (paths rewritten) | reused only while every project agrees on features and flags; otherwise rebuilt and overwritten |
 | Output of a hit | byte-identical to a normal build; `RUST_CACHE_VERIFY=1` checks it | — | differs from a normal build (paths) | — |
 | Disk | one copy, hard-linked into each `target/` | a second copy in its cache, plus every `target/` | a second copy in its cache, plus every `target/` | one directory |
@@ -181,10 +192,11 @@ Measured figures are in "What to expect" above.
 - **Linux and macOS.** Windows works and passes the tests, but is not supported yet: returning to a
   checkout after building another can recompile proc-macros and the crates that use them.
 - **Local only**: no remote or shared cache, no CI cache.
-- **Only `rustc` is cached.** Build-script runs and C/C++ code compiled by build scripts (`cc`, `cmake`)
-  run every time. For projects dominated by C builds (jemalloc, libgit2), sccache does better.
-- **Your own crates are not cached.** Workspace members are always compiled: they change too often to
-  be worth storing.
+- **Build scripts always run.** The C and C++ they compile is cached only with `RUST_CACHE_C=1` and the
+  compiler routed to the wrapper (gcc and clang, not MSVC). `configure` and `make` still run, so kache,
+  which restores whole build-script runs, stays faster on projects such as fd.
+- **Your own crates are cached only with `RUST_CACHE_WORKSPACE=1`**, only in non-incremental builds, and
+  only for the same directory. Ordinary dev builds compile them as usual.
 - **A proc macro that reads environment variables itself** (`std::env::var` during expansion) is not
   keyed. rustc does not report that read.
 - **Switching between checkouts recompiles a few crates once.** With hard links (the default on one

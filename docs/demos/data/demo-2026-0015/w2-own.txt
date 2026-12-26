@@ -1,0 +1,110 @@
+$ cd app && cargo build --release 2>&1 | grep rust-cache-rustc     # the setting is off
+rust-cache-rustc: uncacheable (workspace-local)
+rust-cache-rustc: miss itoa
+rust-cache-rustc: uncacheable (workspace-local)
+
+$ export RUST_CACHE_WORKSPACE=1
+
+$ cd app && cargo clean -q && cargo build --release
+   Compiling itoa v1.0.19
+   Compiling corelib v0.1.0 (<demo>/app/corelib)
+rust-cache-rustc: hit itoa
+warning: unused variable: `x`
+ --> corelib/src/lib.rs:2:9
+  |
+2 |     let x = 5;
+  |         ^ help: if this is intentional, prefix it with an underscore: `_x`
+  |
+  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+rust-cache-rustc: miss corelib
+warning: `corelib` (lib) generated 1 warning (run `cargo fix --lib -p corelib` to apply 1 suggestion)
+   Compiling app v0.1.0 (<demo>/app)
+warning: unused variable: `unused`
+ --> src/main.rs:2:9
+  |
+2 |     let unused = 1;
+  |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_unused`
+  |
+  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+rust-cache-rustc: miss app
+warning: `app` (bin "app") generated 1 warning (run `cargo fix --bin "app" -p app` to apply 1 suggestion)
+warning: unused dependency `itoa`
+ --> Cargo.toml:8:1
+  |
+8 | itoa = "1"
+  | ^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `itoa`
+warning: `app` (manifest) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.26s
+
+$ cd app && cargo clean -q && cargo build --release
+   Compiling corelib v0.1.0 (<demo>/app/corelib)
+   Compiling itoa v1.0.19
+rust-cache-rustc: hit itoa
+warning: unused variable: `x`
+ --> corelib/src/lib.rs:2:9
+  |
+2 |     let x = 5;
+  |         ^ help: if this is intentional, prefix it with an underscore: `_x`
+  |
+  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+rust-cache-rustc: hit corelib
+warning: `corelib` (lib) generated 1 warning (run `cargo fix --lib -p corelib` to apply 1 suggestion)
+   Compiling app v0.1.0 (<demo>/app)
+warning: unused variable: `unused`
+ --> src/main.rs:2:9
+  |
+2 |     let unused = 1;
+  |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_unused`
+  |
+  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+rust-cache-rustc: hit app
+warning: `app` (bin "app") generated 1 warning (run `cargo fix --bin "app" -p app` to apply 1 suggestion)
+warning: unused dependency `itoa`
+ --> Cargo.toml:8:1
+  |
+8 | itoa = "1"
+  | ^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `itoa`
+warning: `app` (manifest) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.08s
+
+$ cd app && ./target/release/app
+7
+
+$ cd app && cargo build 2>&1 | grep rust-cache-rustc     # a dev build is incremental
+rust-cache-rustc: uncacheable (incremental)
+rust-cache-rustc: miss itoa
+rust-cache-rustc: uncacheable (incremental)
+
+$ cd app && cargo clean -q && RUST_CACHE_VERIFY=1 cargo build --release > ../out/w2-verify.log 2>&1; echo exit $?; grep -c 'CACHE DIVERGENCE' ../out/w2-verify.log
+exit 0
+0
+
+$ cp -r app elsewhere && cd elsewhere && cargo clean -q && cargo build --release 2>&1 | grep rust-cache-rustc     # another path
+rust-cache-rustc: hit itoa
+rust-cache-rustc: miss corelib
+rust-cache-rustc: miss app
+
+$ cargo shared-cache stats | grep -A8 -i 'cache'
+Cache reuse (from the cache; all projects):
+  entries                  6  (1.4 MiB)
+  of them own crates       4  (976.0 KiB)
+  used by ≥ 2 target dirs  1  (176.0 KiB)
+  restores elsewhere       1  (at least; counted once per target directory)
+  restored, not compiled   176.0 KiB
+  compile time avoided     at least 0s  (known for 1 of 1 reused entries)
+
+Machine-wide (0 observed project(s)):
+
+$ cd app && cargo shared-cache doctor | grep 'store policy'
+store policy        min-compile-ms=0 (default), own crates: on (RUST_CACHE_WORKSPACE)
+

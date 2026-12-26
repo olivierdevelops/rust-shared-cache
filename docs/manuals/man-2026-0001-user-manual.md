@@ -46,6 +46,8 @@ switch: the wrapper then performs no cache I/O at all.
 |---|---|
 | `RUST_CACHE_VERBOSE=1` | Report each `hit`, `miss` and `uncacheable` decision, and (v0.5.0) `remap unavailable <crate>` when no target directory was found, so nothing can be shared |
 | `RUST_CACHE_VERIFY=1` | Recompile every hit and byte-compare it; fail loudly on divergence |
+| `RUST_CACHE_WORKSPACE=1` | (v0.8.0) Also cache your own crates in non-incremental builds; see *Caching your own crates*. Off by default; empty or `0` is off |
+| `RUST_CACHE_C=1` | (v0.8.0) Also cache the C and C++ files build scripts compile, once they are routed to the wrapper; see *Caching C and C++ compiled by build scripts*. Off by default; empty or `0` is off |
 | `RUST_CACHE_READ_ONLY=1` | Consume the cache but never write to it (for CI) |
 | `RUST_CACHE_DISABLE=1` | **Kill switch.** Bypass the cache entirely; behave as bare rustc. `doctor` shows `cache  DISABLED` |
 | `RUST_CACHE_NO_AUTO_GC=1` | Never start `gc` automatically (v0.4.0). Any non-empty value |
@@ -374,7 +376,8 @@ project and entry.
 | Registry and git dependencies | **Yes** | Stable, expensive, shared between projects. A crate counts as a dependency only when **every** crate root lies under `<CARGO_HOME>/registry/src` or `<CARGO_HOME>/git/checkouts` of the Cargo home Cargo reports (it exports `CARGO_HOME` to rustc even when you never set it) |
 | Path dependencies, including ones in a directory merely *named* like a registry | No | They are your own editable code. Before v0.3.8 a path-name fallback cached them (C-06) |
 | Crates where both `foo.rs` and `foo/mod.rs` exist beside a recorded module, or either cannot be inspected | No (`module-layout-unverified`) | rustc rejects the ambiguity (E0761) but a remembered closure cannot see a newly added file; the guard checks both spellings before reuse. It is conservative: a valid `#[path]` layout with the other spelling present compiles but is not cached |
-| Workspace-local crates | No | They change constantly; Cargo's incremental mode already covers them |
+| Workspace-local crates | No, unless `RUST_CACHE_WORKSPACE=1` (v0.8.0) | They change constantly; Cargo's incremental mode already covers them in dev builds |
+| C and C++ files compiled by build scripts | No, unless `RUST_CACHE_C=1` and routed to the wrapper (v0.8.0) | See *Caching C and C++ compiled by build scripts* |
 | Units built with `-C incremental` | No | Mutable per-project compiler state |
 | Capability probes (`-vV`, `--print`) | No | Not compilations |
 | Invocations with an unrecognised flag | No | A flag we cannot interpret may change the output, so we refuse to guess |
@@ -392,6 +395,87 @@ and v0.3.9 one more
 | `module-layout-unverified` | see the table above |
 | `embeds-target-path` | (v0.3.9) the crate read a value naming the target directory (normally `OUT_DIR`) and a file to be stored contains the absolute target path, or could not be read; storing it would carry this project's path into another, so nothing is stored |
 
+### Caching your own crates (v0.8.0, off by default)
+
+```bash
+RUST_CACHE_WORKSPACE=1 cargo build --release
+```
+
+Unchanged crates of your own workspace, path dependencies and binaries are then restored after
+`cargo clean`, like dependencies. The compiler's warnings are stored with the crate and printed again on
+a hit, so a restored build shows the same messages as a compiled one.
+
+| Situation | Own crates |
+|---|---|
+| Release builds, and any build with `CARGO_INCREMENTAL=0` | cached |
+| Ordinary dev builds | not cached: `uncacheable (incremental)`. Cargo compiles them incrementally, and that output is not reproducible |
+| The same project in another directory | missed: your own crates' output names the directory it was built in. Dependencies still hit |
+| Own binaries, `cdylib`s and proc-macros on macOS and Windows | not cached: `uncacheable (linked-output-unreproducible)` |
+| Own `cdylib`s and `staticlib`s on Rust 1.89–1.99 | not cached: `uncacheable (no-output-suffix)`. From Rust 1.100 they are |
+
+It helps when you rebuild the same checkout without incremental compilation: release builds after
+`cargo clean`, or a CI machine that keeps its cache and checkout path between jobs. It does nothing for
+the usual edit–build loop.
+
+`cargo shared-cache doctor` shows `own crates: on (RUST_CACHE_WORKSPACE)`, and `stats` counts these
+entries as `of them own crates`. To turn it off, unset the variable; `gc` removes unused entries.
+
+### Caching C and C++ compiled by build scripts (v0.8.0, off by default)
+
+Crates such as `tikv-jemalloc-sys`, `libgit2-sys` or `onig_sys` compile C in their build script, usually
+through the `cc` crate. That needs two things: the setting, and the compiles reaching the wrapper. The
+`cc` crate does not know this wrapper yet, so name it as the compiler:
+
+```bash
+export RUST_CACHE_C=1
+export CC="rust-cache-rustc cc" CXX="rust-cache-rustc c++"
+export CC_KNOWN_WRAPPER_CUSTOM=rust-cache-rustc
+cargo build
+```
+
+- `rust-cache-rustc` must be on `PATH` (`cargo install` puts it in `~/.cargo/bin`); otherwise give its
+  full path. Replace `cc` and `c++` with the compilers you use.
+- Set these for Cargo builds only, for example in the shell or script that runs Cargo. Other build tools
+  read `CC` too. They still work, because the wrapper passes on what it does not cache.
+- For cross-compiling, use the target's own variables instead, such as
+  `CC_aarch64_unknown_linux_gnu="rust-cache-rustc aarch64-linux-gnu-gcc"`.
+- The project's `cc` crate must know `CC_KNOWN_WRAPPER_CUSTOM`: 1.1.13 and later do, 1.0.83 does not
+  (`cargo tree -i cc` shows the version). `cargo update -p cc` brings a newer one.
+- Changing `CC` makes Cargo run the affected build scripts again once.
+
+**What is cached.** One gcc or clang compile of one C or C++ file to one object (`-c`, one `-o`), with
+flags the wrapper knows. The object is restored in any checkout or target directory when the compiler,
+arguments, source and every header it read are unchanged. A header that newly appears earlier in the
+include path is noticed too. The build script itself still runs, including `configure` and `make`.
+
+**What is not.** Linking, archives (`ar`), assembler files and MSVC are run unchanged. With
+`RUST_CACHE_VERBOSE=1` each refusal has a reason; the compile runs normally in every case:
+
+| Label | Meaning |
+|---|---|
+| `c-unknown-flag` | a flag the wrapper does not know, or an input that is not C or C++ |
+| `c-link` | the call has `-c` but does not write one object (for example `-E`, `-S`, or no `-o`) |
+| `c-multiple-sources` | no source file, or more than one |
+| `c-unknown-compiler` | not recognised as gcc or clang (includes MSVC) |
+| `c-dependency-file` | the compile writes its own dependency file (`-MD`, `-MF`, …, or `DEPENDENCIES_OUTPUT`) |
+| `c-compiler-environment` | a `GCC_…`, `CLANG_…` or `CCC_…` variable the wrapper does not know is set |
+| `c-time-macro` | a file read contains `__DATE__`, `__TIME__` or `__TIMESTAMP__` |
+| `c-dynamic-include-probe` | a `__has_include` whose operand is not a plain file name |
+| `c-input-changed` | a file changed while it was being compiled |
+| `c-embeds-target-path` | the object contains the target directory's path |
+| `c-deps-unavailable` | the list of headers, or a file on it, could not be read |
+
+Build scripts' output is hidden by Cargo. To see the `hit c:<file>` and `miss c:<file>` lines:
+
+```bash
+RUST_CACHE_VERBOSE=1 cargo build -vv 2>&1 | grep "rust-cache-rustc: .* c:"
+```
+
+The first build is slightly slower, because every C file is compiled and stored (fd: 1.7 s). Objects are
+restored by reflink or copy, never by hard link, because some compilers rewrite an existing object in
+place. Correctness and speed were measured on Linux with gcc; on macOS the feature's tests pass, but
+its speed has not been measured.
+
 ### macOS (v0.7.0)
 
 The cache runs on macOS (tested on Apple silicon, APFS). What differs from Linux:
@@ -406,6 +490,10 @@ The cache runs on macOS (tested on Apple silicon, APFS). What differs from Linux
 `cargo shared-cache doctor` shows `materialization     reflink` (APFS `clonefile`) and `access times        updated`. Install and `enable` as on Linux.
 Windows builds and passes the tests but is not supported yet (one known problem: returning to a checkout
 after building another can recompile proc-macros and the crates that use them).
+
+### Upgrading to v0.8.0 — nothing to do
+
+No change to the cache key schema. Both new settings are off unless you set them.
 
 ### Upgrading to v0.7.0 — nothing to do
 
@@ -553,7 +641,7 @@ RUST_CACHE_VERIFY=1 cargo build
 (Verification applies the same remap to its scratch recompile, so it reports no false divergence under
 automatic remapping.)
 
-Every hit is recompiled into a scratch directory and compared byte for byte. A divergence means the
+This covers own crates and C objects too when their settings are on (v0.8.0). Every hit is recompiled into a scratch directory and compared byte for byte. A divergence means the
 build key missed an input; the wrapper prints `CACHE DIVERGENCE` and exits non-zero. Measured on the
 v0.2.0 release: **38 hits verified, 0 divergences.**
 

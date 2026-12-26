@@ -1,0 +1,30 @@
+$ cargo --version
+cargo 1.101.0 (6b5fa4792 2026-12-16)
+
+$ export CC="rust-cache-rustc cc" CXX="rust-cache-rustc c++" CC_KNOWN_WRAPPER_CUSTOM=rust-cache-rustc RUST_CACHE_C=1
+
+$ cd fd-one && RUST_CACHE_VERBOSE=1 cargo build --locked -vv > ../out/w1-one.log 2>&1; grep Finished ../out/w1-one.log; grep "^\[" ../out/w1-one.log | grep -oE "rust-cache-rustc: (hit|miss) c:|uncacheable \(c-[a-z-]+\)" | sort | uniq -c
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 50.04s
+    200 rust-cache-rustc: miss c:
+
+$ cd fd-two && RUST_CACHE_VERBOSE=1 cargo build --locked -vv > ../out/w1-two.log 2>&1; grep Finished ../out/w1-two.log; grep "^\[" ../out/w1-two.log | grep -oE "rust-cache-rustc: (hit|miss) c:|uncacheable \(c-[a-z-]+\)" | sort | uniq -c
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.88s
+    195 rust-cache-rustc: hit c:
+
+$ cd fd-two && cargo clean -q && RUST_CACHE_VERIFY=1 cargo build --locked -vv > ../out/w1-verify.log 2>&1; echo exit $?; grep -c 'CACHE DIVERGENCE' ../out/w1-verify.log
+exit 0
+0
+
+$ cd fd-two && ./target/debug/fd --version
+fd 10.5.2
+
+$ ls <demo>/cache1/rust-cache
+by-digest
+closures
+c-manifests
+invocations
+locks
+memo
+roots
+targets
+

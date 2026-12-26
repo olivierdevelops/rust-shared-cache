@@ -3,6 +3,21 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
+## v0.8.0 — C from build scripts and your own crates, opt-in (unreleased)
+
+- **C and C++ compiled by build scripts (`RUST_CACHE_C=1`, off by default).** An unchanged gcc or clang
+  compile is restored in any checkout. The `cc` crate does not know this wrapper yet, so `CC` and `CXX`
+  must name it; the manual shows how. Rebuild after `cargo clean`, against v0.7.0: fd about 29 s → 9.0 s,
+  bat 4.4 s → 2.8 s. The first build is slightly slower (fd: 1.7 s).
+- **Your own crates (`RUST_CACHE_WORKSPACE=1`, off by default).** Release and other non-incremental
+  builds restore unchanged workspace crates and binaries in the same directory, and print the same
+  warnings. Six projects without C in build scripts: 41.0 s with stock Cargo, 6.6 s with the setting.
+- **Checked:** every hit compiled again and compared byte for byte, over the test corpus and two large
+  projects: no differences, for either setting.
+- **Rust 1.100 and later:** own binaries, `cdylib`s and `staticlib`s are cached too with
+  `RUST_CACHE_WORKSPACE=1`, now that Cargo gives each its own directory. Builds from `main` between
+  2026-12-15 and 2026-12-25 compiled every build script uncached there; no release had that problem.
+
 ## v0.7.0 — macOS, and Rust 1.100 (2026-12-07)
 
 - **macOS (Apple silicon; Intel Macs are untested).** The cache works on macOS: dependencies are restored by APFS clone
