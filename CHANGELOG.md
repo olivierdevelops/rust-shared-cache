@@ -3,7 +3,7 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
-## v0.8.0 — C from build scripts and your own crates, opt-in (unreleased)
+## v0.8.0 — C from build scripts and your own crates, opt-in (2026-12-26)
 
 - **C and C++ compiled by build scripts (`RUST_CACHE_C=1`, off by default).** An unchanged gcc or clang
   compile is restored in any checkout. The `cc` crate does not know this wrapper yet, so `CC` and `CXX`
