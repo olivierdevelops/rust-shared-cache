@@ -85,7 +85,10 @@ What the tools cache differs, and that explains most of the gap:
 
 ## Quick start
 
-You need Linux or macOS and Rust 1.89 or newer (tested with 1.89, 1.96, 1.100 and 1.101).
+You need Linux or macOS and Rust 1.89 or newer (tested with 1.89, 1.96, 1.100 and 1.101), installed with
+[rustup](https://rustup.rs). With a `cargo` from another source, such as a Linux distribution's package,
+also set `export CARGO_HOME="$HOME/.cargo"` in your shell; without it v0.9.0 builds correctly but caches
+no dependencies (`RUST_CACHE_VERBOSE=1` shows `uncacheable (workspace-local)`).
 
 **1. Install**, in one of two ways. It is not on crates.io yet.
 
