@@ -7,9 +7,13 @@ project, checkout and worktree compiles `serde`, `tokio` or `regex` again and ke
 `target/`. rust-shared-cache is a `rustc` wrapper that stores each compiled dependency once in
 `~/.cache/rust-cache` and hard-links it into every project that needs the same build.
 
+> **Status: beta (v0.9.0), for Linux and macOS.** It is tested on every change, but few people outside the
+> project have used it yet. If a build misbehaves, `RUST_CACHE_DISABLE=1` turns the cache off for that
+> build; please [open an issue](https://github.com/olivierdevelops/rust-shared-cache/issues).
+
 ## Who it is for
 
-- You build **several checkouts, worktrees or projects on one Linux machine** that share dependencies.
+- You build **several checkouts, worktrees or projects on one Linux or macOS machine** that share dependencies.
 - You run `cargo clean`, switch branches, or move `CARGO_TARGET_DIR`, and are tired of recompiling
   dependencies that did not change.
 - You are short on disk and have many `target/` directories.
@@ -81,11 +85,33 @@ What the tools cache differs, and that explains most of the gap:
 
 ## Quick start
 
-Install from source (Linux or macOS, Rust 1.89 or newer; tested with 1.89, 1.96 and 1.100). It is not on crates.io yet:
+You need Linux or macOS and Rust 1.89 or newer (tested with 1.89, 1.96, 1.100 and 1.101).
+
+**1. Install**, in one of two ways. It is not on crates.io yet.
+
+*Download* the programs for Linux x86_64 or macOS on Apple silicon from the
+[releases page](https://github.com/olivierdevelops/rust-shared-cache/releases), or in a terminal:
 
 ```bash
-git clone <this repository> rust-shared-cache && cd rust-shared-cache
-cargo install --path . --locked     # installs `cargo shared-cache` and the wrapper `rust-cache-rustc`
+target=x86_64-unknown-linux-gnu     # on an Apple-silicon Mac: target=aarch64-apple-darwin
+curl -fLO "https://github.com/olivierdevelops/rust-shared-cache/releases/download/v0.9.0/rust-shared-cache-v0.9.0-$target.tar.gz"
+tar -xzf "rust-shared-cache-v0.9.0-$target.tar.gz"
+mv "rust-shared-cache-v0.9.0-$target"/cargo-shared-cache "rust-shared-cache-v0.9.0-$target"/rust-cache-* ~/.cargo/bin/
+```
+
+Each release also has a `SHA256SUMS` file to check the download against. The Linux programs need glibc
+2.39 or newer; on an older system, build from source.
+
+*Or build from source* (this needs a C compiler):
+
+```bash
+git clone https://github.com/olivierdevelops/rust-shared-cache && cd rust-shared-cache
+cargo install --path . --locked
+```
+
+**2. Turn it on:**
+
+```bash
 cargo shared-cache enable           # sets build.rustc-wrapper in ~/.cargo/config.toml
 cargo build                         # in any project, as usual; dependencies are now stored and reused
 
@@ -177,7 +203,7 @@ once a day.
 
 | | rust-shared-cache | sccache 0.21 (local disk) | kache 2.5.1 (local) | one shared `CARGO_TARGET_DIR` |
 |---|---|---|---|---|
-| What is cached | dependencies' rustc outputs; opt-in: your own crates (non-incremental), C/C++ from build scripts (`CC` must name the wrapper) | every cacheable rustc call, and C/C++ from build scripts (`cc` crate) | every rustc call, including your own crates and linked binaries, and C/C++ from build scripts (`cc` ≥ 1.2.66) | everything, while flags and features agree |
+| What is cached | dependencies' rustc outputs; opt-in: your own crates (non-incremental), C/C++ from build scripts (`enable --c`) | every cacheable rustc call, and C/C++ from build scripts (`cc` crate) | every rustc call, including your own crates and linked binaries, and C/C++ from build scripts (`cc` ≥ 1.2.66) | everything, while flags and features agree |
 | Same dependency in another project, checkout or worktree | reused (paths are not in the key) | partly missed (here 925 of 1,697 restored in a second checkout) unless `SCCACHE_BASEDIRS` lists the directories | reused (paths rewritten) | reused only while every project agrees on features and flags; otherwise rebuilt and overwritten |
 | Output of a hit | byte-identical to a normal build; `RUST_CACHE_VERIFY=1` checks it | — | differs from a normal build (paths) | — |
 | Disk | one copy, hard-linked into each `target/` | a second copy in its cache, plus every `target/` | a second copy in its cache, plus every `target/` | one directory |
@@ -218,7 +244,7 @@ Measured figures are in "What to expect" above.
 
 ```bash
 cargo shared-cache disable          # remove what `enable` added to ~/.cargo/config.toml
-cargo uninstall rust-shared-cache
+cargo uninstall rust-shared-cache   # if you downloaded it: rm ~/.cargo/bin/{cargo-shared-cache,rust-cache-rustc,rust-cache-cc,rust-cache-cxx}
 rm -rf ~/.cache/rust-cache          # the cache itself
 ```
 
