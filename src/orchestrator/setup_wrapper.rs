@@ -832,7 +832,12 @@ fn verify_against_real_compile(
     remap: &crate::domain::RemapPlan,
     replayed: Option<&[String]>,
 ) -> i32 {
-    let scratch = std::env::temp_dir().join(format!("rust-cache-verify-{}", key.short()));
+    // Named per process: two builds may verify the same entry at the same time.
+    let scratch = std::env::temp_dir().join(format!(
+        "rust-cache-verify-{}-{}",
+        key.short(),
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&scratch);
     if std::fs::create_dir_all(&scratch).is_err() {
         return 0;

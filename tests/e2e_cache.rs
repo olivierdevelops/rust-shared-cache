@@ -128,6 +128,41 @@ fn verified_hits_show_no_divergence() {
     );
 }
 
+// vhco:test cache.verify_hit -- two builds verifying the same entries at the same time do not disturb each other's scratch recompile: no divergence, both succeed (PLAN-2026-0029 N-4)
+#[test]
+fn verifying_builds_can_run_at_the_same_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let apps = ["one", "two", "three"].map(|name| dir.path().join(name));
+    for app in &apps {
+        project(app, "app", "anyhow = \"1\"\nitoa = \"1\"\nmemchr = \"2\"");
+    }
+    let stored = build(&apps[0], &cache, &[]);
+    assert!(stored.success, "{}", stored.stderr);
+
+    for round in 0..4 {
+        std::thread::scope(|scope| {
+            let running = apps.each_ref().map(|app| {
+                let _ = std::fs::remove_dir_all(app.join("target"));
+                scope.spawn(|| build(app, &cache, &[("RUST_CACHE_VERIFY", "1")]))
+            });
+            for verified in running.map(|handle| handle.join().unwrap()) {
+                assert!(
+                    verified.success && !verified.stderr.contains("CACHE DIVERGENCE"),
+                    "round {round}:\n{}",
+                    verified.stderr
+                );
+                assert_eq!(
+                    count(&verified.stderr, ": hit memchr"),
+                    1,
+                    "{}",
+                    verified.stderr
+                );
+            }
+        });
+    }
+}
+
 // vhco:test cache.plan_restore -- a restored build still produces a working binary
 #[test]
 fn restored_build_produces_a_working_binary() {
