@@ -3,7 +3,7 @@
 Every release of rust-shared-cache, newest first. Each version has a full release note in
 [`docs/releases/`](docs/releases/), which links the proposal, plan, tests and measurements behind it.
 
-## v0.9.0 — C caching with one command (unreleased)
+## v0.9.0 — C caching with one command (2026-12-27)
 
 - **`cargo shared-cache enable --c`** turns on caching of the C and C++ that build scripts compile, for
   every project on this machine (Linux and macOS). No environment variables are needed any more. It
