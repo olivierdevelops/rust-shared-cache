@@ -15,6 +15,9 @@ Every release of rust-shared-cache, newest first. Each version has a full releas
 - **`cargo shared-cache doctor`** has a new line, `C caching`, that says whether C reaches the cache.
 - **Fixed: C caching did almost nothing on macOS** (also in v0.8.0). A line in one of Apple's system headers
   made the cache refuse nearly every C file. Builds were correct, but C was compiled again each time.
+- **Fixed: false differences in verify mode.** Two builds with `RUST_CACHE_VERIFY=1` running at the same time could
+  delete each other's temporary files, report a `CACHE DIVERGENCE` that was not real and fail. Normal builds
+  were not affected.
 - **Good to know:** C of cross builds is not cached this way. With your own `CC` (such as clang), packages
   that run their own `configure`, like jemalloc, are compiled with `cc` unless you set `HOST_CC`; see the
   manual.

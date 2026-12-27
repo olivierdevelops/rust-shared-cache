@@ -5,7 +5,7 @@ document_type: release
 status: draft
 created_date: 2026-12-27
 last_updated: 2026-12-27
-document_revision: 2
+document_revision: 3
 authors:
   - Claude
 owner: Oliver Luo
@@ -92,12 +92,14 @@ Existing entries stay valid, C objects included. The four variables of v0.8.0 st
 - **C caching on macOS** (also affects v0.8.0): a line in one of Apple's system headers made the cache refuse nearly
   every C file. Builds were correct, but C was compiled again each time. On bat, 24 of 247 C files were
   restored before the fix and all 247 after it.
+- **False differences in verify mode** (since v0.2.0): two builds with `RUST_CACHE_VERIFY=1` at the same time could
+  report a `CACHE DIVERGENCE` that was not real and fail. Normal builds were not affected.
 
 ## Tests and Validation
 
-384 passed, 0 failed on Linux with each of Rust 1.89, 1.96.0, 1.100.1 and 1.101.0; fmt, clippy, `vhco
+385 passed, 0 failed on Linux with each of Rust 1.89, 1.96.0, 1.100.1 and 1.101.0; fmt, clippy, `vhco
 validate` and `vhco sync` clean. TEST-2026-0028: ten corpus checkouts and
-fd with three `cc` versions build with it, 0 divergences. On macOS (Apple silicon): 384 passed, and bat's C
+fd with three `cc` versions build with it, 0 divergences. On macOS (Apple silicon): 385 passed, and bat's C
 is restored with 0 divergences.
 
 ## Measured Results
@@ -126,5 +128,6 @@ PLAN-2026-0029.
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 3 | 2026-12-27 | Claude | Verify fix; results |
 | 2 | 2026-12-27 | Claude | macOS fix and results |
 | 1 | 2026-12-27 | Claude | Draft |
