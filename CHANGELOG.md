@@ -13,6 +13,8 @@ Every release of rust-shared-cache, newest first. Each version has a full releas
 - **Undo** with `cargo shared-cache disable --c`. Plain `disable` removes it too. Another value of yours is
   never replaced without `--force`.
 - **`cargo shared-cache doctor`** has a new line, `C caching`, that says whether C reaches the cache.
+- **Fixed: C caching did almost nothing on macOS** (also in v0.8.0). A line in one of Apple's system headers
+  made the cache refuse nearly every C file. Builds were correct, but C was compiled again each time.
 - **Good to know:** C of cross builds is not cached this way. With your own `CC` (such as clang), packages
   that run their own `configure`, like jemalloc, are compiled with `cc` unless you set `HOST_CC`; see the
   manual.

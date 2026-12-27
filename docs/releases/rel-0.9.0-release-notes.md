@@ -5,7 +5,7 @@ document_type: release
 status: draft
 created_date: 2026-12-27
 last_updated: 2026-12-27
-document_revision: 1
+document_revision: 2
 authors:
   - Claude
 owner: Oliver Luo
@@ -62,7 +62,7 @@ next_review_date: 2027-01-31
 
 # Release Notes — v0.9.0
 
-> **Status:** Draft. Not tagged; macOS and Windows CI and the owner's go are outstanding.
+> **Status:** Draft. Approved by the owner; tagged once CI passes.
 > **Previous:** [REL-0.8.0](rel-0.8.0-release-notes.md)
 > **Owner:** Oliver Luo
 
@@ -72,7 +72,7 @@ next_review_date: 2027-01-31
 |---|---|
 | Version | 0.9.0 |
 | Git tag | none yet |
-| Owner approval | PROP-2026-0022 r1 (2026-12-27); tag and publication not yet requested |
+| Owner approval | PROP-2026-0022 r1 (2026-12-27); tag and publication (2026-12-27) |
 | Key schema | 7 (unchanged) |
 | Minimum Rust | 1.89 |
 
@@ -87,11 +87,18 @@ Existing entries stay valid, C objects included. The four variables of v0.8.0 st
 - **Two programs,** `rust-cache-cc` and `rust-cache-cxx`, installed beside the wrapper.
 - **`doctor`** shows whether C caching is on.
 
+## Fixed
+
+- **C caching on macOS** (also affects v0.8.0): a line in one of Apple's system headers made the cache refuse nearly
+  every C file. Builds were correct, but C was compiled again each time. On bat, 24 of 247 C files were
+  restored before the fix and all 247 after it.
+
 ## Tests and Validation
 
 384 passed, 0 failed on Linux with each of Rust 1.89, 1.96.0, 1.100.1 and 1.101.0; fmt, clippy, `vhco
 validate` and `vhco sync` clean. TEST-2026-0028: ten corpus checkouts and
-fd with three `cc` versions build with it, 0 divergences. CI on macOS and Windows: pending.
+fd with three `cc` versions build with it, 0 divergences. On macOS (Apple silicon): 384 passed, and bat's C
+is restored with 0 divergences.
 
 ## Measured Results
 
@@ -119,4 +126,5 @@ PLAN-2026-0029.
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 2 | 2026-12-27 | Claude | macOS fix and results |
 | 1 | 2026-12-27 | Claude | Draft |
