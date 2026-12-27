@@ -22,18 +22,19 @@ there.
 Measured on eight public Rust projects in ten checkouts (ripgrep 15.0.0 and 15.2.0, fd, bat 0.25.0 and
 0.26.1, hyperfine, just, tokei, mdbook, mini-redis), rustc 1.96 on Linux, debug builds without
 incremental compilation (`CARGO_INCREMENTAL=0`), each tool with its own empty local cache. Seconds are
-totals over the ten, the mean of two runs in opposite tool order on 2026-12-26 (TEST-2026-0027).
+totals over the ten, the mean of two runs in opposite tool order on 2026-12-27 (TEST-2026-0029).
 "Both settings" is `RUST_CACHE_C=1` and `RUST_CACHE_WORKSPACE=1`, which are off by default:
 
-| Situation (all ten checkouts) | Stock Cargo | rust-shared-cache 0.8.0 | rust-shared-cache 0.8.0, both settings | sccache 0.21 | sccache 0.21, `SCCACHE_BASEDIRS` | kache 2.5.1 |
+| Situation (all ten checkouts) | Stock Cargo | rust-shared-cache 0.9.0 | rust-shared-cache 0.9.0, both settings | sccache 0.21 | sccache 0.21, `SCCACHE_BASEDIRS` | kache 2.5.1 |
 |---|---:|---:|---:|---:|---:|---:|
-| Rebuild after `cargo clean` | 107 s | 59 s (1.8×) | 21 s (5.1×) | 34 s (3.1×) | 32 s (3.3×) | **7.2 s (15×)** |
-| Second checkout, at another path | 108 s¹ | 62 s (1.7×) | 39 s (2.8×) | 84 s (1.3×) | 42 s (2.6×) | **14 s (7.7×)** |
-| Same checkout, new target directory | 108 s | 61 s (1.8×) | 21 s (5.2×) | 82 s (1.3×) | 39 s (2.8×) | **15 s (7.0×)** |
-| First build, empty cache | 107 s | 107 s | 108 s | 139 s | 126 s | 117 s |
-| Disk for two target directories of all ten | 9.27 GiB | 6.70 GiB | **6.56 GiB** | 10.25 GiB | 10.05 GiB | 11.55 GiB |
+| Rebuild after `cargo clean` | 107 s | 58 s (1.8×) | 23 s (4.7×) | 33 s (3.3×) | 35 s (3.1×) | **6.6 s (16×)** |
+| Second checkout, at another path | 106 s¹ | 62 s (1.7×) | 38 s (2.8×) | 86 s (1.2×) | 42 s (2.5×) | **14 s (7.8×)** |
+| Same checkout, new target directory | 106 s | 61 s (1.8×) | 23 s (4.6×) | 86 s (1.2×) | 39 s (2.7×) | **13 s (8.0×)** |
+| First build, empty cache | 107 s | 106 s | 113 s | 125 s | 124 s² | 116 s |
+| Disk for two target directories of all ten | 9.28 GiB | 6.71 GiB | **6.57 GiB** | 10.26 GiB | 10.06 GiB | 11.55 GiB |
 
 ¹ Stock Cargo's time for a new target directory: it reuses nothing in either case.
+² One run; another program was using the machine during the other (155 s).
 
 Every build succeeded. In an ordinary incremental dev build your own crates are not cached, so there
 `RUST_CACHE_WORKSPACE` adds nothing. On Rust 1.101 the cache restores the same dependency compiles as on
@@ -69,7 +70,7 @@ What the tools cache differs, and that explains most of the gap:
   build scripts, the C they compile and your own crates are not cached, which is why sccache and kache
   are faster after `cargo clean`.
 - **More, if you ask for it (v0.8.0).** `RUST_CACHE_C=1` adds the C and C++ compiled by build scripts, in
-  any checkout (fd after `cargo clean`: 31 s → 8 s with both settings). `cargo shared-cache enable --c`
+  any checkout (fd after `cargo clean`: 31 s → 10 s with both settings). `cargo shared-cache enable --c`
   turns it on for every project (v0.9.0).
   `RUST_CACHE_WORKSPACE=1` adds your own crates in release and other non-incremental builds, for the same
   directory only. The [manual](docs/manuals/man-2026-0001-user-manual.md) shows how to set up both.
