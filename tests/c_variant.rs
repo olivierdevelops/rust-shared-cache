@@ -127,7 +127,7 @@ fn a_variant_matches_only_as_recorded() {
     assert!(!match_c_variant(&variant, target, &FakeProbe(files)));
 }
 
-// vhco:test cache.plan_c_variant -- the __has_include scan: literal names in <> and "", _next, blanks; `defined __has_include`, `#ifdef __has_include` and `defined(__has_include)` are not probes; a macro operand is dynamic
+// vhco:test cache.plan_c_variant -- the __has_include scan: literal names in <> and "", _next, blanks; `defined __has_include`, `#ifdef __has_include` and `defined(__has_include)` are not probes; a macro operand is dynamic; `#define __has_include(x) 0` defines the name and is not a probe
 #[test]
 fn has_include_scan() {
     let (names, dynamic) = has_include_names(
@@ -137,6 +137,26 @@ fn has_include_scan() {
     assert_eq!(names, vec!["a.h", "b/c.h"]);
     assert!(!dynamic);
     assert!(has_include_names(b"#define H(x) __has_include(x)\n").1);
+    // Defining the name is not a probe: Apple's sys/cdefs.h has this fallback, and nearly every C
+    // file on macOS reads it. What the definition maps to is still scanned.
+    for text in [
+        "#ifndef __has_include\n#define __has_include(x) 0\n#endif\n",
+        " # \t define \t__has_include(x) 0\n",
+    ] {
+        assert_eq!(
+            has_include_names(text.as_bytes()),
+            (vec![], false),
+            "{text}"
+        );
+    }
+    for text in [
+        "#define __has_include(x) __has_include_next(x)\n",
+        "undefine __has_include(x)\n",
+        "define __has_include(x)\n",
+        "#define\n__has_include(x)\n",
+    ] {
+        assert!(has_include_names(text.as_bytes()).1, "{text}");
+    }
 }
 
 // vhco:test cache.plan_c_variant -- the -MD dependency file: continuation lines, escaped spaces and relative paths made absolute against the working directory

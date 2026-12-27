@@ -16,7 +16,7 @@ fn wrapper() -> PathBuf {
 
 /// `cfix`: a binary whose build script compiles `csrc/a.c` (including `inc2/shadow.h` through the
 /// search path `inc1`, `inc2`, a `__has_include` of `opt.h`, and `gen.h` generated into OUT_DIR) and
-/// `csrc/w.c` (a `#warning`).
+/// `csrc/w.c` (a `#warning`). `a.c` also reads system headers, as real C does.
 fn fixture(root: &Path, extra_build: &str) {
     for dir in ["src", "csrc", "inc1", "inc2"] {
         std::fs::create_dir_all(root.join(dir)).unwrap();
@@ -49,7 +49,8 @@ fn fixture(root: &Path, extra_build: &str) {
     .unwrap();
     std::fs::write(
         root.join("csrc/a.c"),
-        "#include \"shadow.h\"\n#include \"gen.h\"\n\
+        "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include \"compat.h\"\n\
+         #include \"shadow.h\"\n#include \"gen.h\"\n\
          #if __has_include(\"opt.h\")\n#include \"opt.h\"\n#else\n#define OPT 0\n#endif\n\
          int cfix_value(void) { return SHADOW + GEN + OPT; }\n",
     )
@@ -60,6 +61,12 @@ fn fixture(root: &Path, extra_build: &str) {
     )
     .unwrap();
     std::fs::write(root.join("inc2/shadow.h"), "#define SHADOW 2\n").unwrap();
+    // The fallback Apple's sys/cdefs.h has; here so that Linux covers it too.
+    std::fs::write(
+        root.join("inc2/compat.h"),
+        "#ifndef __has_include\n#define __has_include(x) 0\n#endif\n",
+    )
+    .unwrap();
 }
 
 struct Build {

@@ -72,7 +72,7 @@ fn scan_markers(bytes: &[u8]) -> Markers {
         }
         if !found.time_macro && TIME.iter().any(|marker| rest.starts_with(marker)) {
             found.time_macro = true;
-        } else if rest.starts_with(WORD) {
+        } else if rest.starts_with(WORD) && !is_defined_here(&bytes[..at]) {
             read_probe(bytes, at + WORD.len(), &mut found);
         }
     }
@@ -84,7 +84,7 @@ fn scan_markers(bytes: &[u8]) -> Markers {
 /// The literal names every `__has_include` / `__has_include_next` asks about, and whether one has
 /// an operand that is not a literal (a macro). `defined __has_include`, `#ifdef __has_include` and
 /// `defined(__has_include)` ask whether the operator exists, not about a file: no operand.
-// invariant has-include-scan (PROP-2026-0020 R11) -- an occurrence followed (after blanks) by `(` is a probe: `<name>` or `"name"` is literal, anything else is dynamic; an occurrence not followed by `(` is not a probe
+// invariant has-include-scan (PROP-2026-0020 R11) -- an occurrence followed (after blanks) by `(` is a probe: `<name>` or `"name"` is literal, anything else is dynamic; an occurrence not followed by `(` is not a probe; nor is the name right after `#define ` (Apple's sys/cdefs.h defines a fallback), whose replacement text is still scanned
 pub fn has_include_names(bytes: &[u8]) -> (Vec<String>, bool) {
     let found = scan_markers(bytes);
     (found.names, found.dynamic)
@@ -136,4 +136,21 @@ fn read_probe(bytes: &[u8], mut i: usize, found: &mut Markers) {
         }
         _ => found.dynamic = true,
     }
+}
+
+/// Whether the text before a name is `#define `: the name is being defined, not used.
+fn is_defined_here(before: &[u8]) -> bool {
+    let trim = |b: &[u8]| {
+        b.len()
+            - b.iter()
+                .rev()
+                .take_while(|c| matches!(c, b' ' | b'\t'))
+                .count()
+    };
+    let end = trim(before);
+    if end == before.len() || !before[..end].ends_with(b"define") {
+        return false;
+    }
+    let hash = &before[..end - b"define".len()];
+    hash[..trim(hash)].ends_with(b"#")
 }
