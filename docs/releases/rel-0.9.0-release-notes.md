@@ -2,10 +2,10 @@
 document_id: REL-0.9.0
 title: Release Notes — rust-shared-cache v0.9.0
 document_type: release
-status: draft
+status: released
 created_date: 2026-12-27
 last_updated: 2026-12-27
-document_revision: 3
+document_revision: 4
 authors:
   - Claude
 owner: Oliver Luo
@@ -21,9 +21,9 @@ affected_versions:
   from: "0.8.0"
   to: "0.9.0"
 version: "0.9.0"
-git_tag: null
-commit_sha: null
-release_date: null
+git_tag: v0.9.0
+commit_sha: df56ac87366670b0aeade71bcc705ce86ed1ca83
+release_date: 2026-12-27
 source_branch: master
 previous_version: "0.8.0"
 applicable_environments:
@@ -62,7 +62,7 @@ next_review_date: 2027-01-31
 
 # Release Notes — v0.9.0
 
-> **Status:** Draft. Approved by the owner; tagged once CI passes.
+> **Status:** Released: annotated tag `v0.9.0` on `df56ac8`, on the owner's request (2026-12-27). Published on GitHub from export `f8f8271`.
 > **Previous:** [REL-0.8.0](rel-0.8.0-release-notes.md)
 > **Owner:** Oliver Luo
 
@@ -71,7 +71,8 @@ next_review_date: 2027-01-31
 | Field | Value |
 |---|---|
 | Version | 0.9.0 |
-| Git tag | none yet |
+| Git tag | `v0.9.0` (annotated) on `df56ac8`; public export `f8f8271` |
+| Published | [GitHub release](https://github.com/olivierdevelops/rust-shared-cache/releases/tag/v0.9.0), run 52093966786: Linux x86_64 (sha256 089393ae…), macOS Apple silicon (63578ff4…) |
 | Owner approval | PROP-2026-0022 r1 (2026-12-27); tag and publication (2026-12-27) |
 | Key schema | 7 (unchanged) |
 | Minimum Rust | 1.89 |
@@ -100,7 +101,9 @@ Existing entries stay valid, C objects included. The four variables of v0.8.0 st
 385 passed, 0 failed on Linux with each of Rust 1.89, 1.96.0, 1.100.1 and 1.101.0; fmt, clippy, `vhco
 validate` and `vhco sync` clean. TEST-2026-0028: ten corpus checkouts and
 fd with three `cc` versions build with it, 0 divergences. On macOS (Apple silicon): 385 passed, and bat's C
-is restored with 0 divergences.
+is restored with 0 divergences. CI passed on Linux, macOS and Windows on the released commit (export f8f8271, run
+52093040012). Both published archives were tried on their platform: C and C++ stored, restored after a clean,
+0 divergences.
 
 ## Measured Results
 
@@ -128,6 +131,7 @@ PLAN-2026-0029.
 
 | Revision | Date | Author | Change |
 |---|---|---|---|
+| 4 | 2026-12-27 | Claude | Released; identity, publication and CI on the released commit recorded |
 | 3 | 2026-12-27 | Claude | Verify fix; results |
 | 2 | 2026-12-27 | Claude | macOS fix and results |
 | 1 | 2026-12-27 | Claude | Draft |
